@@ -116,6 +116,50 @@ pub fn read_header_exact(header: &Rgba) -> Option<(u32, String)> {
     }
 }
 
+/// Columns the place of a name takes in the bold font of the line after its level: 23 glyphs (the
+/// longest name the game allows) of 12 columns, more than any glyph of the font advances.
+const NAME_PLACE: i32 = MAX_NAME as i32 * 12;
+
+/// The level of the line over the HP bar when the game draws no name after it: "Lv.52" and
+/// nothing. A character whose name is made of characters the game draws as nothing (the Hangul
+/// filler "ㅤ" and the like): a Blacksmith on a player's screenshot of 2026-11-15 showed party name
+/// and guild brackets under him, of the name itself not one pixel. Grindwatch then never named
+/// him. From the pixels alone: the whole line reads as the level and nothing else, and the place
+/// of a name after it (`NAME_PLACE`, inside the picture) has no pure white (255, 255, 255) pixel
+/// in the line's rows, the white of every glyph of the line. A name on pale ground (Prontera's
+/// paving, see `tinted_white`) or with the cursor over it keeps its pure white and is no blank
+/// one; another window over the place of the name is, so the engine names such a client only
+/// while it has no name of its own (`stand_in`). `None` for any other line.
+pub fn blank_header(header: &Rgba) -> Option<u32> {
+    let px = text_pixels(header);
+    let ink = black_on_white(header, &px);
+    [true, false].into_iter().find_map(|diagonal| {
+        let comps: Vec<Glyph> = components_by(&px, diagonal).into_iter().filter_map(Glyph::new).collect();
+        comps.iter().filter(|g| line_capital(g).is_some()).find_map(|g| level_alone_at(header, &ink, g))
+    })
+}
+
+/// The level of the line whose first capital is `g` when it reads as "Lv.52" alone over the whole
+/// width of `ink` and the place of a name after it has no pure white in `img` ([`blank_header`]).
+fn level_alone_at(img: &Rgba, ink: &Rgba, g: &Glyph) -> Option<u32> {
+    let cap = crate::uifont::bold_glyph(line_capital(g)?)?;
+    let row = cap.cols.first()?.trailing_zeros() as i32;
+    let (pen, top) = (g.x0 as i32 - cap.x0, g.top as i32 - row);
+    let text = crate::uifont::read_bold(ink, pen, top, ink.w as i32, &crate::uifont::is_black)?;
+    let rest = LEVEL_PREFIXES.iter().find_map(|p| text.strip_prefix(p))?;
+    let digits = rest.trim();
+    if !(1..=3).contains(&digits.len()) || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let level: u32 = digits.parse().ok().filter(|l| *l > 0)?;
+    let end = pen + crate::uifont::width_bold(text.trim_end())?;
+    if end + NAME_PLACE > img.w as i32 || top < 0 || top + BOLD_CELL > img.h as i32 {
+        return None;
+    }
+    let pure = |x: i32, y: i32| img.px(x as u32, y as u32)[..3] == [255, 255, 255];
+    (end..end + NAME_PLACE).all(|x| (top..top + BOLD_CELL).all(|y| !pure(x, y))).then_some(level)
+}
+
 /// The white areas (4-connected) with a pixel in the bold cell at `top` that are not pure white
 /// everywhere: the glyphs are drawn in pure white (255, 255, 255), a light picture behind them
 /// is not ("Lv.60 Swallnetic" on the pale paving of Prontera, 18.10.2026: the paving seen
@@ -310,6 +354,22 @@ pub fn plausible_exact(name: &str) -> bool {
         && !name.contains("  ")
         && name.chars().any(char::is_alphabetic)
         && name.chars().all(crate::uifont::name_char)
+}
+
+/// The name a character goes by whose name the game draws as nothing (`blank_header`,
+/// `basicinfo::blank_name`): its class in brackets, "(Blacksmith)", where the character window
+/// shows it, else "(ohne Namen)" in the tracker's language. Never a name of its own: a real name
+/// read on the client replaces it, and it never replaces one.
+pub fn stand_in(class: Option<&str>) -> String {
+    match class {
+        Some(c) => format!("({c})"),
+        None => crate::tr!("(ohne Namen)").to_string(),
+    }
+}
+
+/// Whether `name` is one of `stand_in`'s.
+pub fn is_stand_in(name: &str) -> bool {
+    name.starts_with('(') && name.ends_with(')')
 }
 
 /// Edit distance an OCR read may be from a confirmed name's identity key (by the key's length)
@@ -1392,6 +1452,48 @@ mod tests {
         assert_eq!(read_header_exact(&load("header_helles_pflaster.png")), Some((60, crate::testdata::real("Pflasterlicht"))));
         assert_eq!(read_header_exact(&load("header_helles_pflaster_2.png")), Some((70, crate::testdata::real("Pflasterweg"))));
         assert_eq!(read_header_exact(&load("header_markise.png")), Some((60, crate::testdata::real("Pflasterlicht"))));
+    }
+
+    /// A name the game draws as nothing (a Blacksmith on a player's screenshot of 2026-11-15: party
+    /// name and guild brackets under him, of the name not one pixel): "Lv.52" alone over the HP
+    /// bar is the level of a character whose name is not to be seen (`header_namenlos.png`: the
+    /// user's line of `header_win0.png` with the name wiped as the game leaves it). No line with a
+    /// name is ever one: every header picture there is (the pale paving and the awning behind a
+    /// name, another player's name after it, the dot in front), and the drawn line with a name.
+    #[test]
+    fn a_line_without_a_name_gives_its_level_alone() {
+        crate::skip_without_fixtures!();
+        let dir = crate::testdata::path();
+        let load = |n: &str| load_png_rgba(&dir.join(n)).unwrap();
+        let blank = load("header_namenlos.png");
+        assert_eq!(blank_header(&blank), Some(52));
+        assert_eq!(read_header_exact(&blank), None);
+        let mut seen = 0;
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let file = entry.unwrap().file_name().to_string_lossy().into_owned();
+            if !file.starts_with("header_") || !file.ends_with(".png") || file == "header_namenlos.png" {
+                continue;
+            }
+            assert_eq!(blank_header(&load(&file)), None, "{file}");
+            seen += 1;
+        }
+        assert!(seen >= 15, "{seen} header pictures");
+        assert_eq!(blank_header(&drawn_header("Lv.50")), Some(50));
+        assert_eq!(blank_header(&drawn_header("Lv.50 Hödr")), None);
+        assert_eq!(blank_header(&drawn_header("Lv.50 Ödin")), None);
+        // A pure white speck where the name would stand: something is there, no blank name.
+        let mut speck = drawn_header("Lv.50");
+        let i = ((10 * speck.w + 200) * 4) as usize;
+        speck.data[i..i + 3].fill(255);
+        assert_eq!(blank_header(&speck), None);
+    }
+
+    #[test]
+    fn stand_ins_are_names_of_their_own() {
+        assert_eq!(stand_in(Some("Blacksmith")), "(Blacksmith)");
+        assert!(is_stand_in(&stand_in(Some("Blacksmith"))) && is_stand_in(&stand_in(None)));
+        assert!(plausible_exact(&stand_in(Some("Blacksmith"))) && plausible_exact(&stand_in(None)));
+        assert!(!is_stand_in("Blacksmith") && !is_stand_in("-Sandra-"));
     }
 
     /// Another player's name in the world behind the line, a gap after the character's: Zantetzu's

@@ -505,6 +505,50 @@ pub fn pixel_name(img: &Rgba, short: bool) -> Option<Option<String>> {
     Some(crate::uifont::read_name_line(img, (rx + 12, w), (ry - 6, ry + 3), ink).map(|r| r.0))
 }
 
+/// Rows of the full window, from the cell top of its title, between its title bar (its lower edge
+/// at 16) and the class row (its ink from 35 on the clients that draw a row higher, 36 on the
+/// user's): where the name's ink stands (22 to 31 on the user's client, a row higher on others).
+const NAME_BAND: (i32, i32) = (18, 33);
+/// Columns of the name's place in the full window, from the pen of its title: the name starts 7
+/// left of it, the window's light inside ends some 200 right of it.
+const NAME_COLS: (i32, i32) = (-10, 195);
+/// The short window's title bar from the top left of the ring of its left button: the name's ink
+/// stands in rows 2 to 11 from x 16 (`basicinfo_short_exact.png`, the ring at 4, 4), the button at
+/// the bar's right end some 200 further.
+const SHORT_NAME_ROWS: (i32, i32) = (-3, 9);
+const SHORT_NAME_COLS: (i32, i32) = (12, 182);
+
+/// Whether the window shows the place of the character's name and the game drew nothing there:
+/// a name made of characters the game draws as nothing (see `names::blank_header`). In the full
+/// window the rows between the title bar and the class row, in the short one its title bar right
+/// of the button, each of their pixels light (the window's white, the bar's blue) and none of
+/// them ink. Anything over the place (the cursor, a tooltip, another window) or a name in it is
+/// no blank name. False where the window is not to be found in the pixels: the full one by its
+/// title, the short one by its level row with the class under its title bar (other windows of the
+/// classic look have an empty title bar too, the RODEX mail window for one).
+pub fn blank_name(img: &Rgba, short: bool) -> bool {
+    let (cols, rows, light): ((i32, i32), (i32, i32), u8) = if short {
+        if pixel_class(img, true).flatten().is_none() {
+            return false;
+        }
+        let Some((ox, oy)) = windows(img).into_iter().next() else { return false };
+        let (rx, ry) = (ox - FROM_BUTTON.0, oy - FROM_BUTTON.1);
+        ((rx + SHORT_NAME_COLS.0, rx + SHORT_NAME_COLS.1), (ry + SHORT_NAME_ROWS.0, ry + SHORT_NAME_ROWS.1), 0x90)
+    } else {
+        let Some((pen, top)) = title_at(img) else { return false };
+        ((pen + NAME_COLS.0, pen + NAME_COLS.1), (top + NAME_BAND.0, top + NAME_BAND.1), 200)
+    };
+    if cols.0 < 0 || rows.0 < 0 || cols.1 >= img.w as i32 || rows.1 >= img.h as i32 {
+        return false;
+    }
+    (rows.0..=rows.1).all(|y| {
+        (cols.0..=cols.1).all(|x| {
+            let p = img.px(x as u32, y as u32);
+            !crate::uifont::is_black(p) && p[..3].iter().all(|&c| c >= light)
+        })
+    })
+}
+
 /// The base level of the full window from its pixels: the digits after the label of its level
 /// row ([`BASE_LABELS`] in the window's small font, Arial 11, found with every column matching,
 /// `uifont::find_small`), read glyph by glyph (`uifont::read_small`) up to the bar beside them.
@@ -755,7 +799,7 @@ pub fn bar_over(img: &Rgba) -> bool {
 /// window the first row under the title is the name and the second the job; the short one has
 /// the name in its title.
 pub fn parse(lines: &[TextLine]) -> Option<Basic> {
-    let t = title(lines)?;
+    let Some(t) = title(lines) else { return untitled_short(lines) };
     let rows = rows(lines, t);
     if !full_title(t) {
         let lv = rows.first().filter(|r| level_row(&r.1))?;
@@ -787,18 +831,34 @@ pub fn parse(lines: &[TextLine]) -> Option<Basic> {
     })
 }
 
+/// The short window whose title bar shows no name (a name of characters the game draws as
+/// nothing, see `blank_name`): its level row with no line above it, which `title` needs. Read as
+/// the short window with an empty name; whether the bar is really empty only its pixels tell.
+fn untitled_short(lines: &[TextLine]) -> Option<Basic> {
+    let row = lines.iter().find(|l| level_row(&l.text))?;
+    // Where the title would stand: the rows below it start at the level row.
+    let above = TextLine { text: String::new(), x: row.x, y: row.y - 17.0, w: row.w, h: 12.0 };
+    let rows = rows(lines, &above);
+    let lv = rows.first().filter(|r| level_row(&r.1))?;
+    let (hp, sp) = rows.get(1).map_or((None, None), |r| short_vitals(&r.1));
+    let base = lv.1.split('/').next().and_then(level);
+    Some(Basic { name: String::new(), level: base, hp, sp, weight: None, exp: exp_share(&lv.1), short: true })
+}
+
 /// The full window read from its pixels alone: name, level, HP, SP and weight, each exactly, or
 /// `None` when any of them is not to be read (the short window, a tooltip or the hotkey bar over a
 /// row, the cursor over a number): then OCR reads the window as before. The picture as grabbed
-/// (the fade around a teleport is undone here).
+/// (the fade around a teleport is undone here). A name the game drew as nothing ([`blank_name`])
+/// is the empty name: the engine gives the character its stand-in.
 pub fn read_pixels(img: &Rgba) -> Option<Basic> {
     let px = undim(img);
     let values = pixel_values(&px)?;
     let level = pixel_level(&px)??;
-    let name = pixel_name(&px, false)??;
-    if !crate::names::plausible_exact(&name) {
-        return None;
-    }
+    let name = match pixel_name(&px, false)? {
+        Some(name) if crate::names::plausible_exact(&name) => name,
+        None if blank_name(&px, false) => String::new(),
+        _ => return None,
+    };
     Some(Basic { name, level: Some(level), hp: Some(values.hp?), sp: Some(values.sp?), weight: Some(values.weight?), exp: None, short: false })
 }
 
@@ -1216,6 +1276,57 @@ mod tests {
 
     fn load(n: &str) -> Rgba {
         crate::imageops::load_png_rgba(&crate::testdata::path().join(n)).unwrap()
+    }
+
+    /// A name the game draws as nothing (a Blacksmith on a player's screenshot of 2026-11-15:
+    /// party name and guild brackets under him, of the name not one pixel): the full window's
+    /// name row and the short window's title bar empty, the rest as ever
+    /// (`basicinfo_full_namenlos.png`, `basicinfo_short_namenlos.png`: the user's windows of
+    /// `basicinfo_full_exact.png` and `basicinfo_short_exact.png` with the name wiped as the game
+    /// leaves it). The pixels find the window, no name in it and its place empty; class and
+    /// level read. No window with a name is ever blank.
+    #[test]
+    fn a_window_without_a_name_to_be_seen() {
+        crate::skip_without_fixtures!();
+        let full = load("basicinfo_full_namenlos.png");
+        assert_eq!(pixel_name(&full, false), Some(None));
+        assert!(blank_name(&full, false));
+        assert!(!blank_name(&full, true), "the full window's title bar holds its title");
+        assert_eq!(pixel_class(&full, false), Some(Some("Priest")));
+        assert_eq!(pixel_level(&full), Some(Some(66)));
+        // Read from the pixels alone as ever, its name empty: no OCR for it every time.
+        let b = read_pixels(&full).expect("the window without OCR");
+        assert_eq!((b.name.as_str(), b.level, b.weight), ("", Some(66), Some((869, 5800))));
+        let short = load("basicinfo_short_namenlos.png");
+        assert_eq!(pixel_name(&short, true), Some(None));
+        assert!(blank_name(&short, true));
+        assert_eq!(pixel_class(&short, true), Some(Some("Priest")));
+        // The RODEX mail window: its title bar empty too, but no character window.
+        let mail = load("market/12513_panel.png");
+        assert!(!blank_name(&mail, true) && !blank_name(&mail.crop(-4, -2, 250, 150), true));
+        let mut seen = 0;
+        for entry in std::fs::read_dir(crate::testdata::path()).unwrap() {
+            let file = entry.unwrap().file_name().to_string_lossy().into_owned();
+            if !file.starts_with("basicinfo_") || !file.ends_with(".png") || file.contains("namenlos") {
+                continue;
+            }
+            let img = load(&file);
+            let px = undim(&img);
+            assert!(!blank_name(&px, false) && !blank_name(&px, true), "{file}");
+            seen += 1;
+        }
+        assert!(seen >= 20, "{seen} windows");
+        // The cursor over the empty row: something is there, no blank name.
+        let mut cursor = full.clone();
+        crate::uifont::paint(&mut cursor, 60, 20, "/", [0, 0, 0, 255]).unwrap();
+        assert!(!blank_name(&cursor, false));
+        // OCR of the short window without a title: its level row with nothing above it.
+        let line = |text: &str, y: f32| TextLine { text: text.into(), x: 7.0, y, w: 165.0, h: 12.0 };
+        let b = parse(&[line("Lv.66 / Priest / Lv.67 / Exp. 90.2 %", 21.0), line("HP. 2856 / 2981 | SP. 842 / 842", 37.0)]).unwrap();
+        assert!(b.short && b.name.is_empty(), "{b:?}");
+        assert_eq!((b.level, b.hp.map(|v| (v.cur, v.max)), b.sp.map(|v| (v.cur, v.max))), (Some(66), Some((2856, 2981)), Some((842, 842))));
+        // Any other text alone is no character window.
+        assert_eq!(parse(&[line("Inventory", 21.0)]), None);
     }
 
     /// The full window of the user's German client (I-Farm-Everything, 2026-10-16 23:59, the

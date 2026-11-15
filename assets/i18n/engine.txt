@@ -877,3 +877,8 @@ de: {}: Verkaufsstand weg, Verbindung zum Server getrennt
 en: {}: vending shop gone, connection to the server lost
 fr: {} : boutique perdue, connexion au serveur interrompue
 es: {}: tienda perdida, conexión con el servidor interrumpida
+
+de: (ohne Namen)
+en: (no name)
+fr: (sans nom)
+es: (sin nombre)

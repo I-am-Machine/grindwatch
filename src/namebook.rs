@@ -740,6 +740,21 @@ mod tests {
         }
     }
 
+    /// A character whose name the game draws as nothing goes by its class in brackets
+    /// (`names::stand_in`). Where OCR once took the class row of its window for its name
+    /// ("Merchant", "Sage" and "priest" stood in the user's book that way), the stand-in takes
+    /// that name's place and, at the next start, its data.
+    #[test]
+    fn a_stand_in_takes_the_place_of_the_class_read_as_a_name() {
+        let mut book = NameBook::with_names(&["Blacksmith", "Knechtus_Maximus"]);
+        let stand_in = names::stand_in(Some("Blacksmith"));
+        assert_eq!(book.classify_as(&stand_in, true), Read::New(stand_in.clone()));
+        assert!(book.confirm_as(&stand_in, true));
+        assert_eq!(book.fate("Blacksmith"), Fate::Into(stand_in.clone()));
+        assert_eq!(book.classify_as(&stand_in, true), Read::Known(stand_in.clone()));
+        assert_eq!(book.classify_as("Knechtus_Maximus", true), Read::Known("Knechtus_Maximus".into()));
+    }
+
     /// Helly's two characters (17.10.2026): the Rogue "heIIyy" (two capital i) and the Assassin
     /// "helIyy" (small L, capital i), read exactly from the pixels in two windows at once. OCR's
     /// look-alikes of one name, so the Assassin was filed as "heIIyy": one class, one portrait

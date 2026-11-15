@@ -7084,6 +7084,24 @@ impl Engine {
             self.name_log(id, text, now);
             return;
         }
+        // "Lv.52" and nothing after it: the game draws the name as nothing (`names::blank_header`).
+        // The character goes by a stand-in while the client has no name of its own: the class in
+        // brackets it had from the character window (Alt+V switches), else "(ohne Namen)".
+        if let Some(lv) = names::blank_header(&img) {
+            let Some(c) = self.clients.get_mut(&id) else { return };
+            if c.name.as_deref().is_none_or(names::is_stand_in) || c.confirm {
+                let before = c.name.clone();
+                let raw = c.name.clone().filter(|n| names::is_stand_in(n)).unwrap_or_else(|| names::stand_in(None));
+                let mut shared = self.shared.lock().unwrap();
+                let why = shared.names.explain(&raw, true);
+                let step = c.header_read(Some(lv), &raw, true, &mut shared.names, now);
+                drop(shared);
+                let text = format!("Zeile über der HP-Leiste aus den Pixeln: Lv.{lv} ohne Namen (das Spiel zeichnet keinen, Name aus unsichtbaren Zeichen), geführt als „{raw}“ ({why}), {}", step_text(&step, c, now));
+                self.after_name_read(id, before, step, fp, HEADER_EVERY.0, now);
+                self.name_log(id, text, now);
+                return;
+            }
+        }
         self.ocr_left = self.ocr_left.saturating_sub(1);
         let t = Instant::now();
         let lines = self.ocr_lines(&img, 3, Some(false));
@@ -7175,13 +7193,28 @@ impl Engine {
         // The pixels as they look without the fade around a teleport (`basicinfo::undim`).
         let px = grindwatch::basicinfo::undim(&img);
         let pixel = read.as_ref().map(|b| grindwatch::basicinfo::pixel_name(&px, b.short));
+        // The class under the name (in the short window's level row), from the pixels only: it
+        // goes with the character's map values.
+        let class_px = read.as_ref().and_then(|b| grindwatch::basicinfo::pixel_class(&px, b.short));
+        // The game drew nothing at all where the window shows the name (a name of characters it
+        // draws as nothing, a Blacksmith on a player's screenshot of 2026-11-15): the character
+        // goes by its class in brackets ("(Blacksmith)"), only while the client has no name of
+        // its own, so a real name hidden for a moment never becomes one.
+        let blank = matches!(pixel, Some(Some(None))) && read.as_ref().is_some_and(|b| grindwatch::basicinfo::blank_name(&px, b.short));
+        let may_stand_in = self.clients.get(&id).is_some_and(|c| c.name.as_deref().is_none_or(names::is_stand_in) || c.confirm);
         let named: Option<(String, bool)> = match (&read, &pixel) {
             (Some(_), Some(Some(Some(n)))) if names::plausible_exact(n) => Some((n.clone(), true)),
-            (Some(b), Some(None)) if names::plausible(&b.name) => Some((b.name.clone(), false)),
+            (Some(_), Some(Some(None))) if blank && may_stand_in => match class_px {
+                Some(Some(class)) => Some((names::stand_in(Some(class)), true)),
+                _ => None,
+            },
+            // OCR's first row under the title is the class when the name row was lost: no name.
+            (Some(b), Some(None)) if names::plausible(&b.name) && !grindwatch::classes::is_class_read(&b.name) => Some((b.name.clone(), false)),
             _ => None,
         };
         let pixel_text = match &pixel {
             Some(Some(Some(n))) => format!("„{n}“"),
+            Some(Some(None)) if blank => "leer, das Spiel zeichnet dort nichts (Name aus unsichtbaren Zeichen)".to_string(),
             Some(Some(None)) => "nicht lesbar".to_string(),
             Some(None) => "Fenster in den Pixeln nicht gefunden".to_string(),
             None => "-".to_string(),
@@ -7204,9 +7237,6 @@ impl Engine {
         // most of the time and misreads the weight's maximum now and then ("15800" for 5800).
         // Where the pixels show the window, only they count; a row they do not read is not read.
         let values_px = read.as_ref().filter(|b| !b.short).and_then(|_| grindwatch::basicinfo::pixel_values(&px));
-        // The class under the name (in the short window's level row), from the pixels only: it
-        // goes with the character's map values.
-        let class_px = read.as_ref().and_then(|b| grindwatch::basicinfo::pixel_class(&px, b.short));
         let read = read.map(|b| {
             let b = match &named {
                 Some((n, true)) => grindwatch::basicinfo::Basic { name: n.clone(), ..b },
