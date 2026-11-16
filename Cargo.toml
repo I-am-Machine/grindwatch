@@ -1,6 +1,6 @@
 [package]
 name = "grindwatch"
-version = "1.3.290"
+version = "1.3.291"
 edition = "2021"
 description = "Passiver Farm-Monitor für Ragnarok Zero Global (liest nur Bildschirmpixel)"
 build = "build.rs"
