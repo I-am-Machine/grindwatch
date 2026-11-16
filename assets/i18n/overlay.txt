@@ -590,6 +590,11 @@ en: The new version wouldn't start. The previous version has been restored and k
 fr: La nouvelle version n'a pas pu démarrer. La version précédente a été restaurée et continue de tourner.
 es: La nueva versión no arrancó. La versión anterior se ha restaurado y sigue funcionando.
 
+de: Windows (Smart App Control) hat den Start der neuen Version blockiert. Die bisherige Version läuft weiter; mit Auto-Update versucht der Tracker es in einer Stunde wieder.
+en: Windows (Smart App Control) blocked the new version from starting. The previous version keeps running; with auto-update on, the tracker tries again in an hour.
+fr: Windows (Smart App Control) a bloqué le démarrage de la nouvelle version. La version précédente continue de tourner ; avec la mise à jour automatique, le tracker réessaie dans une heure.
+es: Windows (Smart App Control) bloqueó el arranque de la nueva versión. La versión anterior sigue funcionando; con la actualización automática, el tracker lo vuelve a intentar en una hora.
+
 de: Die neue Version ließ sich nicht starten, und die bisherige konnte nicht zurückgeholt werden ({}). Bitte den Tracker neu herunterladen: {}
 en: The new version wouldn't start, and the previous one couldn't be brought back ({}). Please download the tracker again: {}
 fr: La nouvelle version n'a pas pu démarrer et la précédente n'a pas pu être récupérée ({}). Retélécharge le tracker s'il te plaît : {}

@@ -64,6 +64,25 @@ fn run_down(img: &Rgba, x: u32, y: u32, c: [u8; 3]) -> u32 {
     (y..img.h).take_while(|&yy| near(img.px(x, yy), c)).count() as u32
 }
 
+/// Tallest piece of a frame line the game's mouse pointer hides: the client draws its own pointer
+/// where the mouse last was and leaves it there (an arrow of 21 rows).
+const POINTER_H: u32 = 26;
+
+/// Like `run_down`, across one gap of at most `POINTER_H` rows where the line goes on below:
+/// Milkshake's pointer lay on the left line of his chat on 16.11.2026, rows 1020 to 1040, the
+/// line ended above the bottom line at 1026, and no chat was found as long as the mouse rested
+/// there (ten minutes of hunting without one EXP line read). The bottom line and the corner are
+/// checked as for every window, so a gap alone makes no chat.
+fn run_down_gapped(img: &Rgba, x: u32, y: u32, c: [u8; 3]) -> u32 {
+    let first = run_down(img, x, y, c);
+    let end = y + first;
+    (1..=POINTER_H)
+        .map(|g| end + g)
+        .take_while(|&yy| yy < img.h)
+        .find(|&yy| near(img.px(x, yy), c))
+        .map_or(first, |yy| yy - y + run_down(img, x, yy, c))
+}
+
 /// Vertical runs `(x, top, len)` of the gray frame colour that are at least `MIN_H` long.
 fn gray_columns(img: &Rgba) -> Vec<(u32, u32, u32)> {
     let mut run = vec![0u32; img.w as usize];
@@ -175,21 +194,34 @@ pub fn find_chat_boxes(frame: &Rgba) -> Vec<(i32, i32, u32, u32)> {
         };
         let corner = (gray_top - 1..=gray_top + 1).filter(|t| t + MIN_H <= gray_top + gray_len).find(|&t| corner_at(t));
         let Some(top) = corner.or_else(|| covered_top(frame, r, gray_top, gray_len)) else { continue };
-        // Nearest long white column first; inner false borders fail the bottom check.
-        let found = (r.saturating_sub(MAX_W)..=r - MIN_W).rev().find_map(|l| {
-            let left_len = run_down(frame, l, top, WHITE);
-            if left_len < MIN_H {
-                return None;
-            }
-            let bottom = bottom_edge(frame, l, r, top, top + left_len, gray_top + gray_len)?;
-            // Without its corner the right line is only its own where the bottom line reaches it:
-            // the grey stones of the market 9 px right of a battle log's own line passed the
-            // bottom's share (16.10.2026), and made it that much wider.
-            if corner.is_none() && !(r - 5..=r - 3).all(|x| is_at(frame, x as i64, bottom as i64, GRAY)) {
-                return None;
-            }
-            Some((l as i32 + 1, top as i32, r - SCROLLBAR_W - l - 1, bottom - top))
-        });
+        // Nearest long white column first; inner false borders fail the bottom check. Only when
+        // no column gives a window with its lines as they are, the lines across a piece the mouse
+        // pointer hides (`run_down_gapped`): every window found without that stays as it was.
+        let search = |gapped: bool| {
+            (r.saturating_sub(MAX_W)..=r - MIN_W).rev().find_map(|l| {
+                let left_len = run_down(frame, l, top, WHITE);
+                if left_len < MIN_H {
+                    return None;
+                }
+                let (mut left_end, mut right_end) = (top + left_len, gray_top + gray_len);
+                if gapped {
+                    let ends = (top + run_down_gapped(frame, l, top, WHITE), gray_top + run_down_gapped(frame, r, gray_top, GRAY));
+                    if ends == (left_end, right_end) {
+                        return None;
+                    }
+                    (left_end, right_end) = ends;
+                }
+                let bottom = bottom_edge(frame, l, r, top, left_end, right_end)?;
+                // Without its corner the right line is only its own where the bottom line reaches
+                // it: the grey stones of the market 9 px right of a battle log's own line passed
+                // the bottom's share (16.10.2026), and made it that much wider.
+                if corner.is_none() && !(r - 5..=r - 3).all(|x| is_at(frame, x as i64, bottom as i64, GRAY)) {
+                    return None;
+                }
+                Some((l as i32 + 1, top as i32, r - SCROLLBAR_W - l - 1, bottom - top))
+            })
+        };
+        let found = search(false).or_else(|| search(true));
         if let Some(area) = found {
             // One frame yields one area per right line; overlapping finds are the same window,
             // the one with its corner seen before one without.
@@ -560,6 +592,29 @@ mod tests {
         // A battle log beside the grey stones of the market (16.10.2026 16:08:03, a crop of the
         // frame from y 990), its corner to be seen: its own right line, not a stone beside it.
         assert_eq!(find_chat_boxes(&fixture("chat_beside_grey_stones.png")), vec![(25, 53, 286, 77)]);
+    }
+
+    /// Milkshake's chat on 16.11.2026 (classic look, 1680x1050, a crop from y 850): the game's
+    /// lilac mouse pointer rests on its left line from row 170 to 190, right across the bottom
+    /// line at 176 (1026 in the frame). Found across that gap, its EXP lines shown; with the
+    /// line painted whole again the same area.
+    #[test]
+    fn the_mouse_pointer_on_a_frame_line_hides_no_chat() {
+        crate::skip_without_fixtures!();
+        let img = fixture("chat_pointer_on_line.png");
+        let boxes = find_chat_boxes(&img);
+        let Some(&(x, y, w, h)) = boxes.first() else { panic!("kein Chat gefunden") };
+        assert_eq!((x, w, y + h as i32), (4, 580, 176), "{boxes:?}");
+        assert!(h >= 60, "{boxes:?}");
+        assert!(has_exp_lines(&img.crop(x, y, w, h)));
+        let mut whole = img.clone();
+        for yy in 170..=190u32 {
+            let i = ((yy * whole.w + 3) * 4) as usize;
+            whole.data[i..i + 4].copy_from_slice(&[255, 255, 255, 255]);
+            let j = ((yy * whole.w + 4) * 4) as usize;
+            whole.data[j..j + 4].copy_from_slice(&[0, 0, 0, 255]);
+        }
+        assert_eq!(find_chat_boxes(&whole).first(), boxes.first());
     }
 
     /// OnlyAutoHunt on 3.11.2026 at 22:01 and 21:33 (crops of the 1920x1440 frames from y 980):

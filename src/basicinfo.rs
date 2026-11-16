@@ -593,6 +593,19 @@ fn short_row(img: &Rgba) -> Option<Option<Vec<String>>> {
     }))
 }
 
+/// Whether the window stands at `at` in `frame` (its top left, as the engine remembers it and
+/// reads it from) and reads there in the pixels: the full window's title or the short one's
+/// level row. No lobby, loading screen or fade of the client shows it readable, so a picture
+/// with it is the game, whatever else it lacks: a character dead in a dark map of the classic
+/// look shows neither the autohunt toggles nor any part of the Zero HUD, and the death darkens
+/// the picture further (Zanstealzu in Pyramid 4F on 16.11.2026, "HP 1 / 3867" in this window,
+/// counted as out of the game twice on 15.11.2026 instead of dead).
+pub fn shown_at(frame: &Rgba, at: (i32, i32)) -> bool {
+    let crop = frame.crop(at.0, at.1, SIZE.0, SIZE.1);
+    let px = undim(&crop);
+    title_at(&px).is_some() || matches!(pixel_short_level(&px), Some(Some(_)))
+}
+
 /// The base level of the short window from its pixels: the first part of its level row
 /// ("Lv.70 / Priest / …", [`short_row`]), digits only after the level word. OCR reads that row's
 /// "0" as "C" (see [`level`]); the pixels give the level exactly. `None` when the window is not
@@ -1125,6 +1138,31 @@ mod tests {
             put(&mut f, x, y, [250, 250, 225, 255]);
         }
         assert_eq!(pixel_name(&f, false), None);
+    }
+
+    /// Zanstealzu dead in Pyramid 4F (classic look, 1920x993, 16.11.2026): nearly black, no
+    /// toggles, no Zero HUD, so the lobby checks took it for out of the game; the Basic
+    /// Information window at its place (-4, -2) reads, "HP 1 / 3867". At another place it does
+    /// not, nor on a title or loading screen, nor in the short windows' pictures at a place
+    /// beside their window.
+    #[test]
+    fn the_window_where_it_stands_tells_the_game_is_on() {
+        crate::skip_without_fixtures!();
+        let load = |n: &str| crate::imageops::load_png_rgba(&crate::testdata::path().join(n)).unwrap();
+        let dead = load("klassisch_tot_dunkel.png");
+        assert!(crate::lobby::out_of_game(&dead) && crate::hud::is_loading_screen(&dead), "the picture the lobby checks took for out of the game");
+        assert!(shown_at(&dead, (-4, -2)));
+        assert_eq!(pixel_values(&undim(&dead.crop(-4, -2, SIZE.0, SIZE.1))).map(|v| v.hp), Some(Some(Vital { cur: 1, max: 3867 })));
+        assert!(!shown_at(&dead, (600, 400)));
+        for name in ["lobby_title.png", "lobby_loading.png"] {
+            let f = load(name);
+            for at in [(-4, -2), (0, 0), (4, 4)] {
+                assert!(!shown_at(&f, at), "{name} {at:?}");
+            }
+        }
+        let short = load("basicinfo_short.png");
+        assert!(shown_at(&short, (-4, -2)));
+        assert!(!shown_at(&short, (300, 0)));
     }
 
     /// The class from the window's pixels: under the name of the full window on the user's

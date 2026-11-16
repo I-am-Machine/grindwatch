@@ -100,6 +100,14 @@ pub const CHECK_EVERY: Duration = Duration::from_secs(3600);
 /// down, a certificate problem on the way): one small request every quarter hour costs nothing,
 /// and six hours without a button are long. Only a rate limit is waited out as the server asks.
 pub const RETRY_AFTER_ERROR: Duration = Duration::from_secs(15 * 60);
+/// Wait before an automatic install that Windows' application control blocked
+/// (`UpdError::Blocked`) goes in again: the file's standing with it grows as the release goes
+/// round; a try every quarter hour would only download it again and again.
+pub const RETRY_AFTER_BLOCK: Duration = Duration::from_secs(60 * 60);
+/// Windows' errors for a program its application control does not let start: "An Application
+/// Control policy has blocked this file" (ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION), and its
+/// reputation check that could not be made offline (ERROR_SYSTEM_INTEGRITY_REPUTATION_OFFLINE).
+const BLOCKED_BY_POLICY: [i32; 2] = [4551, 4583];
 /// Least time between two checks a hint asks for (see `Updater::nudge`): the market traffic
 /// brings a hint every two minutes or more often, and a header that names a version which is not
 /// on offer (stale, from another server, made up) must not turn into a check per upload.
@@ -296,6 +304,12 @@ pub enum UpdError {
     Replace(String),
     /// The new version did not start; the old one is back.
     Start,
+    /// Windows' application control (Smart App Control) refused to start the new version (the
+    /// system's text); the old one is back. Its verdict rests on what the cloud knows of a file
+    /// and changes as a release goes round: on 15.11.2026 1.3.290 was "blocked by an Application
+    /// Control policy (os error 4551)" on a player's PC at 13:46, and the same file went in by a
+    /// click at 16:55. An automatic install tries again by itself after `RETRY_AFTER_BLOCK`.
+    Blocked(String),
     /// The new version did not start and the old one could not be put back.
     RollbackFailed(String),
     /// Updates only exist for the Windows version.
@@ -322,7 +336,7 @@ impl UpdError {
     /// server answers (`State::resume_due`), after its tries by themselves are used up: all of
     /// `retryable` but a rate limit, whose time the server names.
     pub fn resumable(&self) -> bool {
-        self.retryable() && !matches!(self, UpdError::RateLimited(_))
+        self.retryable() && !matches!(self, UpdError::RateLimited(_)) || matches!(self, UpdError::Blocked(_))
     }
 
     /// Plain words for the window, in the player's language (German in the tests).
@@ -351,6 +365,7 @@ impl UpdError {
             UpdError::Write(e) => trf!("Die neue Version konnte nicht gespeichert werden ({}). Ist die Festplatte voll? Es wurde nichts geändert.", e),
             UpdError::Replace(e) => trf!("Das Programm konnte nicht ersetzt werden ({}). Die bisherige Version läuft weiter.", e),
             UpdError::Start => tr!("Die neue Version ließ sich nicht starten. Die bisherige Version ist wiederhergestellt und läuft weiter.").into(),
+            UpdError::Blocked(_) => tr!("Windows (Smart App Control) hat den Start der neuen Version blockiert. Die bisherige Version läuft weiter; mit Auto-Update versucht der Tracker es in einer Stunde wieder.").into(),
             UpdError::RollbackFailed(e) => trf!(
                 "Die neue Version ließ sich nicht starten, und die bisherige konnte nicht zurückgeholt werden ({}). Bitte den Tracker neu herunterladen: {}",
                 e,
@@ -1012,7 +1027,14 @@ impl State {
     pub fn resume_due(&self, now: Instant) -> bool {
         matches!(self.install, Install::Failed(_))
             && self.retry_at.is_none()
-            && self.gave_up.is_some_and(|at| self.heard.is_some_and(|h| h > at) && (self.gave_ups <= 1 || now >= at + RETRY_AFTER_ERROR))
+            && self.gave_up.is_some_and(|at| {
+                let wait = match &self.install {
+                    Install::Failed(UpdError::Blocked(_)) => Some(RETRY_AFTER_BLOCK),
+                    _ if self.gave_ups <= 1 => None,
+                    _ => Some(RETRY_AFTER_ERROR),
+                };
+                self.heard.is_some_and(|h| h > at) && wait.is_none_or(|w| now >= at + w)
+            })
     }
 }
 
@@ -1565,6 +1587,15 @@ fn worker(rx: Receiver<Job>, state: Arc<Mutex<State>>, url: String, opts: Option
     }
 }
 
+/// What a new version that would not start (`start_new`) failed of: Windows' application
+/// control (`BLOCKED_BY_POLICY`) or anything else.
+fn start_error(e: &std::io::Error) -> UpdError {
+    match e.raw_os_error() {
+        Some(code) if BLOCKED_BY_POLICY.contains(&code) => UpdError::Blocked(e.to_string()),
+        _ => UpdError::Start,
+    }
+}
+
 /// Download, check, swap, start the new version and watch it for `opts.watch`; rolled back if
 /// it does not start or ends at once.
 fn install(rel: &Release, url: &str, opts: &Options, progress: &mut dyn FnMut(u64, u64), starting: &mut dyn FnMut(), log: &impl Fn(String)) -> Result<(), UpdError> {
@@ -1579,7 +1610,7 @@ fn install(rel: &Release, url: &str, opts: &Options, progress: &mut dyn FnMut(u6
         Err(e) => {
             log(format!("die neue Version startet nicht ({}); zurück zur bisherigen", e));
             roll_back(&swapped)?;
-            return Err(UpdError::Start);
+            return Err(start_error(&e));
         }
     };
     let t0 = Instant::now();
@@ -1823,6 +1854,7 @@ mod tests {
             UpdError::Write("Zugriff verweigert".into()),
             UpdError::Replace("Zugriff verweigert".into()),
             UpdError::Start,
+            UpdError::Blocked("Eine Anwendungssteuerungsrichtlinie hat diese Datei blockiert. (os error 4551)".into()),
             UpdError::RollbackFailed("Zugriff verweigert".into()),
             UpdError::Unsupported,
         ];
@@ -1845,9 +1877,55 @@ mod tests {
         for e in [UpdError::Offline, UpdError::Timeout, UpdError::Server(502), UpdError::BadAnswer, UpdError::RateLimited(None), UpdError::NoAsset, UpdError::Incomplete, UpdError::Mismatch] {
             assert!(e.retryable(), "{e:?}");
         }
-        for e in [UpdError::Tls, UpdError::NoRelease, UpdError::NoChecksum, UpdError::BadSource, UpdError::TooLarge, UpdError::NotAnExe, UpdError::Write("x".into()), UpdError::Replace("x".into()), UpdError::Start, UpdError::RollbackFailed("x".into()), UpdError::Unsupported] {
+        for e in [UpdError::Tls, UpdError::NoRelease, UpdError::NoChecksum, UpdError::BadSource, UpdError::TooLarge, UpdError::NotAnExe, UpdError::Write("x".into()), UpdError::Replace("x".into()), UpdError::Start, UpdError::Blocked("x".into()), UpdError::RollbackFailed("x".into()), UpdError::Unsupported] {
             assert!(!e.retryable(), "{e:?}");
         }
+        // Windows' application control: not at once, but resumed later; any other start failure
+        // stays with the player.
+        assert!(UpdError::Blocked("x".into()).resumable() && !UpdError::Start.resumable());
+        let os = |code: i32| std::io::Error::from_raw_os_error(code);
+        assert_eq!(start_error(&os(4551)), UpdError::Blocked(os(4551).to_string()));
+        assert_eq!(start_error(&os(4583)), UpdError::Blocked(os(4583).to_string()));
+        assert_eq!(start_error(&os(5)), UpdError::Start);
+        assert_eq!(start_error(&std::io::Error::other("x")), UpdError::Start);
+    }
+
+    /// An automatic install that gave up goes in again once the server answers since: at once
+    /// the first time, a quarter of an hour later from the second give-up on, and an hour later
+    /// when Windows' application control blocked the new version (a player's PC, 15.11.2026).
+    #[test]
+    fn a_given_up_install_resumes_after_its_wait() {
+        let t0 = Instant::now();
+        let mut s = State {
+            current: Version::parse("1.3.289").unwrap(),
+            disabled: false,
+            checking: false,
+            checked: None,
+            available: None,
+            newer_since: None,
+            tested: None,
+            install: Install::Failed(UpdError::Offline),
+            retry_at: None,
+            gave_up: Some(t0),
+            gave_ups: 1,
+            heard: Some(t0 + Duration::from_secs(1)),
+            wanted: false,
+            close_now: false,
+            hinted_at: None,
+            refuted: None,
+            report: None,
+        };
+        assert!(s.resume_due(t0 + Duration::from_secs(2)));
+        s.gave_ups = 2;
+        assert!(!s.resume_due(t0 + Duration::from_secs(60)));
+        assert!(s.resume_due(t0 + RETRY_AFTER_ERROR));
+        s.install = Install::Failed(UpdError::Blocked("os error 4551".into()));
+        s.gave_ups = 1;
+        assert!(!s.resume_due(t0 + RETRY_AFTER_ERROR));
+        assert!(s.resume_due(t0 + RETRY_AFTER_BLOCK));
+        // Not before the server answered since the give-up.
+        s.heard = Some(t0);
+        assert!(!s.resume_due(t0 + RETRY_AFTER_BLOCK));
     }
 
     #[test]

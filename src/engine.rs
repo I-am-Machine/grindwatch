@@ -5255,6 +5255,12 @@ impl Engine {
     /// player may put them anywhere in the Zero look too (Zantetzu's next to his hotkey bar, at
     /// x 523: "Autohunt: nicht gesehen" on 18.10.2026, the toggles only looked for while no HUD
     /// was to be seen).
+    /// Whether the client's classic Basic Information window stands readable where it was found
+    /// (`basicinfo::shown_at`): the game, though the picture shows no other part of the HUD.
+    fn basic_window_shown(&self, id: isize, frame: &Rgba) -> bool {
+        self.clients.get(&id).and_then(|c| c.basic_at).is_some_and(|at| grindwatch::basicinfo::shown_at(frame, at))
+    }
+
     fn toggles_elsewhere(&mut self, id: isize, frame: &Rgba, search: bool, now: f64) -> Option<hud::AutoHuntIcon> {
         if hud::is_fade(frame) || hud::loading_bar(frame).is_some() {
             return None;
@@ -5733,7 +5739,7 @@ impl Engine {
         let changed = if out {
             lobby::hud_visible(&frame) || self.toggles_elsewhere(id, &frame, true, now).is_some()
         } else {
-            lobby::out_of_game(&frame) && hud::is_loading_screen(&frame) && self.toggles_elsewhere(id, &frame, true, now).is_none()
+            lobby::out_of_game(&frame) && hud::is_loading_screen(&frame) && self.toggles_elsewhere(id, &frame, true, now).is_none() && !self.basic_window_shown(id, &frame)
         };
         if changed {
             self.scan_client(id, now);
@@ -5819,7 +5825,9 @@ impl Engine {
             None => self.toggles_elsewhere(id, &frame, no_hud, now),
             corner => corner,
         };
-        let loading = no_hud && toggles.is_none();
+        // Nor the classic Basic Information window where it stands: a dead character in a dark
+        // map shows neither the toggles nor any of the Zero HUD (Zanstealzu, 15./16.11.2026).
+        let loading = no_hud && toggles.is_none() && !self.basic_window_shown(id, &frame);
         // A picture the fade around a teleport dimmed (autohunt teleports all the time): the HUD
         // is in it, too dark for every check. It tells nothing, neither a lobby nor a loading
         // screen; the client is looked at again at the next tick, after the fade. Zantetzu's

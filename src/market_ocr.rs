@@ -1035,7 +1035,12 @@ fn search_scan(lines: &[TextLine], crop: Option<&Rgba>, db: &mut Prices) -> Opti
         if cols.iter().all(Vec::is_empty) {
             continue;
         }
-        match search_row(lines, cols, k, (hx, hy), crop, &mut prices, db).filter(|_| !astray[k]) {
+        let row = match (astray[k], crop) {
+            (false, _) => search_row(lines, cols, k, (hx, hy), crop, &mut prices, db),
+            (true, Some(c)) => search_row_pixels(c, cols, k, (hx, hy), &mut prices, db),
+            (true, None) => None,
+        };
+        match row {
             Some(r) => out.rows.push(r),
             None => {
                 out.skipped += 1;
@@ -1099,15 +1104,27 @@ fn search_row(lines: &[TextLine], cols: &[Vec<usize>; 4], index: usize, head: (f
             }
             n.value
         }
-        _ => return None,
+        // Several numbers: the OCR glued the amount to the price ("1 11,250/000 z" for the row
+        // "1 | 11,250,000 Z" of "VCS, CuteBroo..." on 15.11.2026 19:55, a VIT Exchange Stone
+        // (Lower) lost). The one price the pixels show in the column, if they show one.
+        _ => search_pixel_price(crop?, head, index, prices)?,
     };
-    let (item, cards, pictured) = match market_piece(&name, db) {
+    let (item, cards, pictured) = search_item(&name, named, crop, head, index, db)?;
+    let mut ids: Vec<usize> = cols.iter().flatten().copied().collect();
+    ids.sort_unstable();
+    Some(SearchRow { shop, titled, row: StoreRow { item, price, amount: Some(amount), lines: ids, affixes: Vec::new(), enchants: None, slots: None, cards }, index, name, named, pictured })
+}
+
+/// The item (and its cards) of the Shop Search's row `index` named `name` (`named`: read from
+/// the pixels), and whether the item's picture told it.
+fn search_item(name: &str, named: bool, crop: Option<&Rgba>, head: (f32, f32), index: usize, db: &mut Prices) -> Option<(String, Vec<String>, bool)> {
+    let (item, cards, pictured) = match market_piece(name, db) {
         Some((item, cards)) => (item, cards, false),
         // A cut name several items start with ("Athletic Subjugation Team..."), read from the
         // pixels: the one whose picture the row shows, among the items the client names so (the
         // window shows its names, not the price table's) that may carry the cards named.
         None => {
-            let choices: Vec<(String, Vec<String>)> = if named { market_piece_choices(&name, db).into_iter().filter(|(i, c)| db.client_item(i) && fits_slots(i, c)).collect() } else { Vec::new() };
+            let choices: Vec<(String, Vec<String>)> = if named { market_piece_choices(name, db).into_iter().filter(|(i, c)| db.client_item(i) && fits_slots(i, c)).collect() } else { Vec::new() };
             let items: Vec<&str> = choices.iter().map(|(i, _)| i.as_str()).collect();
             let k = search_icon_item(crop?, head, index, &items)?;
             let (item, cards) = choices[k].clone();
@@ -1119,9 +1136,25 @@ fn search_row(lines: &[TextLine], cols: &[Vec<usize>; 4], index: usize, head: (f
     if name.trim_start().starts_with(['+', '＋']) && !item.starts_with('+') {
         return None;
     }
+    Some((item, cards, pictured))
+}
+
+/// A row of the Shop Search that a line of the OCR stands across a border of, from the pixels
+/// alone: its store's title, the item's name and the amount each exact in the window's font
+/// ([`search_cell`], a cell that shows anything else gives none, so a tooltip over the row never
+/// passes), the price in its digit font ([`search_pixel_price`]). The OCR glued a row's amount
+/// to its price ("1 11,250/000 z" across "Qty." and "Price" for "VCS, CuteBroo..."'s VIT
+/// Exchange Stone (Lower) for 11,250,000 z on 15.11.2026 19:55): the row was taken for one a
+/// tooltip lies over and lost.
+fn search_row_pixels(crop: &Rgba, cols: &[Vec<usize>; 4], index: usize, head: (f32, f32), prices: &mut Option<Vec<PriceCell>>, db: &mut Prices) -> Option<SearchRow> {
+    let shop = search_cell(crop, head, index, 0)?;
+    let name = search_cell(crop, head, index, 1)?;
+    let amount: u32 = search_cell(crop, head, index, 2)?.parse().ok().filter(|a| (1..=MAX_AMOUNT).contains(a))?;
+    let price = search_pixel_price(crop, head, index, prices)?;
+    let (item, cards, pictured) = search_item(&name, true, Some(crop), head, index, db)?;
     let mut ids: Vec<usize> = cols.iter().flatten().copied().collect();
     ids.sort_unstable();
-    Some(SearchRow { shop, titled, row: StoreRow { item, price, amount: Some(amount), lines: ids, affixes: Vec::new(), enchants: None, slots: None, cards }, index, name, named, pictured })
+    Some(SearchRow { shop, titled: true, row: StoreRow { item, price, amount: Some(amount), lines: ids, affixes: Vec::new(), enchants: None, slots: None, cards }, index, name, named: true, pictured })
 }
 
 /// The price of the Shop Search's row `index` from the pixels of a picture `crop` of the window
@@ -15800,6 +15833,25 @@ mod search_tests {
         assert!(missing.is_empty(), "titles not read: {missing:?}");
         assert_eq!((exact, covered), (117, 13));
         assert!(names >= 110 && rows >= 26 && titled >= 25 && named >= 26, "{names} names, {rows} rows, {titled} titled, {named} named");
+    }
+
+    /// "VCS, CuteBroo..."'s VIT Exchange Stone (Lower), 1 for 11,250,000 z, in the Shop Search on
+    /// the user's PC (15.11.2026 19:55, a crop of the window): the OCR glued the amount to the
+    /// price, "1 11,250/000 z" across the border of "Qty." and "Price", and the row was dropped
+    /// as one a tooltip lies over. Every cell reads exactly from the pixels: the row goes out,
+    /// its item told from the cut name "VIT Exchange Stone (Low...".
+    #[test]
+    fn a_row_the_ocr_glued_across_a_border_reads_from_the_pixels() {
+        crate::skip_without_fixtures!();
+        let mut db = Prices::embedded();
+        let dir = crate::testdata::path().join("market");
+        let crop = crate::imageops::load_png_rgba(&dir.join("1115-1955483_panel.png")).unwrap();
+        let lines = saved_lines(&dir.join("1115-1955483_panel.txt"));
+        assert!(lines.iter().any(|l| l.text == "1 11,250/000 z"), "the glued line");
+        let scan = parse_search_pictured(&crop, &lines, &mut db).unwrap();
+        let rows: Vec<(&str, &str, u64, Option<u32>, bool)> = scan.rows.iter().map(|r| (r.shop.as_str(), r.row.item.as_str(), r.row.price, r.row.amount, r.named)).collect();
+        assert_eq!(rows, vec![("VCS, CuteBroo...", "VIT Exchange Stone (Lower)", 11_250_000, Some(1), true)]);
+        assert_eq!((scan.skipped, scan.partial.len()), (0, 0));
     }
 
     /// The rows whose cut names several items start with ("Athletic Subjugation Team...", "+9
