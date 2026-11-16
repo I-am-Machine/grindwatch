@@ -748,6 +748,31 @@ const NPC_SHOP_WORDS: &[&str] = &[
     "Barang yang dijual di Shop",
     "Dükkân Ürünleri",
 ];
+/// The title of the NPC's window the player sells loot in (`MSI_ITEMSYOUCANSELL`): the player's
+/// own items with their NPC prices, amounts and a "Sell" button, so it read as another player's
+/// buying store. Helly's leechyy selling in Comodo (23.10.2026 16:08 to 16:11): 477 times
+/// "Kauf-Shop: Händler nicht gelesen", its rows waiting for a merchant that never came. Only as
+/// a whole line: the French and Latin-American vending setup's titles begin with the same words
+/// ("Objets pouvant être vendus au stand").
+const NPC_SALE_TITLES: &[&str] = &[
+    "Available Items to sell",
+    "Itens para venda",
+    "Objetos que puedes vender",
+    "Verkaufbare Gegenstände",
+    "Objets pouvant être vendus",
+    "Barang yang bisa dijual",
+    "Satılabilir Ürünler",
+    "Objetos disponibles para vender",
+];
+
+/// Whether a line is the NPC sale window's title ([`NPC_SALE_TITLES`]), a letter or two off.
+fn npc_sale_title(text: &str) -> bool {
+    let f: String = fold(text).chars().filter(|c| !c.is_whitespace()).collect();
+    NPC_SALE_TITLES.iter().any(|t| {
+        let t: String = fold(t).chars().filter(|c| !c.is_whitespace()).collect();
+        f.chars().count().abs_diff(t.chars().count()) <= 2 && strsim::levenshtein(&f, &t) <= 2
+    })
+}
 const BUY_BUTTONS: &[&str] = &["buy", "kaufen", "purchase", "einkaufen", "kauf"];
 const SELL_BUTTONS: &[&str] = &["sell", "verkaufen"];
 /// Words a line of a store window may consist of without saying anything about anybody.
@@ -1969,7 +1994,7 @@ pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
         scan.words.push(CART_WORDS[0]);
         scan.keep.extend(&cart_lines);
     }
-    let npc_shop = has(NPC_SHOP_WORDS, &mut scan);
+    let npc_shop = has(NPC_SHOP_WORDS, &mut scan) || lines.iter().any(|l| npc_sale_title(&l.text));
     let npc_word = npc_shop || all.split(" | ").any(|l| l.split(' ').any(|w| w == "npc"));
     let button = |words: &[&str]| lines.iter().any(|l| ui_line(&l.text) && fold(&l.text).split(' ').any(|w| words.contains(&w)));
     let (buy_btn, sell_btn) = (button(BUY_BUTTONS), button(SELL_BUTTONS));
@@ -2919,7 +2944,15 @@ const TITLE_GAP: f32 = 6.0;
 /// ending at 94; 147653's 2 rows below the cell), and a row that overlaps the title's box so is a
 /// row still.
 fn with_title(lines: &mut Vec<TextLine>, title: &[TextLine]) {
-    let Some(t) = title.iter().filter(|l| store_title(&l.text) || crate::market::covered_title(&l.text).is_some()).min_by(|a, b| a.y.total_cmp(&b.y)) else { return };
+    // The NPC sale window's title too: the window's own read had it as "val a" (Helly's leechyy,
+    // 23.10.2026), and without it the window was another player's buying store.
+    let Some(t) = title
+        .iter()
+        .filter(|l| store_title(&l.text) || crate::market::covered_title(&l.text).is_some() || npc_sale_title(&l.text))
+        .min_by(|a, b| a.y.total_cmp(&b.y))
+    else {
+        return;
+    };
     let cy = t.y + t.h / 2.0;
     lines.retain(|l| {
         let across = l.x < t.x + t.w && l.x + l.w > t.x;
@@ -10919,6 +10952,20 @@ pub(crate) mod tests {
         let sale = window(&[&[("Jellopy", 40.0), ("x 120", 220.0), ("3 z", 300.0)], &[("Fly Wing", 40.0), ("x 3", 220.0), ("155 z", 300.0)], &[("Sell", 200.0)]]);
         let s = parse_store(&sale, &mut db);
         assert!(s.npc && !s.usable(), "{:?}", s);
+        // The NPC sale window's title (see `the_npc_sale_window_is_no_buying_store`) from the read
+        // of the title bar replaces the window's own misread of it ("val a").
+        let mut lines = window(&[&[("Animal Skin", 40.0), ("x 3", 220.0), ("13 z", 300.0)], &[("Sell", 200.0)]]);
+        lines.insert(0, TextLine { text: "val a".into(), x: 24.0, y: 1.0, w: 22.0, h: 8.0 });
+        with_title(&mut lines, &[TextLine { text: "Available Items to sell".into(), x: 16.0, y: 0.0, w: 117.0, h: 11.0 }]);
+        assert!(lines.iter().any(|l| l.text == "Available Items to sell") && !lines.iter().any(|l| l.text == "val a"), "{lines:?}");
+        assert!(parse_store(&lines, &mut db).npc);
+        for t in ["Available Items to sell", "Available ltems to sell", "Verkaufbare Gegenstände", "Objets pouvant être vendus", "Satılabilir Ürünler"] {
+            assert!(npc_sale_title(t), "{t}");
+        }
+        // The vending setup's titles, which begin alike, and the NPC shop's.
+        for t in ["Available Items for Vending", "Objets pouvant être vendus au stand", "Objetos disponibles para vender en una tienda.", "Im Laden verkaufbare Gegenstände", "Itens a venda", "Shop Items"] {
+            assert!(!npc_sale_title(t), "{t}");
+        }
         // The inventory: "Zeny 255" and the weight are no prices.
         let inv = window(&[&[("Inventory", 40.0)], &[("Zeny", 40.0), ("1,234,567", 300.0)], &[("945 / 5650", 200.0)]]);
         let s = parse_store(&inv, &mut db);
@@ -11213,6 +11260,35 @@ pub(crate) mod tests {
             })
             .collect();
         (img, lines)
+    }
+
+    /// Helly's leechyy selling loot to an NPC in Comodo (23.10.2026 16:08:52, recording
+    /// 1023-1608521-w0 as `markt_npc_verkauf_*`): the window "Available Items to sell" with seven
+    /// items, their amounts and "Sell", the Status window beside it. Read as another player's
+    /// buying store whose merchant never came ("Kauf-Shop: Händler nicht gelesen" 477 times that
+    /// day). With the title from the read of the title bar it is the NPC's window.
+    #[test]
+    fn the_npc_sale_window_is_no_buying_store() {
+        crate::skip_without_fixtures!();
+        let read = |name: &str| -> Vec<TextLine> {
+            std::fs::read_to_string(crate::testdata::path().join(name))
+                .unwrap()
+                .lines()
+                .filter_map(|l| {
+                    let (pos, t) = l.split_once(" | ")?;
+                    let n: Vec<f32> = pos.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+                    (n.len() == 4).then(|| TextLine { text: t.to_string(), x: n[0], y: n[1], w: n[2], h: n[3] })
+                })
+                .collect()
+        };
+        let mut db = Prices::embedded();
+        let mut lines = read("markt_npc_verkauf_panel.txt");
+        let before = parse_store(&lines, &mut db);
+        assert!(before.usable() || before.kind == Some(StoreKind::Buying), "as live: {before:?}");
+        with_title(&mut lines, &read("markt_npc_verkauf_titel.txt"));
+        let s = parse_store(&lines, &mut db);
+        assert!(s.npc && !s.usable(), "{s:?}");
+        assert!(!others_store(&lines, &mut db));
     }
 
     /// The setup windows of Mafioso's own stores, opened with the Purchase and Vending Part Timer

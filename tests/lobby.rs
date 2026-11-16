@@ -224,6 +224,25 @@ fn the_diagnostic_sheet_tells_what_each_check_sees() {
     }
 }
 
+/// Dead characters in the classic look in a lighter map than Zanstealzu's Pyramid (Helly's
+/// leechyy in Orc Village and heallyy in Mjolnir Dead Pit 2F, 23.10.2026, both "HP 1"): the game
+/// took the autohunt toggles away and the corner checks alone count both pictures as loading or
+/// lobby screens, sent as "lobby-kurz" pictures; the Basic Information window where it stands
+/// (`basicinfo::shown_at`, at (-4, -2) as in all of Helly's windows) tells the game. The title
+/// and loading screens and the "Please wait" box over the title show no such window.
+#[test]
+fn a_dead_character_in_the_classic_look_shows_its_window() {
+    grindwatch::skip_without_fixtures!();
+    for name in ["tod_klassisch_blutegel.png", "tod_klassisch_moorbirke.png"] {
+        let frame = fixture(name);
+        assert!(hud::is_loading_screen(&frame) && lobby::out_of_game(&frame), "{name}: the corner checks alone");
+        assert!(grindwatch::basicinfo::shown_at(&frame, (-4, -2)), "{name}");
+    }
+    for name in ["lobby_title.png", "lobby_loading.png", "diag_lobby_bitte_warten.png"] {
+        assert!(!grindwatch::basicinfo::shown_at(&fixture(name), (-4, -2)), "{name}");
+    }
+}
+
 /// Full in-game captures from `GRINDWATCH_FRAMES` (a directory of PNGs, searched one level deep), when
 /// set: none may count as out of the game.
 #[test]

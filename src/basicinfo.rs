@@ -331,29 +331,49 @@ pub struct BarBox {
 }
 
 /// Every such box in the picture, top to bottom; one whose inside shows anything but fill and
-/// empty (the cursor over it) is none.
+/// empty (the cursor over it) is none. Two ways the game draws them: a grey frame (#adadad) with
+/// blue fill (#527bce) and white empty, in every window seen up to 2026-11-16, and a light frame
+/// (#f7ffff) with pale blue fill (#b5c6de) and empty #f7fff7 in the same places, in every window
+/// of Helly's clients (install c84894c6, 18. to 23.10.2026, at 100 % and 130 %): his level bars
+/// were never read, so no level-up had a bar, a dead character with HP 1 was never told by the
+/// bar's death penalty, and with the battle log out of view he was "Spiel nicht sichtbar" again
+/// and again.
 pub fn bar_boxes(img: &Rgba) -> Vec<BarBox> {
     let grey = |p: [u8; 4]| (100..=215).contains(&p[0]) && p[0].abs_diff(p[2]) < 25 && p[0].abs_diff(p[1]) < 25;
     let fill = |p: [u8; 4]| p[2] as u16 > p[0] as u16 + 50 && p[2] > 120;
     let empty = |p: [u8; 4]| p[0].min(p[1]).min(p[2]) > 225;
+    // Helly's style: colours within a few steps (pictures undone from the game's UI scaling move
+    // by up to 3); the frame and the empty inside differ by 8 in blue, the window's white
+    // (#ffffff) by 8 in red, the window's grey (#e7e7ef) by 16.
+    let near = |p: [u8; 4], c: [u8; 3]| p[0].abs_diff(c[0]) <= 4 && p[1].abs_diff(c[1]) <= 4 && p[2].abs_diff(c[2]) <= 4;
+    let light = |p: [u8; 4]| near(p, [0xf7, 0xff, 0xff]);
+    let pale_fill = |p: [u8; 4]| near(p, [0xb5, 0xc6, 0xde]);
+    let pale_empty = |p: [u8; 4]| near(p, [0xf7, 0xff, 0xf7]);
+    type Is<'a> = &'a dyn Fn([u8; 4]) -> bool;
+    let styles: [(Is, Is, Is); 2] = [(&grey, &fill, &empty), (&light, &pale_fill, &pale_empty)];
     let mut out = Vec::new();
     let mut y = 0;
     while y + 5 < img.h {
-        // A grey top edge at least 80 px long, the same below 5 rows further down.
+        // A frame's top edge at least 80 px long, the same below 5 rows further down.
         let mut found = None;
-        let mut x = 0;
-        while x < img.w {
-            let start = x;
-            while x < img.w && grey(img.px(x, y)) {
+        for &(frame, fill, empty) in &styles {
+            let mut x = 0;
+            while x < img.w {
+                let start = x;
+                while x < img.w && frame(img.px(x, y)) {
+                    x += 1;
+                }
+                if x - start >= 80 && (start..x).all(|xx| frame(img.px(xx, y + 5))) {
+                    found = Some((start, x, fill, empty));
+                    break;
+                }
                 x += 1;
             }
-            if x - start >= 80 && (start..x).all(|xx| grey(img.px(xx, y + 5))) {
-                found = Some((start, x));
+            if found.is_some() {
                 break;
             }
-            x += 1;
         }
-        let Some((x0, x1)) = found else {
+        let Some((x0, x1, fill, empty)) = found else {
             y += 1;
             continue;
         };
@@ -1485,6 +1505,33 @@ mod tests {
             no_label.data[i..i + 4].copy_from_slice(&[255, 255, 255, 255]);
         }
         assert_eq!(level_bars(&no_label), vec![], "label covered");
+    }
+
+    /// Helly's clients draw the level bars light: frame #f7ffff, fill #b5c6de, empty #f7fff7
+    /// (install c84894c6, every window from 18. to 23.10.2026, at 100 % and with 130 % undone),
+    /// and not one was read before. heIIyy alive (20.10. 00:07, 130 % undone), leechyy dead in
+    /// Orc Village and heallyy dead in Mjolnir Dead Pit 2F (23.10., HP 1, the base bar of the
+    /// latter empty): the bars as the pixels show them, the cursor in the base box still no
+    /// reading of the job bar as the base bar, and none of them is a window without bars.
+    #[test]
+    fn light_level_bars_are_read() {
+        crate::skip_without_fixtures!();
+        let dead = |n: &str| load(n).crop(-4, -2, SIZE.0, SIZE.1);
+        for (img, name, want, hp) in [
+            (load("basicinfo_full_heller_stil.png"), "heIIyy".to_string(), vec![(14, 110), (2, 110)], (5809, 6056)),
+            (dead("tod_klassisch_blutegel.png"), crate::testdata::real("Blutegel"), vec![(27, 110), (68, 110)], (1, 1356)),
+            (dead("tod_klassisch_moorbirke.png"), crate::testdata::real("Moorbirke"), vec![(0, 110), (1, 110)], (1, 2223)),
+        ] {
+            assert_eq!(pixel_name(&img, false), Some(Some(name.clone())));
+            assert_eq!(level_bars(&img), want, "{name}");
+            assert_eq!(pixel_values(&img).and_then(|v| v.hp).map(|h| (h.cur, h.max)), Some(hp), "{name}");
+            assert!(!base_bar_left_out(&img), "{name}");
+        }
+        let mut cursor = load("basicinfo_full_heller_stil.png");
+        // The base box's frame from row 89 (its middle row 91), columns 85 to 196.
+        let i = ((91 * cursor.w + 150) * 4) as usize;
+        cursor.data[i..i + 4].copy_from_slice(&[60, 60, 60, 255]);
+        assert_eq!(level_bars(&cursor), vec![], "base box covered");
     }
 
     /// At the highest base level the window draws no bars: Khabib_Normagomedov at 09:30:25 and
