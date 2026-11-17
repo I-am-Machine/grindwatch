@@ -517,7 +517,15 @@ pub fn get(name: &str) -> Option<Arc<Item>> {
     };
     if read {
         s.busy = true;
-        if std::thread::Builder::new().name("grindwatch-itemdesc".into()).spawn(load).is_err() {
+        // The client's whole item table: below the game clients (`throttle`).
+        if std::thread::Builder::new()
+            .name("grindwatch-itemdesc".into())
+            .spawn(|| {
+                let _below = crate::throttle::background();
+                load()
+            })
+            .is_err()
+        {
             s.busy = false;
         }
     }

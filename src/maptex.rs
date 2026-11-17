@@ -472,7 +472,15 @@ fn current() -> Option<Arc<Bank>> {
         State::Missing(t) if t.elapsed() < RETRY => None,
         State::Idle | State::Missing(_) => {
             *s = State::Loading;
-            if std::thread::Builder::new().name("grindwatch-minimaps".into()).spawn(load).is_err() {
+            // Every minimap of data.grf after a game patch: below the game clients (`throttle`).
+            if std::thread::Builder::new()
+                .name("grindwatch-minimaps".into())
+                .spawn(|| {
+                    let _below = crate::throttle::background();
+                    load()
+                })
+                .is_err()
+            {
                 *s = State::Missing(Instant::now());
             }
             None

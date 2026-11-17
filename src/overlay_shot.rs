@@ -123,9 +123,10 @@ fn paint(ui: &mut egui::Ui, job: &Mutex<Job>, notifier: &Notifier) {
     if let Some(image) = image {
         j.done = true;
         let (caption, text, notifier) = (j.caption.clone(), j.text.clone(), notifier.clone());
-        // Packing the picture takes a moment: not in the window's frame. The last one stays in
-        // debug/statusbild.png, to see what went out.
+        // Packing the picture takes a moment: not in the window's frame, and below the client in
+        // front (`throttle`). The last one stays in debug/statusbild.png, to see what went out.
         std::thread::spawn(move || {
+            let _below = grindwatch::throttle::background();
             let cmd = match png(&image) {
                 Ok(png) => {
                     let dir = grindwatch::config::data_dir().join("debug");
@@ -142,7 +143,9 @@ fn paint(ui: &mut egui::Ui, job: &Mutex<Job>, notifier: &Notifier) {
     if j.frames == FIRST_SHOT || (j.frames > FIRST_SHOT && (j.frames - FIRST_SHOT) % SHOT_AGAIN == 0) {
         ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
     }
-    ctx.request_repaint();
+    // Twenty frames a second at most until the picture came: a window off every screen may draw
+    // as fast as it can, up to `GIVE_UP` long.
+    ctx.request_repaint_after(Duration::from_millis(50));
 }
 
 impl App {

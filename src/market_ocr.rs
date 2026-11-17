@@ -4507,10 +4507,13 @@ pub fn enchant(text: &str) -> Option<&'static str> {
         return Some(e);
     }
     // Only named ones: "STR +3" and the like differ in one digit from their neighbours. And only
-    // one: "HP Stone (Middle)" and "SP Stone (Middle)" are one letter apart.
+    // one: "HP Stone (Middle)" and "SP Stone (Middle)" are one letter apart. One slip changes the
+    // length by one letter at most: the distance only for those (it ran for some 200 names on
+    // every line of every item window).
+    let letters = f.chars().count();
     let mut near = list
         .iter()
-        .filter(|(k, ks, _)| *ks == s && k.len() >= 10 && k.chars().filter(|c| c.is_alphabetic()).count() >= 8)
+        .filter(|(k, ks, _)| *ks == s && k.len() >= 10 && k.chars().count().abs_diff(letters) <= 1 && k.chars().filter(|c| c.is_alphabetic()).count() >= 8)
         .filter(|(k, _, _)| strsim::levenshtein(k, &f) <= 1)
         .map(|(_, _, e)| *e);
     match (near.next(), near.next()) {

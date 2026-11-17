@@ -100,6 +100,13 @@ const MARKET_OFF_LOADING_SECS: f64 = 20.0;
 /// the whole picture by OCR (for the big window) only every `UI_SEARCH_FULL` seconds.
 const UI_SEARCH: f64 = 8.0;
 const UI_SEARCH_FULL: f64 = 45.0;
+/// The longest pause between two OCRs of the whole picture of a client whose character window
+/// stays unfound (covered, another program in front, a layout no reader knows).
+const UI_SEARCH_FULL_MAX: f64 = 600.0;
+/// Searches for a character window per tick, over all clients: after a start or an update all
+/// clients searched in the same tick, each with up to 8 OCRs and every 45 s one of the whole
+/// picture in tiles at twice its size (27.10.2026). The others wait for the next tick.
+const UI_SEARCHES_PER_TICK: u32 = 1;
 /// Where the "L" of "Lv." sits in the small HUD line at its usual place.
 const HUD_L: (i32, i32) = vitals::LEVEL_AT;
 /// A client without a name this long keeps pictures of its reads (`debug/name_*`), for a few
@@ -273,9 +280,9 @@ fn day_plan_text(day: &[grindwatch::storageplan::Run], _nights: &[grindwatch::st
 }
 
 /// The last reminder of a storage run comes this long before its deadline; the plan is made
-/// this often.
+/// this often (every 10 s up to 1.3.292).
 const PLAN_LAST_SECS: f64 = 900.0;
-const PLAN_EVERY: f64 = 10.0;
+const PLAN_EVERY: f64 = 30.0;
 
 /// The message about the next storage run, short: whom to empty by when, and when the one
 /// after comes. `last`: the reminder a quarter of an hour before the deadline.
@@ -1722,6 +1729,9 @@ struct Client {
     casts: grindwatch::castwatch::CastWatch,
     ui_search_at: f64,
     ui_full_at: f64,
+    /// The pause before the next OCR of the whole picture (`find_character_window`): from
+    /// `UI_SEARCH_FULL`, doubling up to `UI_SEARCH_FULL_MAX` while it finds nothing.
+    ui_full_gap: f64,
     /// The last read of the big window not yet taken by the tick (HP and SP), the weight it showed
     /// last, and the reads in a row that did not find it.
     basic_read: Option<grindwatch::basicinfo::Basic>,
@@ -2044,6 +2054,7 @@ impl Client {
             casts: Default::default(),
             ui_search_at: 0.0,
             ui_full_at: 0.0,
+            ui_full_gap: UI_SEARCH_FULL,
             basic_read: None,
             basic_weight: None,
             basic_bar_over: false,
@@ -3056,8 +3067,9 @@ fn diag_state(c: &Client, slot: usize, clients: usize, screen_read: bool, now: f
 
 /// Hands a diagnostic report of window `slot` to the queue (`diagreport::queue`): the sheet
 /// `lines`, then what each reader sees in `frame` (`lobby::explain`), and the picture, unless the
-/// window is read from the screen (it could show another program). Made on a thread of its own:
-/// the readers and the PNG of a whole picture take a while.
+/// window is read from the screen (it could show another program). Made by the side work
+/// (`throttle::later`), below the client in front, one after the other: the readers and the PNG
+/// of a whole picture take a while.
 fn diag_queue(slot: usize, screen_read: bool, reason: &'static str, frame: Rgba, mut lines: Vec<String>) {
     // The player switched the diagnostic reports off.
     if !grindwatch::market::diagnostics() {
@@ -3067,7 +3079,7 @@ fn diag_queue(slot: usize, screen_read: bool, reason: &'static str, frame: Rgba,
         lines.push(SCREEN_NO_PICTURE.to_string());
     }
     let dir = data_dir();
-    let _ = std::thread::Builder::new().name("diagnosebild".into()).spawn(move || {
+    grindwatch::throttle::later(move || {
         lines.push(String::new());
         lines.push("Was die Leser in diesem Bild sehen:".to_string());
         lines.extend(lobby::explain(&frame));
@@ -4558,6 +4570,8 @@ struct Engine {
     avatar_ver: u64,
     alerts: Vec<String>,
     ocr_left: u32,
+    /// Searches for a character window left this tick (`UI_SEARCHES_PER_TICK`).
+    ui_searches_left: u32,
     weight_log: WeightLog,
     weight_log_dirty: bool,
     /// Potions and converters used per character (`verbrauch.json`), and the forecasts against
@@ -4569,9 +4583,11 @@ struct Engine {
     /// one in `levelup-protokoll.csv`: the EXP counted against the table.
     level_runs: grindwatch::levelrun::LevelRuns,
     /// The frame rate of every client and its gaps (`debug/fps-protokoll.csv`), measured only on
-    /// the PC that runs the market server.
+    /// the PC that runs the market server, and there only on demand (`watch_fps`).
     fps: crate::fpswatch::FpsWatch,
     fps_on: bool,
+    /// `debug/bildrate.flag` exists, and when that was last looked at.
+    fps_flag: (bool, Option<f64>),
     /// The pace of every character's earlier hunts per map (`tempo-verlauf.json`).
     pace: grindwatch::pace::PaceLog,
     /// The EXP table against the battle log (`exp-tabelle-gelernt.json`), and the table in use:
@@ -4749,6 +4765,7 @@ impl Engine {
             avatar_ver: 1,
             alerts: Vec::new(),
             ocr_left: OCR_PER_TICK,
+            ui_searches_left: UI_SEARCHES_PER_TICK,
             weight_log,
             weight_log_dirty: false,
             usage: grindwatch::verbrauch::UsageLog::load(&usage_path()),
@@ -4757,6 +4774,7 @@ impl Engine {
             level_runs: grindwatch::levelrun::LevelRuns::load(&level_runs_path()),
             fps: crate::fpswatch::FpsWatch::new(),
             fps_on: false,
+            fps_flag: (false, None),
             pace,
             needs,
             table,
@@ -4909,6 +4927,7 @@ impl Engine {
             self.kill_calm();
             self.market_front(self.now());
             self.ocr_left = OCR_PER_TICK;
+            self.ui_searches_left = UI_SEARCHES_PER_TICK;
             // Rotate the starting client so the OCR budget is shared fairly.
             let mut ids = self.order.clone();
             if !ids.is_empty() {
@@ -4921,7 +4940,7 @@ impl Engine {
             }
             self.save_window_names(now);
             self.save_held(false);
-            self.watch_fps();
+            self.watch_fps(now);
             // The test run reports every second, so a test ends once the tracker has read what
             // it waits for, however busy the PC is (not after a fixed time).
             if crate::grabber::pictures() && now >= next_report {
@@ -5074,9 +5093,17 @@ impl Engine {
     }
 
     /// The frame rate of every client (`fpswatch`): the pictures each showed since the last tick.
-    /// Only where the market server runs (the author's PC); the players' trackers measure nothing.
-    fn watch_fps(&mut self) {
-        let on = grindwatch::market::server_running();
+    /// Only where the market server runs (the author's PC), and there only while
+    /// `debug/bildrate.flag` exists (looked for every few seconds); the players' trackers measure
+    /// nothing. Measuring takes every picture of every client from the graphics card the moment it
+    /// is shown, ~60 a second each, ~540 with 9 clients, where the reading takes one only when it
+    /// reads. Before the PC went off on 24. and 27.10.2026 the clients' pictures had stopped for
+    /// minutes; the user: "alles drosseln" (28.10.2026).
+    fn watch_fps(&mut self, now: f64) {
+        if self.fps_flag.1.is_none_or(|t: f64| now - t >= 5.0) {
+            self.fps_flag = (data_dir().join("debug").join("bildrate.flag").exists(), Some(now));
+        }
+        let on = self.fps_flag.0 && grindwatch::market::server_running();
         if on != self.fps_on {
             self.fps_on = on;
             self.grabber.set_measure(on);
@@ -5577,7 +5604,7 @@ impl Engine {
         let dir = data_dir().join("debug");
         let (frame, text) = (frame.clone(), format!("-- Mitte (Erkennung) --\n{}{}", text, all));
         // A full PNG takes a moment to write: not in the engine's tick.
-        std::thread::spawn(move || {
+        grindwatch::throttle::later(move || {
             let _ = std::fs::create_dir_all(&dir);
             let _ = save_png_rgba(&dir.join(format!("{stem}.png")), &frame);
             let _ = std::fs::write(dir.join(format!("{stem}.txt")), text);
@@ -5969,7 +5996,7 @@ impl Engine {
                     let stem = format!("trennbox_{}_{}", chrono::Local::now().format("%H%M%S"), win);
                     let dir = data_dir().join("debug");
                     let text = raw.clone();
-                    std::thread::spawn(move || {
+                    grindwatch::throttle::later(move || {
                         let _ = std::fs::create_dir_all(&dir);
                         let _ = save_png_rgba(&dir.join(format!("{stem}.png")), &crop);
                         let _ = std::fs::write(dir.join(format!("{stem}.txt")), text);
@@ -6776,7 +6803,7 @@ impl Engine {
             let who = c.name.clone().unwrap_or_else(|| format!("Fenster {}", id));
             let map_label = c.map.clone().unwrap_or_default();
             let path = data_dir().join("debug").join("markt-protokoll.txt");
-            std::thread::spawn(move || {
+            grindwatch::throttle::later(move || {
                 use std::io::Write;
                 if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
                     let _ = f.write_all(format!("{stamp}  {who} ({map_label})  {line}\r\n").as_bytes());
@@ -7019,7 +7046,7 @@ impl Engine {
         });
         if !notes.is_empty() || rec.is_some() {
             let dir = data_dir().join("debug");
-            std::thread::spawn(move || {
+            grindwatch::throttle::later(move || {
                 let _ = std::fs::create_dir_all(&dir);
                 let path = dir.join("markt-protokoll.txt");
                 // Kept small: past 256 KB the older half goes.
@@ -7047,7 +7074,7 @@ impl Engine {
             self.shop_saves = (self.shop_saves.0 + 1, now);
             let stem = format!("shop_{}", chrono::Local::now().format("%H%M%S"));
             let dir = data_dir().join("debug");
-            std::thread::spawn(move || {
+            grindwatch::throttle::later(move || {
                 let _ = std::fs::create_dir_all(&dir);
                 let _ = save_png_rgba(&dir.join(format!("{stem}.png")), &img);
                 let _ = std::fs::write(dir.join(format!("{stem}.txt")), text);
@@ -7274,7 +7301,7 @@ impl Engine {
                     text.push_str(&format!("\n{:>5.0} {:>5.0} {:>4.0}x{:<3.0} {}", l.x, l.y, l.w, l.h, l.text));
                 }
                 let (dir, img) = (data_dir().join("debug"), img.clone());
-                std::thread::spawn(move || {
+                grindwatch::throttle::later(move || {
                     let _ = std::fs::create_dir_all(&dir);
                     let _ = save_png_rgba(&dir.join(format!("{stem}.png")), &img);
                     let _ = std::fs::write(dir.join(format!("{stem}.txt")), text);
@@ -7419,6 +7446,11 @@ impl Engine {
         if now < c.ui_search_at || c.loading || c.out_of_game() {
             return;
         }
+        // One search a tick over all clients; this one is due again at the next tick.
+        if self.ui_searches_left == 0 {
+            return;
+        }
+        self.ui_searches_left -= 1;
         c.ui_search_at = now + UI_SEARCH;
         let whole = now >= c.ui_full_at;
         let Some(frame) = self.grab(id, 0, 0, w.w, w.h) else { return };
@@ -7429,6 +7461,7 @@ impl Engine {
             if hp.is_some() || sp.is_some() {
                 if let Some(c) = self.clients.get_mut(&id) {
                     (c.win_at, c.header_fp, c.next_header) = (at, None, now);
+                    c.ui_full_gap = UI_SEARCH_FULL;
                 }
                 self.name_log(id, format!("Suche: Zeile über der HP-Leiste bei {at:?} gefunden"), now);
                 return;
@@ -7439,7 +7472,11 @@ impl Engine {
         let buttons = grindwatch::basicinfo::windows(&frame);
         let mut others = Vec::new();
         for at in buttons.iter().copied().take(6) {
-            self.ocr_left = self.ocr_left.saturating_sub(1);
+            // Each read counts against the tick's OCRs (`OCR_PER_TICK`); the rest at the next search.
+            if self.ocr_left == 0 {
+                break;
+            }
+            self.ocr_left -= 1;
             let crop = frame.crop(at.0, at.1, bw, bh);
             let lines = self.ocr_lines(&grindwatch::basicinfo::ink(&crop), 3, Some(true)).unwrap_or_default();
             if grindwatch::basicinfo::parse(&lines).is_none() {
@@ -7449,19 +7486,29 @@ impl Engine {
             }
             if let Some(c) = self.clients.get_mut(&id) {
                 (c.basic_at, c.basic_misses, c.header_fp, c.next_header) = (Some(at), 0, None, now);
+                c.ui_full_gap = UI_SEARCH_FULL;
             }
             self.name_log(id, format!("Suche: Basic Information am Titelknopf bei {at:?} gefunden"), now);
             return;
         }
-        // Else OCR of the top left, and more rarely of the whole picture.
-        self.ocr_left = self.ocr_left.saturating_sub(1);
+        // Else OCR of the top left, and more rarely of the whole picture; with this tick's OCRs
+        // used up, at the next search.
+        if self.ocr_left == 0 {
+            self.name_log(id, format!("Suche: kein Charakterfenster ({} Fenster mit Titelknopf, keins davon: {others:?}; OCR oben links beim nächsten Mal)", buttons.len()), now);
+            return;
+        }
+        self.ocr_left -= 1;
         let corner = frame.crop(0, 0, frame.w.min(640), frame.h.min(420));
         let mut lines = self.ocr_lines(&corner, 2, Some(true)).unwrap_or_default();
-        if grindwatch::basicinfo::title(&lines).is_none() && whole {
+        // The whole picture is read in tiles at twice its size, several OCRs at once: only with
+        // OCRs of the tick left, and less often while it finds nothing (`UI_SEARCH_FULL_MAX`).
+        if grindwatch::basicinfo::title(&lines).is_none() && whole && self.ocr_left >= 2 {
             if let Some(c) = self.clients.get_mut(&id) {
-                c.ui_full_at = now + UI_SEARCH_FULL;
+                c.ui_full_at = now + c.ui_full_gap;
+                c.ui_full_gap = (c.ui_full_gap * 2.0).min(UI_SEARCH_FULL_MAX);
             }
             lines = self.ocr_tiles(&frame, true);
+            self.ocr_left = 0;
         }
         let Some(t) = grindwatch::basicinfo::title(&lines) else {
             let text = format!("Suche: kein Charakterfenster ({} Fenster mit Titelknopf, keins davon: {others:?}; OCR oben links ohne Titel)", buttons.len());
@@ -7472,6 +7519,7 @@ impl Engine {
         let at = (t.x.round() as i32 + dx, t.y.round() as i32 + dy);
         if let Some(c) = self.clients.get_mut(&id) {
             (c.basic_at, c.basic_misses, c.header_fp, c.next_header) = (Some(at), 0, None, now);
+            c.ui_full_gap = UI_SEARCH_FULL;
         }
         self.name_log(id, format!("Suche: Basic Information über OCR des Titels „{}“ bei {at:?} gefunden", t.text), now);
     }
@@ -7733,7 +7781,7 @@ impl Engine {
         }
         let dir = data_dir().join("debug");
         let img = img.clone();
-        std::thread::spawn(move || {
+        grindwatch::throttle::later(move || {
             let _ = std::fs::create_dir_all(&dir);
             let _ = save_png_rgba(&dir.join(format!("{stem}.png")), &img);
             let _ = std::fs::write(dir.join(format!("{stem}.txt")), text);
@@ -9204,8 +9252,11 @@ impl Engine {
             })
             .collect();
         self.shared.lock().unwrap().gym_hints = gym_hints;
-        let plan = grindwatch::storageplan::plan_with(&invs, 3, &nights, PLAN_WAIT);
+        // Made once: the plan of the messages is the first three runs of the day's (each run
+        // depends only on the ones before). Up to 1.3.292 both were searched every 10 s, up to a
+        // second of a processor each time on the reading thread.
         let day = grindwatch::storageplan::plan_with(&invs, 12, &nights, PLAN_WAIT);
+        let plan: Vec<grindwatch::storageplan::Run> = day.iter().take(3).cloned().collect();
         let wanted = {
             let mut s = self.shared.lock().unwrap();
             // The window shows every run of the next 24 hours (the first is the same in both).

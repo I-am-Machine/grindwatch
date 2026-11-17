@@ -1600,7 +1600,11 @@ fn start_error(e: &std::io::Error) -> UpdError {
 /// it does not start or ends at once.
 fn install(rel: &Release, url: &str, opts: &Options, progress: &mut dyn FnMut(u64, u64), starting: &mut dyn FnMut(), log: &impl Fn(String)) -> Result<(), UpdError> {
     let _busy = Busy::new(&opts.exe);
+    // Unpacking, the difference applied, two checksums over 27 MB: below the game clients
+    // (`throttle`), the tracker's reading goes on meanwhile.
+    let below = crate::throttle::background();
     let new = download_noting(rel, &opts.exe, url, progress, &mut |text| log(text))?;
+    drop(below);
     log(format!("Version {} heruntergeladen und geprüft: {} Bytes", rel.version, std::fs::metadata(&new).map_or(0, |m| m.len())));
     let swapped = swap_in(&opts.exe, &new)?;
     log(format!("getauscht: bisherige Version liegt als {}", swapped.alt.display()));
