@@ -74,6 +74,7 @@ pub mod statusicons;
 pub mod storageplan;
 pub mod telegram;
 pub mod textfile;
+pub mod throttle;
 pub mod traffic;
 #[doc(hidden)]
 pub mod testdata;

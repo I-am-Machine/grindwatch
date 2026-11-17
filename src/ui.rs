@@ -4240,6 +4240,16 @@ impl eframe::App for App {
             self.show_plan = false;
             self.show_market = false;
         }
+        // Hidden behind the tray icon (closed with "×"), the page is not laid out: Windows never
+        // tells a hidden window that it is unseen, so eframe went on laying out and painting the
+        // whole page every half second and at every tick of the reading, the market page with its
+        // questions to the server too (27.10.2026). The overview over the game, the panels and a
+        // picture for Telegram go on.
+        if platform::window_hidden() && self.capture.is_none() && self.shared.lock().unwrap().status_request.is_none() {
+            self.overlay_window(&ctx, &views);
+            ctx.request_repaint_after(Duration::from_millis(500));
+            return;
+        }
         self.market_sync();
         egui::Panel::top("top").frame(egui::Frame::NONE.fill(BG).inner_margin(egui::Margin { left: 14, right: 14, top: 8, bottom: 6 })).show(ui, |ui| {
             ui.horizontal(|ui| {
