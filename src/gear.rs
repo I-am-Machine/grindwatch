@@ -41,6 +41,18 @@ pub fn is_gear(item: &str) -> bool {
     kind(item).is_some()
 }
 
+/// Kinds of gear the game never makes a crafted piece of: a Blacksmith forges weapons, an
+/// Alchemist brews potions, bottles and Embryos; armour, hats, garments, shoes, accessories,
+/// shields and costumes come only as they drop or are given.
+const NEVER_CRAFTED: [&str; 10] = ["Armor", "Shoes", "Garment", "Headgear", "Helmet", "Helm", "Accessory", "Shield", "Shadow Equipment", "Special Equipment"];
+
+/// Whether a crafted piece, its maker's name in front ("Fresh2Sell's Embryo", "+8 Selling`Man's
+/// Gladius"), may be of this item: a weapon or no gear. "Hunter's Cap" is no Cap of a maker named
+/// Hunter: trackers up to 1.3.274 sent the client's Hunter’s Cape so, as a hat of the NPC list.
+pub fn may_be_crafted(item: &str) -> bool {
+    kind(item).is_none_or(|k| !NEVER_CRAFTED.contains(&k) && !k.starts_with("Costume"))
+}
+
 /// Gear an NPC enchants by the client's enchant list (`tools/enchantable.py`).
 const ENCHANTABLE: &str = include_str!("../assets/roz_enchantable.txt");
 
@@ -66,11 +78,14 @@ const NO_OPTIONS: [&str; 4] = ["Accessory", "Headgear", "Helmet", "Shield"];
 /// without options (`NO_OPTIONS`) that nothing enchants: not in the client's enchant list (Taming
 /// Ring, Poring Village Carrot and Leek), not the Subjugation Team's Ring (it takes "AGI +1",
 /// "Crit Lv.1" and the like at any refine). And Subjugation Team's Armor below +9: it never has
-/// random options and takes an essence only from refine +9 on (the user, on 16.10.2026).
+/// random options and takes an essence only from refine +9 on (the user, on 16.10.2026). The
+/// Shoulder Belt and the Boots of the same set (a reward, no drop) neither: 1,291 belt and 258
+/// boots windows of every tracker up to 20.10.2026 showed no option, the market's rows of them
+/// no enchant; their +9 waits for its window like the armor's.
 pub fn bare(item: &str) -> bool {
     let (refine, rest) = crate::market::split_refine(item);
     let k = key(rest);
-    if k == "subjugationteamsarmor" {
+    if matches!(k.as_str(), "subjugationteamsarmor" | "subjugationteamsshoulderbelt" | "subjugationteamboots" | "subjugationteamsboots") {
         return refine.unwrap_or(0) < 9;
     }
     kind(item).is_some_and(|kind| NO_OPTIONS.contains(&kind)) && !k.starts_with("costume") && k != "subjugationteamsring" && !enchantable().contains(&k)
@@ -95,11 +110,27 @@ mod tests {
     }
 
     #[test]
+    fn crafted_pieces_are_weapons_or_no_gear() {
+        for crafted in ["Gladius", "+8 Gladius", "Two-Handed Axe", "Saber", "Stunner", "Haedonggum", "Embryo", "Alcohol", "Blue Potion", "Glistening Coat", "Plant Bottle"] {
+            assert!(may_be_crafted(crafted), "{crafted}");
+        }
+        for never in ["Cap", "Hunter’s Cape", "Boots", "Nordfeld Mantle", "Glove", "Guard", "[Costume] Ghost Bat", "Nordfeld Platinum Helm"] {
+            assert!(!may_be_crafted(never), "{never}");
+        }
+    }
+
+    #[test]
     fn subjugation_armor_below_nine_is_bare() {
         assert!(bare("Subjugation Team's Armor") && bare("+0 Subjugation Team's Armor") && bare("+8 Subjugation Team's Armor"));
         assert!(!bare("+9 Subjugation Team's Armor") && !bare("+10 Subjugation Team's Armor"));
         assert!(!bare("Subjugation Team's Ring") && !bare("Nordfeld Soldier's Armor"));
         assert!(is_gear("Subjugation Team's Armor"));
+        // The belt and the boots of the set alike (the client spells "Subjugation Team Boots").
+        for piece in ["Subjugation Team's Shoulder Belt", "Subjugation Team Boots", "Subjugation Team's Boots"] {
+            assert!(bare(piece) && bare(&format!("+8 {piece}")), "{piece}");
+            assert!(!bare(&format!("+9 {piece}")) && !bare(&format!("+10 {piece}")), "{piece}");
+        }
+        assert!(is_gear("Subjugation Team's Shoulder Belt") && is_gear("Subjugation Team Boots"));
     }
 
     /// The window only for an item that could have affixes or enchants (the user's rule): the
@@ -118,7 +149,7 @@ mod tests {
         for window in [
             "Jacket", "Hood", "Wand", "Club", "Book", "Sage's Diary", "Hill Patrol Boots", "Nordfeld Platinum Helm", "+7 Nordfeld Onyx Helm",
             "Taming Ring", "Poring Village Leek", "Poring Village Carrot", "Subjugation Team's Ring", "[Costume] Panda Rabbit", "[Costume] Pagdaya",
-            "[Costume] Nordfeld Platinum Helm", "Subjugation Team's Shoulder Belt", "+9 Subjugation Team's Armor",
+            "[Costume] Nordfeld Platinum Helm", "+9 Subjugation Team's Shoulder Belt", "+9 Subjugation Team's Armor",
         ] {
             assert!(is_gear(window) && !bare(window), "{window}");
         }

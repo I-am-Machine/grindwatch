@@ -515,6 +515,7 @@ pub fn uninstall() -> Vec<String> {
         }
         shell::remove_start_menu();
         shell::remove_uninstall_entry();
+        grindwatch::win::gameprio::remove_task();
         if let Some(target) = install_target() {
             let running_from_it = grindwatch::setup::same_path(&exe_path(), &target);
             if let Err(e) = shell::remove_installed(&target, running_from_it) {
@@ -534,6 +535,30 @@ pub fn uninstall_entry_set() -> Result<(), String> {
     #[cfg(not(windows))]
     {
         Err("Nur unter Windows".into())
+    }
+}
+
+/// „Spiel-Prio“ on: the helper with administrator rights set up and running (see
+/// `grindwatch::win::gameprio`). `ask`: Windows may ask for the rights (the player just turned
+/// it on). Off needs no call: the helper reads the switch and ends.
+pub fn game_priority_on(ask: bool) {
+    #[cfg(windows)]
+    grindwatch::win::gameprio::switch_on(ask);
+    #[cfg(not(windows))]
+    let _ = ask;
+}
+
+/// What went wrong with „Spiel-Prio“ last; whether its setup is under way; and true once when a
+/// refused or failed setup turned the switch off again.
+pub fn game_priority_state() -> (Option<String>, bool, bool) {
+    #[cfg(windows)]
+    {
+        use grindwatch::win::gameprio;
+        (gameprio::problem(), gameprio::busy(), gameprio::take_turned_off())
+    }
+    #[cfg(not(windows))]
+    {
+        (None, false, false)
     }
 }
 
@@ -697,16 +722,39 @@ pub fn selftest(ocr_lang: &str, data_dir: &std::path::Path) -> Vec<CheckResult> 
     out
 }
 
-/// Runs the whole tracker above normal priority. Below normal, with its reading threads at the
-/// lowest (until 1.3.140), every build or other busy program held it off for seconds, the
-/// Windows OCR and the capture threads too, and item windows opened on the market meanwhile were
-/// never read (17.10.2026: 16 builds on 16 cores, 12.6 s and 5 s without a look). It takes
-/// about 2 % of the PC, so the game clients lose next to nothing.
+/// Runs the whole tracker at normal priority on all processors. Below normal, with its reading
+/// threads at the lowest (until 1.3.140), every build or other busy program held it off for
+/// seconds, the Windows OCR and the capture threads too, and item windows opened on the market
+/// meanwhile were never read (17.10.2026: 16 builds on 16 cores, 12.6 s and 5 s without a look).
+/// Above normal (1.3.141 to 1.3.271) it went before the game window in front, the one the player
+/// plays in, which runs at normal (the clients in the background put themselves at idle): on
+/// 05.11.2026 the mouse and every click lagged in the game with 8 clients and got much better
+/// with the tracker at normal. Normal is as high as the client in front, so neither waits for the
+/// other, and still above every program at below normal or idle. Builds no longer run on the
+/// players' PC (they run on the server since 3.11.2026).
+///
+/// Started below normal from anywhere but the programs folder it stays there with the processors
+/// it got: that is a test run of a build or of the release gate, which run below the game clients
+/// on 2 of the 8 cores (`tools/lowprio.rs`). The three test runs of a release gate raised
+/// themselves above normal and took the CPU from the game clients, which run at idle in the
+/// background (24.10.2026). The installed copy always goes to normal, whoever started it.
 pub fn reading_process_priority() {
     #[cfg(windows)]
     unsafe {
-        use windows::Win32::System::Threading::{GetCurrentProcess, SetPriorityClass, ABOVE_NORMAL_PRIORITY_CLASS};
-        let _ = SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
+        use windows::Win32::System::Threading::{
+            GetCurrentProcess, GetPriorityClass, GetProcessAffinityMask, SetPriorityClass, SetProcessAffinityMask,
+            BELOW_NORMAL_PRIORITY_CLASS, IDLE_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS,
+        };
+        let me = GetCurrentProcess();
+        let class = GetPriorityClass(me);
+        if (class == IDLE_PRIORITY_CLASS.0 || class == BELOW_NORMAL_PRIORITY_CLASS.0) && !is_installed() {
+            return;
+        }
+        let _ = SetPriorityClass(me, NORMAL_PRIORITY_CLASS);
+        let (mut mine, mut system) = (0usize, 0usize);
+        if GetProcessAffinityMask(me, &mut mine, &mut system).is_ok() && mine != system && system != 0 {
+            let _ = SetProcessAffinityMask(me, system);
+        }
     }
 }
 

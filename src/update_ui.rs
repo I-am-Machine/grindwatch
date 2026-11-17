@@ -35,7 +35,26 @@ pub(super) struct UpdateUi {
     /// This PC runs the market server: its release script installs here, never the tracker.
     server_here: bool,
     log: PathBuf,
+    /// The small window with the bank account for donations is open (`donate_footer`).
+    donate: bool,
+    /// „Spiel-Prio“ (`AppConfig::game_priority`).
+    game_prio: bool,
 }
+
+/// The bank account for donations, shown by "Spenden" in the footer (`donate_footer`): the
+/// operator's account as the user gave it on 3.11.2026 (check digits verified).
+const DONATE_HOLDER: &str = "Benito Exner";
+const DONATE_IBAN: &str = "DE87 1001 1001 2914 0618 69";
+const DONATE_PURPOSE: &str = "Grindwatch";
+/// Donations by card, opened in the browser (`card_link` adds the UI language): the operator's
+/// route on the Cortension API (Infrastructure repo, terraform/aws/grindwatch_donate.tf, since
+/// 11.11.2026). It answers with a Stripe Checkout page where the giver picks the amount (5 €
+/// suggested, 1–1000 €; card, Apple Pay, Google Pay, whatever the Stripe account allows). Nothing
+/// is paid inside the tracker and no key of the account is in it. Empty: no card button. Without
+/// an IBAN and without a link there is no "Spenden" at all.
+const DONATE_CARD_URL: &str = "https://rp53q0js28.execute-api.eu-central-1.amazonaws.com/prod/grindwatch-spende";
+/// The heart of the "Spenden" button.
+const DONATE_PINK: Color32 = Color32::from_rgb(240, 98, 132);
 
 impl UpdateUi {
     pub(super) fn new(ctx: &egui::Context) -> Self {
@@ -63,6 +82,8 @@ impl UpdateUi {
             auto: cfg.auto_install,
             server_here: cfg.market.server_on,
             log,
+            donate: false,
+            game_prio: cfg.game_priority,
         }
     }
 }
@@ -85,6 +106,8 @@ impl UpdateUi {
             auto: false,
             server_here: false,
             log: PathBuf::new(),
+            donate: false,
+            game_prio: false,
         }
     }
 }
@@ -120,13 +143,15 @@ impl App {
         if let Some(install) = grindwatch::market::install_id() {
             self.update.updater.set_report(&install, self.update.auto && !self.update.server_here);
         }
-        // Automatic updates: only while no store, no Shop Search and no store row waiting for
-        // its map would be lost with the restart.
-        if self.update.auto && !self.update.server_here {
+        // Automatic updates (the switch, or the operator asks for the update, `update::WANTED_FILE`):
+        // only while no store, no Shop Search and no store row waiting for its map would be lost
+        // with the restart.
+        if self.update_by_itself() {
             let quiet = !self.shared.lock().unwrap().market_busy;
             if self.update.updater.auto(quiet) {
                 let version = self.update.updater.state().available.as_ref().map(|r| r.version.to_string()).unwrap_or_default();
-                grindwatch::update::note(Some(&self.update.log), &format!("automatisch: Version {} wird installiert (auf dem Server-PC getestet, kein Laden offen)", version));
+                let why = if self.update.auto { "automatisch" } else { "vom Betreiber angefordert" };
+                grindwatch::update::note(Some(&self.update.log), &format!("{why}: Version {} wird installiert (auf dem Server-PC getestet, kein Laden offen)", version));
                 // The player sees what happens.
                 self.update.panel = true;
             } else if self.update.updater.state().available.is_some() {
@@ -135,6 +160,13 @@ impl App {
                 ctx.request_repaint_after(Duration::from_secs(20));
             }
         }
+    }
+
+    /// Whether the tested version goes in by itself: automatic updates are on, or the operator
+    /// asks this installation for the update (`update::State::wanted`, also with the switch off).
+    /// Never on the PC with the market server, where the release script installs.
+    fn update_by_itself(&self) -> bool {
+        (self.update.auto || self.update.updater.state().wanted) && !self.update.server_here
     }
 
     /// The toggle for automatic updates beside the version in the footer. On the PC with the
@@ -154,9 +186,35 @@ impl App {
         }
     }
 
-    /// With automatic updates on: when the one on offer comes by itself.
+    /// „Spiel-Prio“ in the footer: every Ragnarok client at high priority (see
+    /// `grindwatch::win::gameprio`). Turning it on sets up the helper with administrator rights
+    /// the first time (Windows asks); refused or failed, the switch goes off again and what went
+    /// wrong shows beside it.
+    fn game_prio_toggle(&mut self, ui: &mut egui::Ui) {
+        let (problem, busy, turned_off) = platform::game_priority_state();
+        if turned_off {
+            self.update.game_prio = false;
+        }
+        let tip = tr!("Alle Ragnarok-Clients laufen mit hoher Priorität, auch die im Hintergrund, die sich sonst selbst auf Leerlauf stellen. Ragnarok läuft als Administrator, darum ändert das ein kleiner Helfer mit Administratorrechten: Beim ersten Einschalten fragt Windows einmal, danach startet er bei jeder Anmeldung von selbst.");
+        let mut on = self.update.game_prio;
+        let toggle = egui::Checkbox::new(&mut on, RichText::new(tr!("Spiel-Prio")).font(reg(11.5)).color(MUTED));
+        if ui.add_enabled(!busy, toggle).on_hover_text(tip).on_disabled_hover_text(tip).changed() {
+            self.update.game_prio = on;
+            let _ = grindwatch::config::save_game_priority(&grindwatch::config::config_path(), on);
+            if on {
+                platform::game_priority_on(true);
+            }
+        }
+        if busy {
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
+        } else if let Some(problem) = problem {
+            ui.label(RichText::new(tr!("Spiel-Prio fehlt")).font(reg(11.5)).color(WARN)).on_hover_text(problem);
+        }
+    }
+
+    /// With automatic updates on (or asked by the operator): when the one on offer comes by itself.
     fn auto_when(&mut self, ui: &mut egui::Ui, install: &Install) {
-        if !self.update.auto || self.update.server_here || *install != Install::Idle {
+        if !self.update_by_itself() || *install != Install::Idle {
             return;
         }
         let tested = {
@@ -267,7 +325,7 @@ impl App {
                         let text = if left <= 1 { tr!("Neuer Versuch gleich …").to_string() } else { trf!("Neuer Versuch in {} s, oder gleich mit dem Knopf.", left) };
                         ui.label(RichText::new(text).font(reg(12.0)).color(MUTED));
                         ui.ctx().request_repaint_after(Duration::from_secs(1));
-                    } else if gave_up && self.update.auto && !self.update.server_here {
+                    } else if gave_up && self.update_by_itself() {
                         ui.label(RichText::new(tr!("Kommt von selbst, sobald der Update-Server wieder antwortet, oder gleich mit dem Knopf.")).font(reg(12.0)).color(MUTED));
                     }
                     ui.add_space(4.0);
@@ -306,6 +364,8 @@ impl App {
     /// shows beside it for a while ("aktuell", or a problem), a newer version as the button in
     /// the header.
     pub(super) fn update_footer(&mut self, ui: &mut egui::Ui) {
+        // Right in the corner, first in this right-to-left row: never cut off by the status text.
+        self.donate_footer(ui);
         let (checking, checked, available) = {
             let s = self.update.updater.state();
             (s.checking, s.checked.clone(), s.available.is_some())
@@ -334,8 +394,118 @@ impl App {
         ui.add_space(6.0);
         self.auto_toggle(ui);
         ui.add_space(6.0);
+        self.game_prio_toggle(ui);
+        ui.add_space(6.0);
         self.diagnostics_toggle(ui);
     }
+
+    /// In the footer, in the bottom right corner: "Spenden" as a button of its own (a heart and
+    /// the word on a pink ground), so players see it. A click opens a small window: paying by
+    /// card on the operator's Stripe page (`DONATE_CARD_URL`, in the browser), and the bank
+    /// account (holder, IBAN, reference) with a button that copies the IBAN (without its spaces,
+    /// as banking sites want it). Nothing without either.
+    fn donate_footer(&mut self, ui: &mut egui::Ui) {
+        if DONATE_IBAN.is_empty() && DONATE_CARD_URL.is_empty() {
+            return;
+        }
+        let tip = if DONATE_CARD_URL.is_empty() { tr!("Grindwatch unterstützen: Kontoverbindung anzeigen") } else { tr!("Grindwatch unterstützen: per Karte oder Überweisung") };
+        if donate_button(ui, self.update.donate).on_hover_text(tip).clicked() {
+            self.update.donate = !self.update.donate;
+        }
+        ui.add_space(8.0);
+        if !self.update.donate {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new(RichText::new(tr!("Grindwatch unterstützen")).font(semi(14.0)))
+            .id(egui::Id::new("spende"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ui.ctx(), |ui| donate_window_body(ui, DONATE_CARD_URL, DONATE_IBAN));
+        if !open {
+            self.update.donate = false;
+        }
+    }
+}
+
+/// The card donation page in the tracker's language (`lang` = "de", "en", …): the Stripe page,
+/// the thank-you page after paying and the page after cancelling all follow it.
+fn card_link(card_url: &str, lang: &str) -> String {
+    let sep = if card_url.contains('?') { '&' } else { '?' };
+    format!("{card_url}{sep}lang={lang}")
+}
+
+/// What the donation window holds: with a payment link (`card_url`) the big button "Mit Karte
+/// spenden", which opens it in the browser, then the bank account (`iban`, unless empty) with
+/// "IBAN kopieren".
+pub(super) fn donate_window_body(ui: &mut egui::Ui, card_url: &str, iban: &str) {
+    let copied_id = egui::Id::new("spende-kopiert");
+    ui.set_width(330.0);
+    if card_url.is_empty() {
+        ui.label(RichText::new(tr!("Grindwatch ist kostenlos. Wer den Marktserver mittragen will, kann per Überweisung spenden:")).font(reg(12.5)).color(TEXT));
+    } else {
+        ui.label(RichText::new(tr!("Grindwatch ist kostenlos. Wer den Marktserver mittragen will, kann spenden, mit Karte oder per Überweisung.")).font(reg(12.5)).color(TEXT));
+        ui.add_space(8.0);
+        let card = egui::Button::new(RichText::new(tr!("Mit Karte spenden")).font(semi(13.5)).color(Color32::WHITE)).fill(DONATE_PINK).min_size(Vec2::new(330.0, 32.0));
+        if ui.add(card).on_hover_text(card_url).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            platform::open(&card_link(card_url, grindwatch::i18n::lang().code()));
+        }
+        ui.add(
+            egui::Label::new(RichText::new(tr!("Öffnet die Bezahlseite von Stripe im Browser: Betrag frei wählbar, z. B. mit Kreditkarte, Apple Pay oder Google Pay. Grindwatch selbst sieht keine Kartendaten.")).font(reg(11.5)).color(MUTED))
+                .wrap(),
+        );
+        if iban.is_empty() {
+            return;
+        }
+        ui.add_space(10.0);
+        ui.label(RichText::new(tr!("Oder per Überweisung:")).font(semi(12.5)).color(TEXT));
+    }
+    ui.add_space(8.0);
+    egui::Grid::new("spende-konto").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+        ui.label(RichText::new(tr!("Kontoinhaber")).font(reg(12.0)).color(MUTED));
+        ui.label(RichText::new(DONATE_HOLDER).font(semi(12.5)).color(TEXT));
+        ui.end_row();
+        ui.label(RichText::new(tr!("IBAN")).font(reg(12.0)).color(MUTED));
+        ui.label(RichText::new(iban).font(semi(12.5)).color(TEXT));
+        ui.end_row();
+        ui.label(RichText::new(tr!("Verwendungszweck")).font(reg(12.0)).color(MUTED));
+        ui.label(RichText::new(DONATE_PURPOSE).font(semi(12.5)).color(TEXT));
+        ui.end_row();
+    });
+    ui.add_space(8.0);
+    let copied = ui.data(|d| d.get_temp::<Instant>(copied_id)).is_some_and(|t| t.elapsed() < Duration::from_secs(3));
+    let label = if copied { tr!("Kopiert") } else { tr!("IBAN kopieren") };
+    if ui.button(RichText::new(label).font(reg(12.5))).clicked() {
+        ui.ctx().copy_text(iban.replace(' ', ""));
+        ui.data_mut(|d| d.insert_temp(copied_id, Instant::now()));
+        ui.ctx().request_repaint_after(Duration::from_secs(3));
+    }
+}
+
+/// The "Spenden" button of the footer: a small heart (our own drawing) and the word on a pink
+/// ground with a pink edge, brighter while hovered or while its window is open.
+fn donate_button(ui: &mut egui::Ui, open: bool) -> egui::Response {
+    let galley = ui.painter().layout_no_wrap(tr!("Spenden").to_string(), semi(11.5), Color32::PLACEHOLDER);
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(8.0 + 11.0 + 5.0 + galley.size().x + 9.0, 20.0), Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if ui.is_rect_visible(r) {
+        let p = ui.painter();
+        let strong = resp.hovered() || open;
+        let fill = Color32::from_rgba_unmultiplied(240, 98, 132, if strong { 80 } else { 46 });
+        p.rect(r, CornerRadius::same(10), fill, egui::Stroke::new(1.0, DONATE_PINK.gamma_multiply(if strong { 1.0 } else { 0.7 })), egui::StrokeKind::Inside);
+        paint_heart(p, Pos2::new(r.left() + 8.0 + 5.5, r.center().y), DONATE_PINK);
+        p.galley(Pos2::new(r.left() + 8.0 + 11.0 + 5.0, r.center().y - galley.size().y / 2.0), galley, TEXT);
+    }
+    resp
+}
+
+/// A heart about 11 × 10 around `c`: two round tops and the point below.
+fn paint_heart(p: &egui::Painter, c: Pos2, col: Color32) {
+    p.circle_filled(c + Vec2::new(-2.6, -1.6), 2.9, col);
+    p.circle_filled(c + Vec2::new(2.6, -1.6), 2.9, col);
+    p.add(egui::Shape::convex_polygon(vec![c + Vec2::new(-5.4, -0.9), c + Vec2::new(5.4, -0.9), c + Vec2::new(0.0, 4.6)], col, egui::Stroke::NONE));
 }
 
 /// What is new in the release (`notes_plain` of its Markdown), in a box that scrolls past 220
@@ -347,5 +517,17 @@ pub(super) fn release_notes(ui: &mut egui::Ui, body: &str) {
         egui::ScrollArea::vertical().id_salt("update_notes").max_height(220.0).auto_shrink([false, true]).show(ui, |ui| {
             ui.add(egui::Label::new(RichText::new(notes).font(reg(12.5)).color(TEXT)).wrap());
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn card_link_carries_the_language() {
+        assert!(DONATE_CARD_URL.starts_with("https://") && !DONATE_CARD_URL.contains('?'));
+        assert_eq!(card_link(DONATE_CARD_URL, "fr"), format!("{DONATE_CARD_URL}?lang=fr"));
+        assert_eq!(card_link("https://x.example/spende?a=1", "de"), "https://x.example/spende?a=1&lang=de");
     }
 }

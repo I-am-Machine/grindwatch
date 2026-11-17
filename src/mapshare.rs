@@ -9,6 +9,10 @@
 //! character is a random-looking key that only says "the same character as in the other pieces
 //! of this installation" (a hash of its name with a secret that never leaves the PC).
 //!
+//! With them go the spans of the EXP bar (`Stretch`, see `needbook`): for a character (the same
+//! key) the level, the pixels of the bar from and to, the battle log's base EXP in between and the
+//! time. Added up over all trackers they say how much EXP each level of the game needs.
+//!
 //! Every value has its own seconds, because each is measured under its own conditions: loot
 //! while the battle log shows item messages, weight while the inventory is open, EXP while the
 //! battle log delivers EXP lines, kills while they are counted. A rate is always value / its own
@@ -43,6 +47,9 @@ pub const MAX_KILLS_PER_H: f64 = 10_000.0;
 pub const MAX_EXP_PER_H: f64 = 1e10;
 pub const MAX_WEIGHT_GAIN: f64 = 30_000.0;
 pub const MAX_PIECES: usize = 200;
+/// Spans of the EXP bar in one upload, and waiting at most.
+pub const MAX_STRETCHES: usize = 500;
+const MAX_PENDING_STRETCHES: usize = 5000;
 
 /// Base EXP the server does not take (faster than `MAX_EXP_PER_H`, or measured in under a
 /// second): a counting error, not hunting. The tracker drops it as well before it goes into the
@@ -89,6 +96,48 @@ impl Piece {
     }
 }
 
+/// A span of a character's EXP bar (`needbook::Span`): at `level` the bar stepped from `from_px`
+/// to `to_px` of `len` pixels while the battle log's lines gave `lines` base EXP, between the unix
+/// seconds `from` and `to`. The level's EXP is `lines / ((to_px - from_px) / len)`.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Stretch {
+    /// See `char_key`; filled by the market thread.
+    pub char_key: String,
+    pub level: u32,
+    pub len: u32,
+    pub from_px: u32,
+    pub to_px: u32,
+    pub lines: f64,
+    pub from: i64,
+    pub to: i64,
+}
+
+impl Stretch {
+    /// The span of the engine's look `now` (its seconds) at unix second `unix`.
+    pub fn of(s: &crate::needbook::Span, now: f64, unix: i64) -> Stretch {
+        let at = |t: f64| unix - (now - t).max(0.0).round() as i64;
+        Stretch { char_key: String::new(), level: s.level, len: s.len, from_px: s.from_px, to_px: s.to_px, lines: s.lines.round(), from: at(s.from_t), to: at(s.to_t) }
+    }
+
+    /// Whether the server takes it: a level of the game, a bar of a sane length, pixels forward
+    /// within it, EXP and times that can be.
+    pub fn valid(&self, now: i64) -> bool {
+        valid_char_key(&self.char_key)
+            && (1..=300).contains(&self.level)
+            && (50..=2000).contains(&self.len)
+            && self.from_px < self.to_px
+            && self.to_px <= self.len
+            && self.lines.is_finite()
+            && self.lines > 0.0
+            && self.lines < 1e13
+            && self.from <= self.to
+            && self.to - self.from <= 2 * 86_400
+            && self.to <= now + 300
+            && now - self.to < MAX_AGE_SECS
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct MapUpload {
     pub install: String,
@@ -97,6 +146,9 @@ pub struct MapUpload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<String>,
     pub pieces: Vec<Piece>,
+    /// Spans of the EXP bar (from trackers since 22.10.2026; older ones send none).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stretches: Vec<Stretch>,
 }
 
 /// Whether the piece may go out as the market server keeps it: only on a map of the game, which
@@ -403,11 +455,13 @@ impl OwnMaps {
 // ---------------------------------------------------------------------------------------
 // Waiting for the server
 
-/// Pieces waiting for the server; kept in `maps-warteschlange.json` across restarts.
+/// Pieces and spans of the EXP bar waiting for the server; kept in `maps-warteschlange.json`
+/// across restarts.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Queue {
     pub pending: Vec<Piece>,
+    pub stretches: Vec<Stretch>,
 }
 
 impl Queue {
@@ -427,16 +481,40 @@ impl Queue {
         }
     }
 
+    pub fn add_stretch(&mut self, s: Stretch) {
+        self.stretches.push(s);
+        if self.stretches.len() > MAX_PENDING_STRETCHES {
+            let over = self.stretches.len() - MAX_PENDING_STRETCHES;
+            self.stretches.drain(..over);
+        }
+    }
+
     pub fn prune(&mut self, unix: i64) {
         self.pending.retain(|p| unix - p.to < MAX_AGE_SECS - 3600);
+        self.stretches.retain(|s| unix - s.to < MAX_AGE_SECS - 3600);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pending.is_empty() && self.stretches.is_empty()
     }
 
     pub fn batch(&self) -> &[Piece] {
         &self.pending[..self.pending.len().min(MAX_PIECES)]
     }
 
-    pub fn sent(&mut self, n: usize) {
-        self.pending.drain(..n.min(self.pending.len()));
+    pub fn stretch_batch(&self) -> &[Stretch] {
+        &self.stretches[..self.stretches.len().min(MAX_STRETCHES)]
+    }
+
+    /// The first `pieces` pieces and `stretches` spans reached the server (or it refused them).
+    pub fn sent(&mut self, pieces: usize, stretches: usize) {
+        self.pending.drain(..pieces.min(self.pending.len()));
+        self.stretches.drain(..stretches.min(self.stretches.len()));
+    }
+
+    pub fn clear(&mut self) {
+        self.pending.clear();
+        self.stretches.clear();
     }
 }
 
@@ -668,14 +746,14 @@ mod tests {
     /// A piece goes out only on a map of the game, under its full name.
     #[test]
     fn pieces_go_out_only_on_a_map_of_the_game() {
-        for (read, full) in [("Nordfeld-H hle 2", "Nordfeld Cave 2F"), ("Sograt-W ste", "Sograt Desert"), ("Northern Cave Lu", "Northern Cave Luanda"), ("Sograt Desert", "Sograt Desert")] {
+        for (read, full) in [("Nordfeld-H hle 2", "Nordfeld Cave 2F"), ("Sograt-W ste", "Sograt Desert"), ("Northern Cave Lu", "Northern Cave Luanda"), ("Sograt Desert", "Sograt Desert"), ("Westh hle Karu", "Western Cave Karu")] {
             let mut p = Piece { map: read.into(), ..Default::default() };
             assert!(full_map(&mut p), "{read}");
             assert_eq!(p.map, full);
         }
         // No map, or one name for two (the floor of the German "Nordfeld-Höhle" read as "l"
         // and dropped, 16.10.2026).
-        for read in ["Nordfeld-H hle", "Nordfeld Cave", "Westh hle Karu", "Proht a Market S", ""] {
+        for read in ["Nordfeld-H hle", "Nordfeld Cave", "Proht a Market S", ""] {
             assert!(!full_map(&mut Piece { map: read.into(), ..Default::default() }), "{read}");
         }
     }

@@ -89,7 +89,11 @@ pub fn find_game_windows() -> Vec<GameWindow> {
             return BOOL(1);
         }
         let title = String::from_utf16_lossy(&buf[..n as usize]);
-        if !is_game_title(&title) {
+        let t = title.to_lowercase();
+        let browserish = ["chrome", "firefox", "edge", "explorer", "opera", "brave", "discord", "visual studio", "notepad", "claude"]
+            .iter()
+            .any(|b| t.contains(b));
+        if !t.starts_with("ragnarok") || browserish || is_other_ragnarok_game(&title) {
             return BOOL(1);
         }
         // An Explorer window of a folder "Ragnarok…", a text file in Notepad or a browser tab
@@ -335,28 +339,24 @@ fn other_at(hwnd: isize, (px, py): (i32, i32), own_counts: bool) -> bool {
     }
 }
 
-/// Whether a window titled `title` may be the game: "Ragnarok…", and none of the programs that
-/// show such a title for something else: browsers, Explorer, Discord, editors, and video players
-/// with a recording of the game. A recording keeps the game window's name ("Ragnarok _ Zero
-/// Global 2026-10-18 21-29-41.mp4"); on 18./19.10.2026 one PC's tracker took VLC playing one for a
-/// client, read nothing in it and sent it as "nicht im Spiel" three times.
-pub fn is_game_title(title: &str) -> bool {
-    const OTHERS: [&str; 14] = ["chrome", "firefox", "edge", "explorer", "opera", "brave", "discord", "visual studio", "notepad", "claude", "vlc", "media player", "mpv", "potplayer"];
-    const VIDEOS: [&str; 8] = [".mp4", ".mkv", ".avi", ".mov", ".wmv", ".webm", ".flv", ".ts"];
-    let t = title.to_lowercase();
-    let other = OTHERS.iter().any(|o| t.contains(o));
-    let video = t.split_whitespace().any(|w| VIDEOS.iter().any(|e| w.ends_with(e)));
-    t.starts_with("ragnarok") && !other && !video
+/// Whether a window titled `title` is another Ragnarok game, no Zero client: its title starts with
+/// "Ragnarok" too. "Ragnarok: The New World" got the overlay (23.10.2026); Origin, X: Next
+/// Generation, M: Eternal Love and Idle Adventure would get it the same way. Compared without
+/// spaces and punctuation ("RagnarokTheNewWorld").
+pub fn is_other_ragnarok_game(title: &str) -> bool {
+    const OTHER_GAMES: [&str; 5] = ["newworld", "origin", "nextgeneration", "eternallove", "idleadventure"];
+    let compact: String = title.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+    OTHER_GAMES.iter().any(|g| compact.contains(g))
 }
 
 /// Window classes of programs that show a "Ragnarok…" title without being the game: Explorer,
 /// Notepad, Chromium and Electron apps (Chrome, Edge, Discord, VS Code), Firefox, Store apps,
-/// consoles and terminals, Qt programs (VLC: "Qt5QWindowIcon", by Qt version "Qt5152QWindowIcon"
-/// or "Qt6…"), and the stand-in Windows puts in front of a client that stopped responding
-/// ("Ghost": the game's title, later with "(Keine Rückmeldung)"; the hung window itself stays
-/// shown behind it).
+/// consoles and terminals, the stand-in Windows puts in front of a client that stopped
+/// responding ("Ghost": the game's title, later with "(Keine Rückmeldung)"; the hung window
+/// itself stays shown behind it), and games built on Unity or Unreal (the newer Ragnarok games;
+/// the Zero client's class is "Ragnarok : Zero Global", like its title).
 pub fn is_game_class(class: &str) -> bool {
-    const OTHERS: [&str; 10] = [
+    const OTHERS: [&str; 12] = [
         "Ghost",
         "CabinetWClass",
         "ExploreWClass",
@@ -367,9 +367,10 @@ pub fn is_game_class(class: &str) -> bool {
         "ConsoleWindowClass",
         "CASCADIA_HOSTING_WINDOW_CLASS",
         "Window Class",
+        "UnityWndClass",
+        "UnrealWindow",
     ];
-    let qt = class.starts_with("Qt") && class.ends_with("QWindowIcon");
-    !qt && !OTHERS.iter().any(|o| class.eq_ignore_ascii_case(o))
+    !OTHERS.iter().any(|o| class.eq_ignore_ascii_case(o))
 }
 
 /// How Windows presents the game window `hwnd`: whether it bitmap-stretches it (display scaling
@@ -417,25 +418,28 @@ mod tests {
         assert!(is_game_class("Ragnarok"));
     }
 
-    /// VLC playing a recording of the game: the recording keeps the game window's name, the
-    /// player's title starts with it. Neither title nor class is the game's; the game's own
-    /// titles stay.
+    /// Other Ragnarok games are no Zero client and get no overlay; the Zero client's title and
+    /// class (both "Ragnarok : Zero Global", read 23.10.2026) stay a game window.
     #[test]
-    fn a_video_player_with_a_recording_is_no_game_window() {
+    fn other_ragnarok_games_are_no_game_window() {
         for title in [
-            "Ragnarok _ Zero Global 2026-10-18 21-29-41.mp4 - VLC media player",
-            "Ragnarok _ Zero Global 2026-10-18 21-29-41.mp4",
-            "Ragnarok Zero Global.mkv - mpv",
-            "Ragnarok : Zero Global - Media Player",
+            "Ragnarok: The New World",
+            "Ragnarok The New World",
+            "RagnarokTheNewWorld",
+            "Ragnarok: New World",
+            "Ragnarok Origin",
+            "Ragnarok X: Next Generation",
+            "Ragnarok M: Eternal Love",
+            "Ragnarok Idle Adventure",
         ] {
-            assert!(!is_game_title(title), "{title}");
+            assert!(is_other_ragnarok_game(title), "{title}");
         }
         for title in ["Ragnarok : Zero Global", "Ragnarok", "Ragnarok : Zero Global (Keine Rückmeldung)"] {
-            assert!(is_game_title(title), "{title}");
+            assert!(!is_other_ragnarok_game(title), "{title}");
         }
-        assert!(!is_game_title("Chrome - Ragnarok Zero Wiki"));
-        for class in ["Qt5QWindowIcon", "Qt5152QWindowIcon", "Qt6QWindowIcon"] {
+        for class in ["UnityWndClass", "UnrealWindow"] {
             assert!(!is_game_class(class), "{class}");
         }
+        assert!(is_game_class("Ragnarok : Zero Global"));
     }
 }

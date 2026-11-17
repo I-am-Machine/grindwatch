@@ -119,6 +119,15 @@ pub fn canonical(text: &str) -> Option<&'static str> {
     SPELLINGS.iter().find(|(s, _)| *s == text).map(|(_, c)| *c)
 }
 
+/// Whether an OCR read is the name of a class in one of the client's spellings, case aside: the
+/// row under a character window's name, read as the name. A name row OCR lost or the game drew
+/// empty (a name of characters it draws as nothing) leaves the class as the window's first row:
+/// "Merchant", "Sage" and "priest" stood in the user's name book as characters that way.
+pub fn is_class_read(text: &str) -> bool {
+    let text = text.trim().to_lowercase();
+    SPELLINGS.iter().any(|(s, _)| s.to_lowercase() == text)
+}
+
 /// Whether `class` is one of the names kept (what the market server takes from a tracker).
 pub fn known(class: &str) -> bool {
     SPELLINGS.iter().any(|(_, c)| *c == class)
@@ -127,6 +136,16 @@ pub fn known(class: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn class_reads_are_no_names() {
+        for read in ["Blacksmith", "priest", " Sage ", "MERCHANT", "Schmied"] {
+            assert!(is_class_read(read), "{read}");
+        }
+        for read in ["ThisIsAFK!", "I-Farm-Everything", "Blacksmith2", "(Blacksmith)"] {
+            assert!(!is_class_read(read), "{read}");
+        }
+    }
 
     #[test]
     fn every_language_gives_the_english_name() {

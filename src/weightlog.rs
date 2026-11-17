@@ -49,6 +49,11 @@ pub struct WeightLog {
     /// the loot brings, and new potions come in while it hunts.
     #[serde(default)]
     pub loot: BTreeMap<String, BTreeMap<String, MapStat>>,
+    /// Per character: when it last picked something up while hunting (Unix seconds). A
+    /// character whose autohunt picks up cards only goes hours without a pickup; after a restart
+    /// (an update) this keeps it from being called one that picks nothing up.
+    #[serde(default)]
+    pub looted: BTreeMap<String, i64>,
     /// 1 since the bases of characters in pots mode are kept without their potions and their
     /// drinking left the per-map totals (`without_pots`).
     #[serde(default)]
@@ -201,6 +206,10 @@ impl WeightLog {
         if let Some(base) = self.bases.remove(from) {
             self.bases.entry(into.to_string()).or_insert(base);
         }
+        if let Some(at) = self.looted.remove(from) {
+            let t = self.looted.entry(into.to_string()).or_insert(at);
+            *t = (*t).max(at);
+        }
     }
 
     /// Forgets the character's own data (the per-map totals stay).
@@ -208,6 +217,28 @@ impl WeightLog {
         self.chars.remove(name);
         self.loot.remove(name);
         self.bases.remove(name);
+        self.looted.remove(name);
+    }
+
+    /// Notes that `char` picked something up while hunting at `at` (Unix seconds). Returns
+    /// whether that is news: a minute or more after the time noted.
+    pub fn note_looted(&mut self, char: &str, at: i64) -> bool {
+        match self.looted.get_mut(char) {
+            Some(t) if at < *t + 60 => false,
+            Some(t) => {
+                *t = at;
+                true
+            }
+            None => {
+                self.looted.insert(char.to_string(), at);
+                true
+            }
+        }
+    }
+
+    /// When `char` last picked something up while hunting (Unix seconds), as noted.
+    pub fn looted(&self, char: &str) -> Option<i64> {
+        self.looted.get(char).copied()
     }
 
     pub fn get_char(&self, char: &str, map: &str) -> Option<MapStat> {
@@ -303,8 +334,29 @@ mod tests {
         let path = dir.join("gewicht-maps.json");
         let mut log = WeightLog::default();
         log.add("Sinx", "Payon Cave 1F", 60.0, 100, 130, 3000);
+        assert!(log.note_looted("ThisIsNuts!", 1_762_204_000));
         log.save(&path).unwrap();
         assert_eq!(WeightLog::load(&path), log);
+        assert_eq!(WeightLog::load(&path).looted("ThisIsNuts!"), Some(1_762_204_000));
+        // A file of an earlier version, without the pickups.
+        std::fs::write(&path, r#"{"maps":{},"chars":{}}"#).unwrap();
+        assert_eq!(WeightLog::load(&path).looted("ThisIsNuts!"), None);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn last_pickups_are_noted_per_character() {
+        let mut log = WeightLog::default();
+        assert!(log.note_looted("ThisIsNuts!", 1000));
+        assert!(!log.note_looted("ThisIsNuts!", 1059), "within the minute: nothing new to save");
+        assert!(!log.note_looted("ThisIsNuts!", 900), "older");
+        assert!(log.note_looted("ThisIsNuts!", 1060));
+        assert_eq!(log.looted("ThisIsNuts!"), Some(1060));
+        // A misread name merges into the right one with the newer time; dropped with the rest.
+        log.note_looted("ThisIsNutsl", 5000);
+        log.merge_char("ThisIsNutsl", "ThisIsNuts!");
+        assert_eq!((log.looted("ThisIsNuts!"), log.looted("ThisIsNutsl")), (Some(5000), None));
+        log.drop_char("ThisIsNuts!");
+        assert_eq!(log.looted("ThisIsNuts!"), None);
     }
 }

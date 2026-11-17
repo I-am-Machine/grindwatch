@@ -7,7 +7,9 @@ fn main() {
         let desc: Vec<String> = boxes.iter().map(|b| format!("({},{},{},{}) exp={}", b.0, b.1, b.2, b.3, exp(b))).collect();
         // The window that shows EXP lines (the engine learns this by reading them, see `chatwins`).
         let battle = boxes.iter().find(|b| exp(b)).copied();
-        println!("{p}: {}  battle={:?}", desc.join("  "), battle);
+        // Battle logs under another window (`find_covered_logs`), unreadable.
+        let covered = grindwatch::chatbox::find_covered_logs(&img, &boxes);
+        println!("{p}: {}  battle={:?}  covered={:?}", desc.join("  "), battle, covered);
         // With an OCR output folder given (GRINDWATCH_CHAT_OCR), the battle log's OCR input.
         if let (Some((x, y, w, h)), Ok(dir)) = (battle, std::env::var("GRINDWATCH_CHAT_OCR")) {
             let (g, s) = grindwatch::chatbox::prepare_text(&img.crop(x, y, w, h), 3, 4000);

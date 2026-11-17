@@ -57,6 +57,8 @@ pub struct Delta {
     /// A stretch of the bar finished in this tick, for the EXP table (`needbook::Probe`): level,
     /// line EXP, share of the level.
     pub stretch: Option<(u32, f64, f64)>,
+    /// A span of the bar finished in this tick, for the market server (`needbook::Span`).
+    pub span: Option<crate::needbook::Span>,
 }
 
 /// One level of a character, as far as the tracker saw it.
@@ -200,6 +202,12 @@ pub struct LevelRuns {
     /// The last `RECENT` complete levels of each character, oldest first.
     #[serde(default)]
     pub recent: BTreeMap<String, Vec<Done>>,
+    /// The game's highest base level as last seen: a character window without a bar on it (the
+    /// same for every character of the server: -Sandra-'s window showed it while
+    /// Khabib_Normagomedov's level row lay under his hotkey bar, 2026-10-20). Forgotten once a
+    /// window shows a bar on that level.
+    #[serde(default)]
+    pub top_level: Option<u32>,
     /// (engine time, level) of the last look at each character in this run of the tracker.
     #[serde(skip)]
     seen: HashMap<String, (f64, u32)>,
@@ -209,7 +217,14 @@ pub struct LevelRuns {
 
 impl LevelRuns {
     pub fn load(path: &Path) -> Self {
-        crate::config::load_json_or_keep(path)
+        let mut runs: Self = crate::config::load_json_or_keep(path);
+        // A highest level noted before the game raised it (70 until 12.11.2026) is none any more:
+        // every character on it would go on as if no EXP could come.
+        if runs.top_level.is_some_and(|l| l < crate::exptable::TOP_LEVEL) {
+            runs.top_level = None;
+            runs.dirty = true;
+        }
+        runs
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
@@ -300,7 +315,26 @@ mod tests {
     /// scaled by the bar to the whole.
     fn tick(secs: f64) -> Delta {
         let exp = 3_000_000.0 / 3600.0 * secs;
-        Delta { read: exp / 2.0, estimated: 0.0, counted: exp, bar: exp, active: secs, covered: false, stretch: None }
+        Delta { read: exp / 2.0, estimated: 0.0, counted: exp, bar: exp, active: secs, covered: false, stretch: None, span: None }
+    }
+
+    /// The game's highest level survives saving and loading (a restart); a file written before it
+    /// was noted loads all its runs, with no highest level. The 70 noted before the game raised
+    /// the highest level to 80 (12.11.2026) loads as none.
+    #[test]
+    fn the_highest_level_is_kept_over_a_restart() {
+        let dir = std::env::temp_dir().join(format!("grindwatch-levelrun-top-{}", std::process::id()));
+        let path = dir.join("level-laeufe.json");
+        let runs = LevelRuns { top_level: Some(80), ..Default::default() };
+        runs.save(&path).unwrap();
+        assert_eq!(LevelRuns::load(&path).top_level, Some(80));
+        let before_the_patch = LevelRuns { top_level: Some(70), ..Default::default() };
+        before_the_patch.save(&path).unwrap();
+        assert_eq!(LevelRuns::load(&path).top_level, None);
+        std::fs::write(&path, r#"{"runs":{"Khabib_Normagomedov":{"level":70,"since":1,"last":2,"from_start":true,"read":0.0,"estimated":0.0,"counted":0.0,"bar":0.0,"active":0.0,"watched":1.0,"covered":0.0}}}"#).unwrap();
+        let old = LevelRuns::load(&path);
+        assert_eq!((old.runs["Khabib_Normagomedov"].level, old.top_level), (70, None));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -331,10 +365,10 @@ mod tests {
         assert!((done.wall() - done.run.watched).abs() <= 2.0, "{} {}", done.wall(), done.run.watched);
         let line = done.csv_line("Khabib");
         assert!(line.contains(";62 → 63;ja;ja;"), "{line}");
-        assert!(line.contains(";158720100;"), "{line}");
+        assert!(line.contains(";98822500;"), "{line}");
         assert_eq!(line.split(';').count(), CSV_HEADER.split(';').count());
         assert_eq!(runs.recent["Khabib"], vec![done.clone()]);
-        assert_eq!(done.summary().unwrap(), "Lv. 62 bis 63 in 52,9 h (ganz beobachtet): gezählt 100,0 % der EXP-Tabelle, Kampflog allein 50,0 %.");
+        assert_eq!(done.summary().unwrap(), "Lv. 62 bis 63 in 32,9 h (ganz beobachtet): gezählt 100,0 % der EXP-Tabelle, Kampflog allein 50,0 %.");
         assert!((done.lines_deviation().unwrap() + 0.5).abs() < 1e-4);
         // The next level runs from the level-up on.
         assert!(runs.runs["Khabib"].from_start && runs.runs["Khabib"].level == 63);

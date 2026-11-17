@@ -6,7 +6,9 @@ The client has two lists of the navigation's maps in data.grf (luafiles514/lua f
 navi_map.lub (`Navi_Map`: code, Korean name, type, width, height; 856 maps in the patch of
 15.10.2026, the market's copies prt_mk_g1 and prt_mk_g2 among them) and one per language,
 navi_map_enus.lub and the others alike (`Navi_Map_strings`: code and name; 432 maps, prt_mk but
-not its copies). Only a map in both counts, with its size from navi_map.lub.
+not its copies). Only a map in both counts, with its size from navi_map.lub, except where the
+server runs a copy instead (SERVER_COPIES): its market is prt_mk_g1, "/navi prt_mk ..." leads
+nowhere there (the user, 23.10.2026).
 
     py tools/navi_maps.py [client folder]
 
@@ -23,6 +25,9 @@ import grfread  # noqa: E402
 import lub  # noqa: E402
 
 client = sys.argv[1] if len(sys.argv) > 1 else r"C:\Gravity\RagnarokZero"
+
+# Maps the server runs under a copy's code: the map of the English list -> the copy.
+SERVER_COPIES = {"prt_mk": "prt_mk_g1"}
 
 
 def table(name, key):
@@ -46,7 +51,7 @@ for v in table("navi_map", "Navi_Map"):
     if isinstance(code, str) and code.strip() and isinstance(width, int) and isinstance(height, int) and width > 0 and height > 0:
         sizes[code.strip()] = (width, height)
 english = {v.get(1).strip() for v in table("navi_map_enus", "Navi_Map_strings") if isinstance(v.get(1), str)}
-rows = {code: size for code, size in sizes.items() if code in english}
+rows = {SERVER_COPIES.get(code, code): sizes[SERVER_COPIES.get(code, code)] for code in sizes if code in english}
 assets = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets")
 with open(os.path.join(assets, "roz_navi_maps.tsv"), "w", encoding="utf-8", newline="\n") as f:
     f.write("# Maps the Ragnarok Zero client's /navi knows (tools/navi_maps.py): code, width, height in cells\n")

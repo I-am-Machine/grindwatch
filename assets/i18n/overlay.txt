@@ -590,6 +590,11 @@ en: The new version wouldn't start. The previous version has been restored and k
 fr: La nouvelle version n'a pas pu démarrer. La version précédente a été restaurée et continue de tourner.
 es: La nueva versión no arrancó. La versión anterior se ha restaurado y sigue funcionando.
 
+de: Windows (Smart App Control) hat den Start der neuen Version blockiert. Die bisherige Version läuft weiter; mit Auto-Update versucht der Tracker es in einer Stunde wieder.
+en: Windows (Smart App Control) blocked the new version from starting. The previous version keeps running; with auto-update on, the tracker tries again in an hour.
+fr: Windows (Smart App Control) a bloqué le démarrage de la nouvelle version. La version précédente continue de tourner ; avec la mise à jour automatique, le tracker réessaie dans une heure.
+es: Windows (Smart App Control) bloqueó el arranque de la nueva versión. La versión anterior sigue funcionando; con la actualización automática, el tracker lo vuelve a intentar en una hora.
+
 de: Die neue Version ließ sich nicht starten, und die bisherige konnte nicht zurückgeholt werden ({}). Bitte den Tracker neu herunterladen: {}
 en: The new version wouldn't start, and the previous one couldn't be brought back ({}). Please download the tracker again: {}
 fr: La nouvelle version n'a pas pu démarrer et la précédente n'a pas pu être récupérée ({}). Retélécharge le tracker s'il te plaît : {}
@@ -1032,3 +1037,84 @@ de: Kompaktansicht
 en: Compact view
 fr: Vue compacte
 es: Vista compacta
+
+de: Job-Level-Up in
+ctx: Overlay
+en: Job level up in
+fr: Niv. Job dans
+es: Nivel Job en
+
+de: Job-Level-Up
+en: Job level up
+fr: Niveau Job
+es: Nivel Job
+
+de: Spenden
+en: Donate
+fr: Faire un don
+es: Donar
+
+de: Grindwatch unterstützen: Kontoverbindung anzeigen
+en: Support Grindwatch: show the bank details
+fr: Soutenir Grindwatch : afficher les coordonnées bancaires
+es: Apoyar Grindwatch: mostrar los datos bancarios
+
+de: Grindwatch unterstützen
+en: Support Grindwatch
+fr: Soutenir Grindwatch
+es: Apoyar Grindwatch
+
+de: Grindwatch ist kostenlos. Wer den Marktserver mittragen will, kann per Überweisung spenden:
+en: Grindwatch is free. If you want to help carry the market server, you can donate by bank transfer:
+fr: Grindwatch est gratuit. Pour aider à porter le serveur du marché, un don par virement :
+es: Grindwatch es gratis. Quien quiera ayudar a mantener el servidor del mercado puede donar por transferencia:
+
+de: Grindwatch unterstützen: per Karte oder Überweisung
+en: Support Grindwatch: by card or bank transfer
+fr: Soutenir Grindwatch : par carte ou par virement
+es: Apoyar Grindwatch: con tarjeta o por transferencia
+
+de: Grindwatch ist kostenlos. Wer den Marktserver mittragen will, kann spenden, mit Karte oder per Überweisung.
+en: Grindwatch is free. If you want to help carry the market server, you can donate by card or by bank transfer.
+fr: Grindwatch est gratuit. Pour aider à porter le serveur du marché, un don par carte ou par virement.
+es: Grindwatch es gratis. Quien quiera ayudar a mantener el servidor del mercado puede donar con tarjeta o por transferencia.
+
+de: Mit Karte spenden
+en: Donate by card
+fr: Faire un don par carte
+es: Donar con tarjeta
+
+de: Öffnet die Bezahlseite von Stripe im Browser: Betrag frei wählbar, z. B. mit Kreditkarte, Apple Pay oder Google Pay. Grindwatch selbst sieht keine Kartendaten.
+en: Opens Stripe's payment page in the browser: any amount you like, e.g. by credit card, Apple Pay or Google Pay. Grindwatch itself never sees card details.
+fr: Ouvre la page de paiement de Stripe dans le navigateur : montant libre, p. ex. par carte de crédit, Apple Pay ou Google Pay. Grindwatch ne voit jamais les données de carte.
+es: Abre la página de pago de Stripe en el navegador: importe libre, p. ej. con tarjeta de crédito, Apple Pay o Google Pay. Grindwatch nunca ve los datos de la tarjeta.
+
+de: Oder per Überweisung:
+en: Or by bank transfer:
+fr: Ou par virement :
+es: O por transferencia:
+
+de: Kontoinhaber
+en: Account holder
+fr: Titulaire du compte
+es: Titular de la cuenta
+
+de: IBAN
+en: IBAN
+fr: IBAN
+es: IBAN
+
+de: Verwendungszweck
+en: Reference
+fr: Motif
+es: Concepto
+
+de: IBAN kopieren
+en: Copy IBAN
+fr: Copier l'IBAN
+es: Copiar IBAN
+
+de: Kopiert
+en: Copied
+fr: Copié
+es: Copiado

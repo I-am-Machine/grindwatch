@@ -165,10 +165,10 @@ en: Weight covered: the skill bar lies over the Basic Information window. Please
 fr: Poids masqué : la barre de compétences recouvre la fenêtre Basic Information. Déplace la barre ou la fenêtre pour que la ligne du poids soit dégagée.
 es: Peso tapado: la barra de habilidades está encima de la ventana Basic Information. Aparta la barra o la ventana para que la línea del peso quede libre.
 
-de: Gewicht verdeckt: das Basic-Information-Fenster ist offen, aber über der Zeile mit dem Gewicht liegt etwas (ein anderes Fenster, ein Chatfenster). Bitte die Zeile frei lassen.
-en: Weight covered: the Basic Information window is open, but something lies over the weight line (another window, a chat window). Please keep the line clear.
-fr: Poids masqué : la fenêtre Basic Information est ouverte, mais quelque chose recouvre la ligne du poids (une autre fenêtre, une fenêtre de chat). Laisse cette ligne dégagée.
-es: Peso tapado: la ventana Basic Information está abierta, pero algo tapa la línea del peso (otra ventana, una ventana de chat). Deja esa línea libre.
+de: Gewicht verdeckt: das Basic-Information-Fenster ist offen, aber über den Zahlen des Gewichts liegt etwas, meist der Mauszeiger des Spiels (er bleibt stehen, wo die Maus zuletzt im Spielfenster war). Bitte die Maus im Spielfenster kurz zur Seite bewegen.
+en: Weight covered: the Basic Information window is open, but something lies over the weight's numbers, mostly the game's mouse cursor (it stays where the mouse last was in the game window). Please move the mouse aside in the game window for a moment.
+fr: Poids masqué : la fenêtre Basic Information est ouverte, mais quelque chose recouvre les chiffres du poids, le plus souvent le curseur de la souris du jeu (il reste là où la souris était en dernier dans la fenêtre du jeu). Déplace un instant la souris sur le côté dans la fenêtre du jeu.
+es: Peso tapado: la ventana Basic Information está abierta, pero algo tapa las cifras del peso, casi siempre el cursor del ratón del juego (se queda donde estuvo el ratón por última vez en la ventana del juego). Mueve un momento el ratón a un lado en la ventana del juego.
 
 de: Gewicht nicht lesbar: bitte das Basic-Information-Fenster groß offen lassen (Alt+V).
 en: Weight not readable: please keep the Basic Information window open and big (Alt+V).
@@ -510,6 +510,11 @@ en: Picks up nothing while farming: the weight doesn't rise. So the inventory do
 fr: Ne ramasse rien pendant le farm : le poids n'augmente pas. L'inventaire ne se remplit donc pas.
 es: No recoge nada al farmear: el peso no sube. Por eso el inventario no se llena.
 
+de: Hebt beim Farmen nur selten etwas auf, zuletzt vor {}: etwa ein Autohunt, der nur Karten aufhebt. Das Gewicht steigt kaum, darum wird das Inventar so bald nicht voll.
+en: Picks something up only now and then while farming, last {} ago: an autohunt that picks up cards only, for example. The weight barely rises, so the inventory won't fill up any time soon.
+fr: Ne ramasse que rarement quelque chose pendant le farm, la dernière fois il y a {} : par exemple un autohunt qui ne ramasse que les cartes. Le poids augmente à peine, l'inventaire ne sera donc pas plein de sitôt.
+es: Solo recoge algo de vez en cuando al farmear, la última vez hace {}: por ejemplo un autohunt que solo recoge cartas. El peso apenas sube, así que el inventario no se llenará pronto.
+
 de: Loot ist für diesen Char ausgeschaltet (Schalter „Loot“ in der Übersicht): er hebt nichts auf, das Inventar wird nicht voll.
 en: Loot is switched off for this char (“Loot” switch in the overview): it picks up nothing, the inventory doesn't fill up.
 fr: Le loot est désactivé pour ce perso (interrupteur « Loot » dans la vue d'ensemble) : il ne ramasse rien, l'inventaire ne se remplit pas.
@@ -770,6 +775,36 @@ en: Map total
 fr: Total map
 es: Total del mapa
 
+de: Klicken: auswählen, was in dieser Zeile steht (Kills, Zeny, Items wie Witch Starsand).
+en: Click: choose what this line shows (kills, Zeny, items like Witch Starsand).
+fr: Cliquer : choisir ce que montre cette ligne (kills, Zeny, objets comme Witch Starsand).
+es: Clic: elegir qué muestra esta línea (kills, Zeny, objetos como Witch Starsand).
+
+de: In der Zeile „Map gesamt“ zeigen:
+en: Show in the “Map total” line:
+fr: Afficher dans la ligne « Total map » :
+es: Mostrar en la línea «Total del mapa»:
+
+de: Kills auf der Map
+en: Kills on the map
+fr: Kills sur la map
+es: Kills en el mapa
+
+de: Zeny (Wert des Loots)
+en: Zeny (value of the loot)
+fr: Zeny (valeur du loot)
+es: Zeny (valor del loot)
+
+de: Aufgehoben auf {}:
+en: Picked up on {}:
+fr: Ramassé sur {} :
+es: Recogido en {}:
+
+de: noch nichts
+en: nothing yet
+fr: rien pour l'instant
+es: nada todavía
+
 de: auf {}
 en: on {}
 fr: sur {}
@@ -964,6 +999,11 @@ de: lootet nicht
 en: no loot
 fr: ne loote pas
 es: no lootea
+
+de: lootet selten
+en: rare loot
+fr: loote rarement
+es: lootea poco
 
 de: voll
 en: full
@@ -1395,10 +1435,10 @@ en: No more EXP and Zeny
 fr: Plus d'EXP ni de Zeny
 es: Sin EXP ni Zeny
 
-de: Nach mindestens 15 Minuten Farmen 5 Minuten nichts mehr: Disconnect, Tod oder hängender Autohunt. Kommen EXP und Beute bei einem Char nur selten (Kampflog nicht lesbar, nur ab und zu Beute), wartet die Meldung das Sechsfache seiner üblichen Pause.
-en: After at least 15 minutes of farming, nothing for 5 minutes: disconnect, death or a stuck autohunt. If EXP and loot only come rarely for a char (battle log unreadable, loot only now and then), the message waits six times its usual pause.
-fr: Après au moins 15 minutes de farm, plus rien pendant 5 minutes : déconnexion, mort ou Autohunt bloqué. Si l'EXP et le butin n'arrivent que rarement pour un perso (journal de combat illisible, butin seulement de temps en temps), le message attend six fois sa pause habituelle.
-es: Tras al menos 15 minutos de farmeo, 5 minutos sin nada: desconexión, muerte o Autohunt atascado. Si a un pj la EXP y el botín le llegan solo de vez en cuando (registro de combate ilegible, botín solo a ratos), el mensaje espera seis veces su pausa habitual.
+de: Nach mindestens 15 Minuten Farmen 5 Minuten nichts mehr: Disconnect, Tod oder hängender Autohunt. Kommen EXP und Beute bei einem Char nur selten (Kampflog nicht lesbar, nur ab und zu Beute), wartet die Meldung das Sechsfache seiner üblichen Pause. Auf der Höchststufe (dort gibt es keine EXP) zählen Beute und Bewegung: die Meldung kommt erst, wenn er 5 Minuten nichts aufhebt und still steht.
+en: After at least 15 minutes of farming, nothing for 5 minutes: disconnect, death or a stuck autohunt. If EXP and loot only come rarely for a char (battle log unreadable, loot only now and then), the message waits six times its usual pause. On the max level (no EXP there) loot and movement count: the message only comes when it picks nothing up for 5 minutes and stands still.
+fr: Après au moins 15 minutes de farm, plus rien pendant 5 minutes : déconnexion, mort ou Autohunt bloqué. Si l'EXP et le butin n'arrivent que rarement pour un perso (journal de combat illisible, butin seulement de temps en temps), le message attend six fois sa pause habituelle. Au niveau maximum (sans EXP), le butin et le mouvement comptent : le message ne vient que s'il ne ramasse rien pendant 5 minutes et reste immobile.
+es: Tras al menos 15 minutos de farmeo, 5 minutos sin nada: desconexión, muerte o Autohunt atascado. Si a un pj la EXP y el botín le llegan solo de vez en cuando (registro de combate ilegible, botín solo a ratos), el mensaje espera seis veces su pausa habitual. En el nivel máximo (allí no hay EXP) cuentan el botín y el movimiento: el mensaje solo llega si no recoge nada durante 5 minutos y está quieto.
 
 de: Karte gefunden
 en: Card found
@@ -1425,10 +1465,10 @@ en: When the inventory of a farming char has been closed for 10 minutes: then th
 fr: Quand l'inventaire d'un perso qui farme est fermé depuis 10 minutes : le poids ne peut alors pas être lu. En mode potions ou avec des Converters, aussi quand il n'est pas sur l'onglet des potions : ils ne sont alors pas comptés.
 es: Cuando el inventario de un pj que farmea lleva 10 minutos cerrado: entonces no se puede leer el peso. En modo pociones o con Converters, también cuando no está en la pestaña de las pociones: entonces no se cuentan.
 
-de: Hält ein Problem an, kommt nach 10 und 30 Minuten und dann stündlich eine Erinnerung.
-en: If a problem persists, a reminder comes after 10 and 30 minutes and then every hour.
-fr: Si un problème persiste, un rappel arrive après 10 et 30 minutes, puis toutes les heures.
-es: Si un problema continúa, llega un recordatorio a los 10 y 30 minutos y después cada hora.
+de: Hält ein Problem an, kommt nach 10 und 30 Minuten und dann stündlich eine Erinnerung. An einen Tod nicht mehr, sobald der Char wiederbelebt ist.
+en: If a problem persists, a reminder comes after 10 and 30 minutes and then every hour. For a death no more once the char has been resurrected.
+fr: Si un problème persiste, un rappel arrive après 10 et 30 minutes, puis toutes les heures. Pour une mort, plus aucun dès que le perso a été ressuscité.
+es: Si un problema continúa, llega un recordatorio a los 10 y 30 minutos y después cada hora. Por una muerte ya no, en cuanto el pj ha sido resucitado.
 
 de: Taskleiste
 en: Taskbar
@@ -1835,6 +1875,11 @@ en: last {}, not readable now: {}
 fr: dernier {}, illisible maintenant : {}
 es: último {}, ahora no legible: {}
 
+de: nicht lesbar: {}
+en: not readable: {}
+fr: illisible : {}
+es: no legible: {}
+
 de: Basic Information groß machen (runder Knopf oben rechts)
 en: make Basic Information big (round button at the top right)
 fr: agrandis la fenêtre Basic Information (bouton rond en haut à droite)
@@ -1845,10 +1890,10 @@ en: the skill bar lies over the Basic Information window, please move it aside
 fr: la barre de compétences recouvre la fenêtre Basic Information, déplace-la
 es: la barra de habilidades está encima de la ventana Basic Information, apártala
 
-de: über der Gewichtszeile im Basic-Information-Fenster liegt etwas
-en: something lies over the weight line in the Basic Information window
-fr: quelque chose recouvre la ligne du poids dans la fenêtre Basic Information
-es: algo tapa la línea del peso en la ventana Basic Information
+de: über der Gewichtszahl liegt etwas, meist der Mauszeiger des Spiels: Maus im Spielfenster kurz zur Seite bewegen
+en: something lies over the weight's numbers, mostly the game's mouse cursor: move the mouse aside in the game window for a moment
+fr: quelque chose recouvre les chiffres du poids, le plus souvent le curseur de la souris du jeu : déplace un instant la souris sur le côté dans la fenêtre du jeu
+es: algo tapa las cifras del peso, casi siempre el cursor del ratón del juego: mueve un momento el ratón a un lado en la ventana del juego
 
 de: Basic Information groß offen lassen (Alt+V)
 en: keep Basic Information open and big (Alt+V)
@@ -2389,3 +2434,63 @@ de: Steht auf „Automatisch“: geht von selbst an, sobald der Tracker die Pots
 en: Set to “Automatic”: switches on by itself as soon as the tracker has recognised the autopot's pots. A click sets it to on or off for good; “Automatic” is back under “Pots” in the char's view.
 fr: Réglé sur « Automatique » : s'active tout seul dès que le tracker a reconnu les potions de l'Autopot. Un clic le règle durablement sur activé ou désactivé ; « Automatique » se retrouve sous « Potions » dans la vue du perso.
 es: En «Automático»: se activa solo en cuanto el tracker reconoce las pociones del Autopot. Un clic lo fija en activado o desactivado; «Automático» vuelve a estar en «Pociones» en la vista del pj.
+
+de: Höchststufe
+en: Max level
+fr: Niveau max
+es: Nivel máx.
+
+de: keine Base-EXP mehr: das Spiel gibt auf der höchsten Stufe keine
+en: no more base EXP: the game gives none at the highest level
+fr: plus d'EXP de base : le jeu n'en donne plus au niveau maximum
+es: ya no hay EXP base: el juego no da ninguna en el nivel máximo
+
+de: Höchststufe erreicht: Das Spiel zeichnet im Charakterfenster keinen Base-Balken mehr und gibt keine Base-EXP mehr (die Kampfmeldung zeigt keine EXP-Zeilen). Darum gibt es hier kein EXP pro Stunde und kein „Level-Up in“; Kills, Beute und Zeny pro Stunde zählen weiter.
+en: Highest level reached: the game no longer draws a base bar in the character window and gives no more base EXP (the battle log shows no EXP lines). So there is no EXP per hour and no “Level-up in” here; kills, loot and Zeny per hour keep counting.
+fr: Niveau maximum atteint : le jeu ne dessine plus de barre de base dans la fenêtre du personnage et ne donne plus d'EXP de base (le journal de combat n'affiche plus de lignes d'EXP). Il n'y a donc ni EXP par heure ni « Level-up dans » ici ; les kills, le butin et les Zeny par heure continuent d'être comptés.
+es: Nivel máximo alcanzado: el juego ya no dibuja la barra base en la ventana del personaje y ya no da EXP base (el registro de combate no muestra líneas de EXP). Por eso aquí no hay EXP por hora ni «Level-up en»; las muertes, el botín y los Zeny por hora se siguen contando.
+
+de: Job-Level-Up in
+en: Job level up in
+fr: Niveau Job dans
+es: Nivel Job en
+
+de: Zeit bis zum nächsten Job-Level.
+en: Time until the next Job level.
+fr: Temps jusqu'au prochain niveau Job.
+es: Tiempo hasta el próximo nivel Job.
+
+de: Rechnung: {} fehlen am Job-Balken ÷ {} Job pro Stunde = {}.
+en: Calculation: {} missing on the Job bar ÷ {} Job per hour = {}.
+fr: Calcul : {} manquants sur la barre Job ÷ {} de Job par heure = {}.
+es: Cálculo: faltan {} en la barra Job ÷ {} de Job por hora = {}.
+
+de: Gefüllt sind {} von {} Pixeln des Job-Balkens. Das Spiel zeigt ihn nur auf einen Pixel genau, darum irgendwann zwischen {} und {}.
+en: {} of the Job bar's {} pixels are filled. The game shows it only to one pixel, so some time between {} and {}.
+fr: {} des {} pixels de la barre Job sont remplis. Le jeu ne l'affiche qu'au pixel près, donc quelque part entre {} et {}.
+es: Están llenos {} de los {} píxeles de la barra Job. El juego solo la muestra con la precisión de un píxel, por eso en algún momento entre {} y {}.
+
+de: Das Tempo ist „Job pro Stunde“ dieser Messung. Ein höheres Job-Level braucht mehr Job-EXP: Liegt in der Messung schon ein Job-Level-Up, zählt das schnellere alte Level mit, und die Zeit kann etwas zu kurz sein.
+en: The pace is "Job per hour" of this measurement. A higher Job level needs more Job EXP: if the measurement already holds a Job level up, the faster old level counts too, and the time may come out a little short.
+fr: Le rythme est le « Job par heure » de cette mesure. Un niveau Job plus élevé demande plus d'EXP Job : si la mesure contient déjà un level-up Job, l'ancien niveau, plus rapide, compte aussi, et le temps peut être un peu trop court.
+es: El ritmo es el «Job por hora» de esta medición. Un nivel Job más alto necesita más EXP Job: si la medición ya incluye una subida de nivel Job, el nivel anterior, más rápido, también cuenta, y el tiempo puede quedar algo corto.
+
+de: Der Job-Balken ist voll: das höchste Job-Level, das Spiel gibt dort keine Job-EXP mehr.
+en: The Job bar is full: the highest Job level, the game gives no more Job EXP there.
+fr: La barre Job est pleine : c'est le niveau Job maximum, le jeu n'y donne plus d'EXP Job.
+es: La barra Job está llena: es el nivel Job máximo, el juego ya no da EXP Job ahí.
+
+de: Der Job-Balken wächst gerade nicht, darum keine Zeit.
+en: The Job bar is not growing right now, so no time.
+fr: La barre Job ne progresse pas en ce moment, donc pas de temps.
+es: La barra Job no está creciendo ahora, por eso no hay tiempo.
+
+de: Die Füllung des Job-Balkens ist nicht zu sehen (Fenster darüber oder Ende verdeckt), darum keine Zeit.
+en: The Job bar's fill can't be seen (a window over it or its end covered), so no time.
+fr: Le remplissage de la barre Job n'est pas visible (une fenêtre dessus ou sa fin cachée), donc pas de temps.
+es: No se ve el llenado de la barra Job (una ventana encima o su final tapado), por eso no hay tiempo.
+
+de: Rechnung: was am Job-Balken noch fehlt ÷ Job pro Stunde. Kommt nach 90 Sekunden Jagd, sobald der Job-Balken ein paar Pixel gewachsen ist.
+en: Calculation: what is still missing on the Job bar ÷ Job per hour. Comes after 90 seconds of hunting, once the Job bar has grown a few pixels.
+fr: Calcul : ce qui manque encore sur la barre Job ÷ Job par heure. Arrive après 90 secondes de chasse, dès que la barre Job a grandi de quelques pixels.
+es: Cálculo: lo que aún falta en la barra Job ÷ Job por hora. Llega tras 90 segundos de caza, en cuanto la barra Job haya crecido unos píxeles.

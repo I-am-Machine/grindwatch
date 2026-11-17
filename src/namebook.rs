@@ -136,6 +136,14 @@ impl NameBook {
     /// (`names::plausible_exact`). A look-alike the pixels once showed letter for letter
     /// (`exact`) is a character of its own: Helly's Rogue "heIIyy" and his Assassin "helIyy"
     /// (17.10.2026) were both filed as "heIIyy", with one class and one portrait for both.
+    ///
+    /// A name OCR confirmed without a sign the pixels show is no name at all, only OCR's
+    /// spelling of it: Swalley's Acolyte ".Vaer" (dot in front) was confirmed as "Vaer" on
+    /// 16.10.2026, before names were read from the pixels, and kept that name ever after, every
+    /// exact read of ".Vaer" standing for "Vaer". An exact read that differs from such a name
+    /// only in its signs (`names::differs_in_signs_only`) is new and replaces it once confirmed
+    /// (`confirm_as`). Nor does the player's removing that spelling keep the exact name out: a
+    /// "Vaer" removed as the wrong name would leave ".Vaer" without any name for good.
     pub fn classify_as(&self, raw: &str, exact: bool) -> Read {
         if !exact {
             return self.classify(raw);
@@ -145,12 +153,19 @@ impl NameBook {
         }
         let alike = |n: &str| names::ident(n) == names::ident(raw);
         let same: Vec<&String> = self.names.iter().filter(|n| alike(n) && !self.exact.contains(n)).collect();
+        let removed = || self.removed.iter().any(|r| alike(r) && !names::differs_in_signs_only(r, raw));
         match same[..] {
-            [n] => Read::Known(n.clone()),
+            [n] if !names::differs_in_signs_only(n, raw) => Read::Known(n.clone()),
             [_, _, ..] => Read::Junk,
-            _ if !names::plausible_exact(raw) || self.removed.iter().any(|r| alike(r)) => Read::Junk,
+            _ if !names::plausible_exact(raw) || removed() => Read::Junk,
             _ => Read::New(raw.to_string()),
         }
+    }
+
+    /// The confirmed names an exact read of `name` replaces when it is confirmed: OCR's spellings
+    /// of it without a sign the pixels show, never read exactly themselves (see `classify_as`).
+    pub fn respelled_by(&self, name: &str) -> Vec<String> {
+        self.names.iter().filter(|n| names::differs_in_signs_only(n, name) && names::ident(n) == names::ident(name) && !self.exact.contains(n)).cloned().collect()
     }
 
     /// What `classify_as` makes of a read, in words for the name log (`debug/namen-protokoll.txt`
@@ -159,6 +174,9 @@ impl NameBook {
         match self.classify_as(raw, exact) {
             Read::Known(n) if n == raw => "bestätigter Name".into(),
             Read::Known(n) => format!("steht für den bestätigten Namen „{n}“"),
+            Read::New(_) if exact && !self.respelled_by(raw).is_empty() => {
+                format!("genaue Schreibweise von „{}“, ersetzt ihn nach 3 gleichen Lesungen über 10 Sekunden", self.respelled_by(raw).join("“, „"))
+            }
             Read::New(_) => "neuer Name, wird nach 3 gleichen Lesungen über 10 Sekunden bestätigt".into(),
             Read::Junk if !(names::plausible(raw) || exact && names::plausible_exact(raw)) => "kann kein Name sein".into(),
             Read::Junk if self.removed.iter().any(|r| r == raw || names::ident(r) == names::ident(raw) || !exact && names::variant_distance(raw, r).is_some()) => {
@@ -179,6 +197,12 @@ impl NameBook {
     pub fn confirm_as(&mut self, name: &str, exact: bool) -> bool {
         if self.classify_as(name, exact) != Read::New(name.to_string()) {
             return false;
+        }
+        if exact {
+            // OCR's spelling goes; the data kept under it joins the name at the next start
+            // (`tidy`: it is an OCR variant of the name).
+            let old = self.respelled_by(name);
+            self.names.retain(|n| !old.contains(n));
         }
         self.insert(name);
         if exact && !self.exact.iter().any(|n| n == name) {
@@ -665,6 +689,70 @@ mod tests {
         assert_eq!(book.fate("Jürgen"), Fate::Keep);
         let seeded = NameBook::seeded(&[("Jürgen".into(), 900.0), ("Jurgen".into(), 400.0), ("Мария".into(), 900.0)]);
         assert_eq!(seeded.names, ["Jürgen"], "Jurgen is a slip of the one with more data");
+    }
+
+    /// Swalley's Acolyte ".Vaer" (16.10.2026): OCR read "Vaer" without the dot in front, and
+    /// that spelling was confirmed before names were read from the pixels. Every exact read of
+    /// ".Vaer" since stood for "Vaer"; with "Vaer" removed as the wrong name, the exact ".Vaer"
+    /// would be "vom Spieler entfernt" for good, the character without any name. The exact
+    /// spelling replaces OCR's now; a name the pixels showed letter for letter stays, and a name
+    /// with other letters ("Hodr", "This1sAFK!") is no spelling of it.
+    #[test]
+    fn the_exact_spelling_replaces_one_ocr_dropped_a_sign_of() {
+        let mut book = NameBook::with_names(&["Daemn", "Vaer"]);
+        assert_eq!(book.classify_as(".Vaer", true), Read::New(".Vaer".into()));
+        assert_eq!(book.explain(".Vaer", true), "genaue Schreibweise von „Vaer“, ersetzt ihn nach 3 gleichen Lesungen über 10 Sekunden");
+        assert_eq!(book.classify_as("Vaer", false), Read::Known("Vaer".into()), "until it is confirmed");
+        assert!(book.confirm_as(".Vaer", true));
+        assert_eq!(book.names, [".Vaer", "Daemn"]);
+        assert_eq!(book.exact, [".Vaer"]);
+        // OCR's reads, with the dot or without, are the name now, and the data kept under OCR's
+        // spelling joins it at the next start.
+        for read in ["Vaer", ".Vaer"] {
+            assert_eq!(book.classify_as(read, false), Read::Known(".Vaer".into()), "{read}");
+        }
+        assert_eq!(book.fate("Vaer"), Fate::Into(".Vaer".into()));
+        assert_eq!(book.classify_as("Vaer", true), Read::New("Vaer".into()), "the pixels without the dot: another character");
+
+        // Removed as the wrong name: the exact spelling still comes, the removed one does not.
+        let mut book = NameBook::with_names(&["Vaer"]);
+        assert!(book.remove("Vaer"));
+        assert_eq!(book.classify_as(".Vaer", true), Read::New(".Vaer".into()));
+        assert_eq!(book.classify_as("Vaer", true), Read::Junk);
+        assert!(book.confirm_as(".Vaer", true));
+        assert_eq!((book.names.as_slice(), book.removed.as_slice()), ([".Vaer".to_string()].as_slice(), ["Vaer".to_string()].as_slice()));
+
+        // A "Vaer" the pixels showed letter for letter is a character of its own.
+        let mut book = NameBook::with_names(&["Vaer"]);
+        book.saw_exact("Vaer");
+        assert!(book.respelled_by(".Vaer").is_empty());
+        assert!(book.confirm_as(".Vaer", true));
+        assert_eq!(book.names, [".Vaer", "Vaer"]);
+        // Other letters are no spelling: as before.
+        let book = NameBook::with_names(&["Hodr", "This1sAFK!"]);
+        assert_eq!(book.classify_as("ThisIsAFK!", true), Read::Known("This1sAFK!".into()));
+        assert_eq!(book.classify_as("Hödr", true), Read::New("Hödr".into()));
+        assert!(book.respelled_by("Hödr").is_empty() && book.respelled_by("ThisIsAFK!").is_empty());
+        // Other signs OCR dropped or mistook.
+        let book = NameBook::with_names(&["Bianca", "LiselHexe", "MrX"]);
+        for (exact, ocr) in [("-Bianca-", "Bianca"), ("Lisel Hexe", "LiselHexe"), ("Mr.X", "MrX")] {
+            assert_eq!(book.respelled_by(exact), [ocr], "{exact}");
+        }
+    }
+
+    /// A character whose name the game draws as nothing goes by its class in brackets
+    /// (`names::stand_in`). Where OCR once took the class row of its window for its name
+    /// ("Merchant", "Sage" and "priest" stood in the user's book that way), the stand-in takes
+    /// that name's place and, at the next start, its data.
+    #[test]
+    fn a_stand_in_takes_the_place_of_the_class_read_as_a_name() {
+        let mut book = NameBook::with_names(&["Blacksmith", "Knechtus_Maximus"]);
+        let stand_in = names::stand_in(Some("Blacksmith"));
+        assert_eq!(book.classify_as(&stand_in, true), Read::New(stand_in.clone()));
+        assert!(book.confirm_as(&stand_in, true));
+        assert_eq!(book.fate("Blacksmith"), Fate::Into(stand_in.clone()));
+        assert_eq!(book.classify_as(&stand_in, true), Read::Known(stand_in.clone()));
+        assert_eq!(book.classify_as("Knechtus_Maximus", true), Read::Known("Knechtus_Maximus".into()));
     }
 
     /// Helly's two characters (17.10.2026): the Rogue "heIIyy" (two capital i) and the Assassin

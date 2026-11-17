@@ -226,6 +226,46 @@ pub fn vending_title(title: &str) -> bool {
     title_and_merchant(title).is_some_and(|(vending, _)| vending)
 }
 
+/// The mark in front of a store's title whose first words another window covered, as the title bar
+/// read from its pixels gives it (`market_ocr::pixel_title_covered`): "…Shop - 100Merchant". Never
+/// alone (`market_ocr::UNREAD_TAIL`, the same sign alone, is a name's unread second line).
+pub const COVERED_TITLE: char = '…';
+
+/// The tails a store's title shows where another window covers its first words: each title of
+/// [`STORE_TITLES`] from a later word on ("Shop - " of "Merchant Shop - ", "Laden - " of "Händler
+/// Laden - "), each with the kind of window it ends the title of, `Some(true)` for a vending
+/// window's, `None` where titles of both kinds end so ("Shop - " also ends "Buying Shop - ").
+pub fn title_tails() -> Vec<(&'static str, Option<bool>)> {
+    let mut tails: Vec<(&'static str, Option<bool>)> = Vec::new();
+    for (t, vending) in STORE_TITLES {
+        for (i, _) in t.match_indices(' ') {
+            let tail = &t[i + 1..];
+            if !tail.starts_with(char::is_alphabetic) {
+                continue;
+            }
+            match tails.iter_mut().find(|(s, _)| *s == tail) {
+                Some((_, kind)) if *kind != Some(vending) => *kind = None,
+                Some(_) => {}
+                None => tails.push((tail, Some(vending))),
+            }
+        }
+    }
+    tails
+}
+
+/// The merchant of a store's title whose first words another window covered ("…Shop - 100Merchant",
+/// see [`COVERED_TITLE`]), and the kind of window its tail tells where it tells one (see
+/// [`title_tails`]): the name after the longest tail the title shows. -Sandra-'s skill bar lay over
+/// the "Merchant" of "Merchant Shop - 100Merchant" (8.11.2026 18:34:20): the whole title was not
+/// found, no merchant was read, and the Tower Keeper Card for 160,000,000 z went nowhere.
+pub fn covered_title(title: &str) -> Option<(Option<bool>, String)> {
+    let rest = title.trim().strip_prefix(COVERED_TITLE)?;
+    let (tail, kind) = title_tails().into_iter().filter(|(t, _)| rest.starts_with(t)).max_by_key(|(t, _)| t.len())?;
+    let name: String = rest[tail.len()..].split_whitespace().collect::<Vec<_>>().join(" ");
+    let name: String = name.chars().filter(|c| !c.is_control()).take(24).collect();
+    (name.chars().filter(|c| c.is_alphanumeric()).count() >= 2).then_some((kind, name))
+}
+
 /// The titles as the client draws them, letter for letter, each with whether it is a vending
 /// window's (else a buying store's), in every language of the client written in Latin letters
 /// (`data\msgstringtable_ml.csv`: `MSI_ITEM_MERCHANT_STORE`, `MSI_BUYINGSTORE_SHOPWND_TITLE`;
@@ -491,7 +531,7 @@ pub fn crafted_piece(raw: &str, db: &mut Prices) -> Option<Crafted> {
         // Cut short by the window ("Lisel_HexesGladi..."): the one item that starts so.
         let cut = tail.trim_end().trim_end_matches(['.', '…', ' ']);
         let name = if cut.len() < tail.trim_end().len() { db.game_item_starting(cut) } else { db.game_item(tail) };
-        let Some(name) = name.filter(|_| cut.chars().filter(|c| c.is_alphabetic()).count() >= 4 && maker.chars().filter(|c| c.is_alphanumeric()).count() >= 2) else { continue };
+        let Some(name) = name.filter(|n| cut.chars().filter(|c| c.is_alphabetic()).count() >= 4 && maker.chars().filter(|c| c.is_alphanumeric()).count() >= 2 && crate::gear::may_be_crafted(n)) else { continue };
         if element.is_none() && db.possessive_item_like(&base, &name) {
             continue;
         }
@@ -563,7 +603,8 @@ pub fn crafted_from_name(name: &str, item: &dyn Fn(&str) -> Option<String>) -> O
             continue;
         }
         let forged = FORGE_ELEMENTS.iter().find_map(|e| tail.strip_prefix(*e).and_then(|t| t.strip_prefix(' ')).and_then(|t| item(t)).map(|base| (Some(e.to_string()), base)));
-        if let Some((element, base)) = forged.or_else(|| item(tail).map(|base| (None, base))) {
+        // Only a weapon or no gear ("Hunter's Cap" is no Cap of a Hunter, see `gear::may_be_crafted`).
+        if let Some((element, base)) = forged.or_else(|| item(tail).map(|base| (None, base))).filter(|(_, base)| crate::gear::may_be_crafted(base)) {
             return Some(Crafted { item: with_refine(refine, &base), maker: maker.to_string(), stars, element, sure: true });
         }
     }
@@ -738,6 +779,15 @@ pub fn canonical_item(name: &str, db: &Prices) -> Option<String> {
     }
     let base = db.exact_game_item(rest)?;
     Some(with_refine(refine, &base))
+}
+
+/// A name the market kept up to 1.3.234 in the NPC price table's spelling ("VIT Exchange
+/// Stone(Lower)", "+7 Sting hat") as the game spells it ("VIT Exchange Stone (Lower)", "+7 Sting
+/// Hat", see `loot::as_in_game`); `None` for a name spelled so already or no item's.
+pub fn game_spelling(name: &str) -> Option<String> {
+    let (_, rest) = split_refine(name);
+    let game = crate::loot::as_in_game(rest);
+    (game != rest).then(|| format!("{}{game}", &name[..name.trim_end().len() - rest.len()]))
 }
 
 // ---------------------------------------------------------------------------------------
@@ -938,6 +988,9 @@ pub struct UploadReply {
     pub accepted: u32,
     pub duplicates: u32,
     pub rejected: u32,
+    /// Spans of the EXP bar stored new (map uploads since 22.10.2026).
+    #[serde(default)]
+    pub stretches: u32,
     /// On the server: the items (lower case) whose offers the upload stored or completed, for the
     /// market page of its PC (`market_server::OnStored`). Not sent.
     #[serde(skip)]
@@ -1266,13 +1319,15 @@ pub fn server_url(cfg: &MarketConfig, own: Option<std::net::SocketAddr>) -> Opti
 
 /// Where the common market server is, as the download page says (`markt.json`): set without a
 /// new version when the server moves.
-pub const DEFAULT_SERVER_FILE: &str = "https://i-am-machine.github.io/grindwatch/markt.json";
+pub const DEFAULT_SERVER_FILE: &str = "https://vmd211150.contaboserver.net/markt.json";
 const DEFAULT_REFRESH: Duration = Duration::from_secs(6 * 3600);
 static DEFAULT_SERVER: Mutex<Option<String>> = Mutex::new(None);
 
-/// The common market server built in: the PC that collects for everyone, through Tailscale
-/// Funnel. `markt.json` on the download page overrides it, so it can move without a new version.
-pub const BUILTIN_SERVER: &str = "https://simulatedworlds.tail54f3fd.ts.net";
+/// The common market server built in: since 3.11.2026 the Linux VM that collects for everyone
+/// (`docs/marktserver.md`, "Auf der Linux-VM"; before, the operator's PC through Tailscale Funnel
+/// as `https://simulatedworlds.tail54f3fd.ts.net`). `markt.json` on the server
+/// (`DEFAULT_SERVER_FILE`) overrides it, so it can move without a new version.
+pub const BUILTIN_SERVER: &str = "https://vmd211150.contaboserver.net";
 
 /// The common market server: from the download page once read, else the built-in one.
 pub fn default_server() -> Option<String> {
@@ -1470,6 +1525,8 @@ pub enum Cmd {
     RetryFunnel,
     /// Closed pieces of map values with the character's name (see `mapshare`).
     MapPieces(Vec<(String, Piece)>),
+    /// Spans of the EXP bar with the character's name (see `needbook`), sent with the map values.
+    ExpStretches(Vec<(String, mapshare::Stretch)>),
     /// A character's name stayed unreadable: its name log and picture for the server.
     NameReport(crate::namereport::NameReport),
     /// A client saw stores but not one store row went out: its market log for the server.
@@ -1526,6 +1583,12 @@ pub struct Worker {
     /// sending runs (on a thread of its own: pictures of megabytes on a slow line).
     next_diag_report: Instant,
     diag_busy: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether the market server asks for the debug data now (`debugreq::requested`; tests ask
+    /// their own), whether it did at the last tick, and whether the logs go at once as they are
+    /// (the search just began: what happened before it is what the operator wants to see).
+    asked: fn() -> bool,
+    was_asked: bool,
+    logs_now: bool,
 }
 
 /// The server the records of the market reading go to, its key and the installation (the
@@ -1535,7 +1598,8 @@ struct RecTarget {
     url: Option<String>,
     key: String,
     install: String,
-    /// The player sends diagnostic reports (`MarketConfig::diagnostics`); off, the records go.
+    /// The debug data go now (the player's `MarketConfig::diagnostics` and the server asks, see
+    /// `debugreq`); else the records waiting go.
     diagnostics: bool,
 }
 
@@ -1612,9 +1676,24 @@ impl Worker {
             log_report_done: Arc::new(Mutex::new(None)),
             next_diag_report: now + Duration::from_secs(20),
             diag_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            asked: crate::debugreq::requested,
+            was_asked: false,
+            logs_now: false,
         };
         w.apply_server();
         w
+    }
+
+    /// The market server's wish for the debug data as the tests set it (one static for the whole
+    /// process would let them disturb each other).
+    #[cfg(test)]
+    pub(crate) fn set_asked(&mut self, asked: fn() -> bool) {
+        self.asked = asked;
+    }
+
+    /// Whether the debug data go now: the player lets them be made and the server asks.
+    fn debug_sending(&self) -> bool {
+        self.cfg.diagnostics && (self.asked)()
     }
 
     pub fn state(&self) -> Arc<Mutex<MarketState>> {
@@ -1815,6 +1894,14 @@ impl Worker {
                 st.ver += 1;
             }
             Cmd::MapPieces(_) => {}
+            Cmd::ExpStretches(stretches) if self.cfg.share_maps => {
+                for (name, mut s) in stretches {
+                    s.char_key = mapshare::char_key(&self.cfg.map_secret, &name);
+                    self.maps.add_stretch(s);
+                }
+                self.maps_dirty = true;
+            }
+            Cmd::ExpStretches(_) => {}
             Cmd::NameReport(mut r) if self.cfg.diagnostics => {
                 r.install = self.cfg.install_id.clone();
                 if self.name_reports.len() < NAME_REPORTS_KEPT {
@@ -1842,8 +1929,8 @@ impl Worker {
                 }
                 cfg.share = true;
                 if cfg != self.cfg {
-                    if !cfg.share_maps && !self.maps.pending.is_empty() {
-                        self.maps.pending.clear();
+                    if !cfg.share_maps && !self.maps.is_empty() {
+                        self.maps.clear();
                         self.maps_dirty = true;
                     }
                     if cfg.diagnostics != self.cfg.diagnostics {
@@ -1900,37 +1987,47 @@ impl Worker {
         if self.maps_dirty && now >= self.next_save {
             self.save_queue();
         }
-        if now >= self.next_maps_upload && self.cfg.share_maps && !self.maps.pending.is_empty() {
+        if now >= self.next_maps_upload && self.cfg.share_maps && !self.maps.is_empty() {
             if let Some(url) = self.url() {
                 self.upload_maps(&url);
             }
         }
-        if now >= self.next_name_report && !self.name_reports.is_empty() {
+        // The debug data wait at home until the market server asks for them (`debugreq`); then
+        // what waits goes at once, the logs as they are.
+        let asked = self.debug_sending();
+        if asked && !self.was_asked {
+            (self.next_name_report, self.next_market_report, self.next_diag_report, self.next_log_report) = (now, now, now, now);
+            self.logs_now = true;
+        }
+        self.was_asked = asked;
+        if asked && now >= self.next_name_report && !self.name_reports.is_empty() {
             if let Some(url) = self.url() {
                 self.send_name_report(&url);
             }
         }
-        if now >= self.next_market_report && !self.market_reports.is_empty() {
+        if asked && now >= self.next_market_report && !self.market_reports.is_empty() {
             if let Some(url) = self.url() {
                 self.send_market_report(&url);
             }
         }
-        *self.rec_target.lock().unwrap_or_else(|e| e.into_inner()) = RecTarget { url: self.url(), key: self.key(), install: self.cfg.install_id.clone(), diagnostics: self.cfg.diagnostics };
+        *self.rec_target.lock().unwrap_or_else(|e| e.into_inner()) = RecTarget { url: self.url(), key: self.key(), install: self.cfg.install_id.clone(), diagnostics: asked };
         if self.log_report_done.lock().unwrap_or_else(|e| e.into_inner()).take() == Some(false) {
             self.next_log_report = self.next_log_report.min(now + Duration::from_secs(300));
+            self.logs_now = true;
         }
-        if now >= self.next_log_report && self.cfg.diagnostics && !self.cfg.install_id.is_empty() {
+        if asked && now >= self.next_log_report && !self.cfg.install_id.is_empty() {
             if let Some(url) = self.url() {
                 // A body of up to a megabyte on a slow line: never in the way of the prices.
                 self.next_log_report = now + crate::logreport::EVERY;
+                let all = std::mem::take(&mut self.logs_now);
                 let (data, install, key, done) = (self.data_dir.clone(), self.cfg.install_id.clone(), self.key(), self.log_report_done.clone());
                 let _ = std::thread::Builder::new().name("protokolle".into()).spawn(move || {
-                    let ok = crate::logreport::send(&data, &url, &install, &key);
+                    let ok = crate::logreport::send(&data, &url, &install, &key, all);
                     *done.lock().unwrap_or_else(|e| e.into_inner()) = Some(ok);
                 });
             }
         }
-        if now >= self.next_diag_report && self.cfg.diagnostics && !self.cfg.install_id.is_empty() && !self.diag_busy.load(std::sync::atomic::Ordering::SeqCst) {
+        if asked && now >= self.next_diag_report && !self.cfg.install_id.is_empty() && !self.diag_busy.load(std::sync::atomic::Ordering::SeqCst) {
             self.next_diag_report = now + Duration::from_secs(15);
             if let (Some(url), false) = (self.url(), crate::diagreport::queued(&self.data_dir).is_empty()) {
                 let (data, install, key, busy) = (self.data_dir.clone(), self.cfg.install_id.clone(), self.key(), self.diag_busy.clone());
@@ -1971,15 +2068,17 @@ impl Worker {
         }
     }
 
-    /// Sends the oldest waiting map values, like `upload` does with prices. A server that does
-    /// not know them yet (before 1.3.0) keeps them waiting.
+    /// Sends the oldest waiting map values and spans of the EXP bar, like `upload` does with
+    /// prices. A server that does not know them yet (before 1.3.0) keeps them waiting.
     pub fn upload_maps(&mut self, url: &str) {
         let batch = self.maps.batch().to_vec();
-        if batch.is_empty() {
+        let stretches = self.maps.stretch_batch().to_vec();
+        if batch.is_empty() && stretches.is_empty() {
             return;
         }
         let region = self.cfg.region.trim();
-        let body = MapUpload { install: self.cfg.install_id.clone(), client: env!("CARGO_PKG_VERSION").into(), server: (!region.is_empty()).then(|| region.to_string()), pieces: batch.clone() };
+        let sizes = (batch.len(), stretches.len());
+        let body = MapUpload { install: self.cfg.install_id.clone(), client: env!("CARGO_PKG_VERSION").into(), server: (!region.is_empty()).then(|| region.to_string()), pieces: batch, stretches };
         let body = serde_json::to_vec(&body).unwrap_or_default();
         let key = self.key();
         let mut headers = Vec::new();
@@ -1993,19 +2092,19 @@ impl Worker {
         let (result, wait) = match reply {
             Ok(r) if r.status == 200 => {
                 let rep: UploadReply = serde_json::from_str(&r.body).unwrap_or_default();
-                self.maps.sent(batch.len());
+                self.maps.sent(sizes.0, sizes.1);
                 self.maps_dirty = true;
                 self.maps_backoff = Duration::from_secs(60);
                 self.st().maps_sent += rep.accepted as u64;
-                (Ok(rep.accepted), if self.maps.pending.is_empty() { UPLOAD_EVERY } else { Duration::from_secs(5) })
+                (Ok(rep.accepted), if self.maps.is_empty() { UPLOAD_EVERY } else { Duration::from_secs(5) })
             }
             Ok(r) if r.status == 429 => (Err(tr!("Marktserver: zu viele Map-Werte auf einmal, später weiter").to_string()), Duration::from_secs(r.retry_after.unwrap_or(300).clamp(30, 3600))),
             Ok(r) if r.status == 401 || r.status == 403 => (Err(tr!("Marktserver: Schlüssel fehlt oder ist falsch").to_string()), BACKOFF_MAX),
             Ok(r) if r.status == 404 || r.status == 405 => (Err(tr!("Der Marktserver kennt Map-Werte noch nicht").to_string()), BACKOFF_MAX),
             Ok(r) if r.status == 400 || r.status == 413 || r.status == 422 => {
-                self.maps.sent(batch.len());
+                self.maps.sent(sizes.0, sizes.1);
                 self.maps_dirty = true;
-                (Err(trf!("Marktserver hat {} Map-Werte abgelehnt", batch.len())), UPLOAD_EVERY)
+                (Err(trf!("Marktserver hat {} Map-Werte abgelehnt", sizes.0)), UPLOAD_EVERY)
             }
             Ok(r) => (Err(trf!("Marktserver: Fehler {}", r.status)), backoff),
             Err(e) => (Err(e.text()), backoff),
@@ -2069,7 +2168,8 @@ impl Worker {
         if !key.is_empty() {
             headers.push((KEY_HEADER, key.as_str()));
         }
-        let reply = market_net::post_json(url, &headers, body, TIMEOUT);
+        // Small (a picture of at most 256 KB): at once, never holding up the prices on this thread.
+        let reply = market_net::post_debug(url, &headers, body, TIMEOUT, false);
         heard(&reply);
         matches!(&reply, Ok(r) if r.status == 200 || r.status == 400 || r.status == 401 || r.status == 413)
     }
@@ -2185,10 +2285,7 @@ impl Worker {
     fn query_search(&self, q: String, kind: Option<StoreKind>, grouped: bool) {
         let text = q.trim().to_string();
         let view = if grouped { "group=1" } else { "variants=1" };
-        self.ask(search_key(&q, kind, grouped), |s| &mut s.search, move |url| {
-            let v: ItemsReply = get_json(&format!("{}/api/v1/items?q={}&{}{}", url, enc(&text), view, kind_param(kind)))?;
-            Ok(v.items)
-        });
+        self.ask(search_key(&q, kind, grouped), |s| &mut s.search, move |url| fetch_list(&format!("{}/api/v1/items?q={}&{}{}", url, enc(&text), view, kind_param(kind))));
     }
 
     /// Pieces whose options meet the conditions ("MATK", "Demon", "ATK 30 CRIT 5"; see
@@ -2261,7 +2358,7 @@ impl Worker {
         // Map values the engine closed while it stopped, and prices of its last scans: into the
         // file with the rest (up to 1.3.140 prices behind the stop were dropped).
         while let Ok(cmd) = rx.try_recv() {
-            if matches!(cmd, Cmd::MapPieces(_) | Cmd::Observe(_)) {
+            if matches!(cmd, Cmd::MapPieces(_) | Cmd::ExpStretches(_) | Cmd::Observe(_)) {
                 self.handle(cmd);
             }
         }
@@ -2286,11 +2383,10 @@ impl Worker {
     pub fn maps_pending(&self) -> usize {
         self.maps.pending.len()
     }
-}
 
-#[derive(Deserialize)]
-pub(crate) struct ItemsReply {
-    pub items: Vec<ItemHit>,
+    pub fn stretches_pending(&self) -> usize {
+        self.maps.stretches.len()
+    }
 }
 
 #[derive(Deserialize)]
@@ -2313,6 +2409,15 @@ fn get_json<T: serde::de::DeserializeOwned>(url: &str) -> Result<T, String> {
 /// `get_json` with `missing` as the error when the server has nothing there (404). The errors
 /// are the player's language: they are shown, never compared.
 fn get_json_or<T: serde::de::DeserializeOwned>(url: &str, missing: fn() -> &'static str) -> Result<T, String> {
+    serde_json::from_str(&get_body(url, missing)?).map_err(|_| unexpected())
+}
+
+fn unexpected() -> String {
+    tr!("Unerwartete Antwort vom Marktserver").to_string()
+}
+
+/// The body of a successful answer (200), else the error as `get_json_or` names it.
+fn get_body(url: &str, missing: fn() -> &'static str) -> Result<String, String> {
     // A question to a server on this PC, the own one: with this tracker's owner key, so the
     // operator's market page shows who sent each price (see `market_server::owner_key`).
     let own = market_net::parse_url(url).is_some_and(|u| matches!(u.host.as_str(), "127.0.0.1" | "localhost" | "[::1]"));
@@ -2321,11 +2426,98 @@ fn get_json_or<T: serde::de::DeserializeOwned>(url: &str, missing: fn() -> &'sta
     heard(&r);
     let r = r.map_err(|e: NetError| e.text())?;
     match r.status {
-        200 => serde_json::from_str(&r.body).map_err(|_| tr!("Unerwartete Antwort vom Marktserver").to_string()),
+        200 => Ok(r.body),
         404 => Err(missing().to_string()),
         429 => Err(tr!("Marktserver: zu viele Anfragen, gleich noch einmal versuchen").to_string()),
         s => Err(trf!("Marktserver: Fehler {}", s)),
     }
+}
+
+/// The mark of a list of items (`/api/v1/items`): the first 16 hex digits of the SHA-256 of its
+/// entries as the server sent them, joined by commas. The server names it with every list
+/// (`stand`, from 1.3.233), and a list built from a difference must come out with it.
+pub fn list_mark(rows: &[String]) -> String {
+    let mut h = crate::update::sha256::Sha256::new();
+    for (k, r) in rows.iter().enumerate() {
+        if k > 0 {
+            h.update(b",");
+        }
+        h.update(r.as_bytes());
+    }
+    crate::update::sha256::hex(&h.finish())[..16].to_string()
+}
+
+#[derive(Deserialize)]
+struct ListReply<'a> {
+    #[serde(borrow, default)]
+    items: Option<Vec<&'a serde_json::value::RawValue>>,
+    #[serde(borrow, default)]
+    aus: Option<Vec<&'a serde_json::value::RawValue>>,
+    #[serde(default)]
+    stand: Option<String>,
+}
+
+/// The entries of a list answer, each as the server sent it, and the list's mark: a whole list
+/// (`items`), or the difference to `old` (`aus`: `[a, b]` for the entries a to b of `old`, else
+/// an entry of its own; see `market_server::list_diff`). `None` for a difference without an
+/// old list, one that does not fit it, and a list that does not come out with its mark.
+pub fn list_rows(body: &str, old: Option<&[String]>) -> Option<(Vec<String>, Option<String>)> {
+    let reply: ListReply = serde_json::from_str(body).ok()?;
+    let rows: Vec<String> = match (reply.items, reply.aus) {
+        (Some(items), _) => items.iter().map(|r| r.get().to_string()).collect(),
+        (None, Some(aus)) => {
+            let old = old?;
+            let mut rows = Vec::new();
+            for part in aus {
+                let text = part.get();
+                if text.starts_with('[') {
+                    let [a, b]: [usize; 2] = serde_json::from_str(text).ok()?;
+                    rows.extend_from_slice(old.get(a..=b)?);
+                } else {
+                    rows.push(text.to_string());
+                }
+            }
+            rows
+        }
+        (None, None) => return None,
+    };
+    if reply.stand.as_ref().is_some_and(|m| *m != list_mark(&rows)) {
+        return None;
+    }
+    Some((rows, reply.stand))
+}
+
+/// The lists of items last got, by their question: their mark and entries as the server sent
+/// them. Asked again (every 30 seconds while the market page is open, and after each upload of
+/// this tracker), a list comes as the difference to the one here: on 20.10.2026 the list of all
+/// items was 17 KB packed every time, mostly the same as before. Servers before 1.3.233 send it
+/// whole and no mark; then nothing is kept.
+static LISTS: Mutex<Vec<(String, String, Arc<Vec<String>>)>> = Mutex::new(Vec::new());
+/// Questions kept: the list of all items in its views, and a search or two.
+const LISTS_KEPT: usize = 4;
+
+/// The items of the list `query` (`/api/v1/items?…`), as the difference to the one got before
+/// where there is one. A difference that does not fit asks for the whole list at once.
+pub(crate) fn fetch_list(query: &str) -> Result<Vec<ItemHit>, String> {
+    let lists = || LISTS.lock().unwrap_or_else(|e| e.into_inner());
+    let base = lists().iter().find(|(q, _, _)| q == query).map(|(_, mark, rows)| (mark.clone(), rows.clone()));
+    let missing = || tr!("Noch keine Preise für dieses Item");
+    let got = match &base {
+        Some((mark, old)) => list_rows(&get_body(&format!("{query}&stand={mark}"), missing)?, Some(old)),
+        None => None,
+    };
+    let (rows, mark) = match got {
+        Some(got) => got,
+        None => list_rows(&get_body(query, missing)?, None).ok_or_else(unexpected)?,
+    };
+    let items = rows.iter().map(|r| serde_json::from_str::<ItemHit>(r)).collect::<Result<Vec<_>, _>>().map_err(|_| unexpected())?;
+    let mut kept = lists();
+    kept.retain(|(q, _, _)| q != query);
+    if let Some(mark) = mark {
+        kept.insert(0, (query.to_string(), mark, Arc::new(rows)));
+        kept.truncate(LISTS_KEPT);
+    }
+    Ok(items)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -2349,10 +2541,18 @@ static HANDLE: OnceLock<Handle> = OnceLock::new();
 /// setting.
 static DIAGNOSTICS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
-/// Whether the player sends diagnostic reports (on unless switched off): pictures of the game,
-/// the logs, the reports of names, maps, loot and stores, the records of the market reading.
+/// Whether the player lets the tracker make diagnostic reports (on unless switched off): pictures
+/// of the game, the logs, the reports of names, maps, loot and stores, the records of the market
+/// reading. They wait at home and go only while the market server asks for them
+/// ([`debug_sending`]).
 pub fn diagnostics() -> bool {
     DIAGNOSTICS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether the diagnostic reports go to the market server now: the player lets them be made and
+/// the server's operator looks for a fault with this tracker (`debugreq::requested`).
+pub fn debug_sending() -> bool {
+    diagnostics() && crate::debugreq::requested()
 }
 
 /// Starts the market thread (once per process).
@@ -2424,6 +2624,14 @@ pub fn map_pieces(pieces: Vec<(String, Piece)>) {
     }
 }
 
+/// Spans of the EXP bar the engine finished; they go with the map values, so only while the
+/// player shares those.
+pub fn exp_stretches(stretches: Vec<(String, mapshare::Stretch)>) {
+    if !stretches.is_empty() {
+        send(Cmd::ExpStretches(stretches));
+    }
+}
+
 /// The ranking of the maps; `filter` is the query string ("days=30&solo=1").
 pub fn ranking(filter: &str) {
     send(Cmd::Ranking(filter.to_string()));
@@ -2466,9 +2674,10 @@ pub fn market_report(r: crate::marketreport::MarketReport) {
 /// A record of the market reading (`marketrec::of_market`) goes to the server: what the
 /// client's market reading looked at and made of it, to check on the server PC that every row of
 /// every store came through (`examples/marktbilanz.rs`). The engine never waits: a full channel
-/// leaves the record home. Only while the player sends diagnostic reports.
+/// leaves the record home. Only while the server asks for the debug data ([`debug_sending`]);
+/// nothing of them is kept for later.
 pub fn recording(rec: crate::marketrec::ScanRecord) {
-    if !diagnostics() {
+    if !debug_sending() {
         return;
     }
     if let Some(h) = HANDLE.get() {
@@ -2513,7 +2722,7 @@ fn recordings_loop(rx: Receiver<crate::marketrec::ScanRecord>, target: Arc<Mutex
         if !t.key.is_empty() {
             headers.push((KEY_HEADER, t.key.as_str()));
         }
-        let reply = market_net::post_json(&format!("{url}{}", crate::market_server::RECORDING_PATH), &headers, &body, RECORDING_TIMEOUT);
+        let reply = market_net::post_debug(&format!("{url}{}", crate::market_server::RECORDING_PATH), &headers, &body, RECORDING_TIMEOUT, true);
         heard(&reply);
         let now = Instant::now();
         next = match reply {
@@ -2700,6 +2909,31 @@ pub fn state_ver() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A list answer whole or as the difference to the old list: ranges and entries of its own
+    /// in order; a difference without the old list, with a range beyond it, or that does not come
+    /// out with its mark is refused (the tracker then asks for the whole list).
+    #[test]
+    fn a_list_is_built_from_its_difference() {
+        let rows = |r: &[&str]| r.iter().map(|s| s.to_string()).collect::<Vec<String>>();
+        let old = rows(&[r#"{"item":"A","count":1}"#, r#"{"item":"B","count":2}"#, r#"{"item":"C","count":3}"#]);
+        let mark = list_mark(&old);
+        let whole = format!(r#"{{"items":[{}],"stand":"{mark}"}}"#, old.join(","));
+        assert_eq!(list_rows(&whole, None), Some((old.clone(), Some(mark.clone()))));
+        // From a server before 1.3.233: whole and without a mark.
+        assert_eq!(list_rows(&format!(r#"{{"items":[{}]}}"#, old.join(",")), None), Some((old.clone(), None)));
+
+        let new = rows(&[r#"{"item":"B","count":3}"#, r#"{"item":"A","count":1}"#, r#"{"item":"C","count":3}"#, r#"{"item":"D","count":1}"#]);
+        let m2 = list_mark(&new);
+        let diff = format!(r#"{{"aus":[{},[0,0],[2,2],{}],"stand":"{m2}"}}"#, new[0], new[3]);
+        assert_eq!(list_rows(&diff, Some(&old)), Some((new.clone(), Some(m2.clone()))));
+        assert_eq!(list_rows(&diff, None), None, "no old list");
+        assert_eq!(list_rows(&format!(r#"{{"aus":[[0,3]],"stand":"{m2}"}}"#), Some(&old)), None, "beyond the old list");
+        assert_eq!(list_rows(&format!(r#"{{"aus":[[2,0]],"stand":"{m2}"}}"#), Some(&old)), None, "backwards");
+        assert_eq!(list_rows(&format!(r#"{{"aus":[[0,2]],"stand":"{m2}"}}"#), Some(&old)), None, "not the marked list");
+        assert_eq!(list_rows("<html>", Some(&old)), None);
+        assert_ne!(list_mark(&old), list_mark(&new));
+    }
 
     #[test]
     fn only_a_running_server_counts_as_the_server_pc() {
@@ -2890,12 +3124,27 @@ mod tests {
         assert_eq!(market_item("[Costume] Nordfeld Platinum Helm", &mut db), Some("[Costume] Nordfeld Platinum Helm".into()));
         assert_eq!(market_item("Nordfeld Platinum Helm [1]", &mut db), Some("Nordfeld Platinum Helm".into()));
         // As Windows OCR read them (17916_panel.png): "rn" for "m", the second line joined.
-        assert_eq!(market_item("[Costurne] Ternari Candy Hair", &mut db), Some("Costume Temari Candy Hair".into()), "the NPC table's spelling of it");
+        assert_eq!(market_item("[Costurne] Ternari Candy Hair", &mut db), Some("[Costume] Temari Candy Hair".into()), "as the client spells it");
         assert_eq!(market_item("[Costurne] Fluffi Bunny Cape", &mut db), Some("[Costume] Fluffy Bunny Cape".into()));
         // Slots stay out of the name, wherever they are.
         assert_eq!(market_item("+7 Blade [4]", &mut db), Some("+7 Blade".into()));
         assert_eq!(market_item("[4] Blade", &mut db), Some("Blade".into()));
         assert_eq!(canonical_item("[Costume] Kumamon Doll", &db), Some("[Costume] Kumamon Doll".into()));
+    }
+
+    /// A name the NPC price table spells otherwise than the game goes in as the game spells it,
+    /// also from a tracker of 1.3.234 or older, which sent the table's spelling (see
+    /// `loot::as_in_game`).
+    #[test]
+    fn names_as_the_game_spells_them() {
+        let mut db = Prices::embedded();
+        assert_eq!(market_item("VIT Exchange Stone (Lower)", &mut db), Some("VIT Exchange Stone (Lower)".into()));
+        assert_eq!(market_item("+7 Sting hat", &mut db), Some("+7 Sting Hat".into()));
+        for (sent, kept) in [("VIT Exchange Stone(Lower)", "VIT Exchange Stone (Lower)"), ("AGI Exchange Stone(Middle)", "AGI Exchange Stone (Middle)"), ("Costume Pig Nose", "[Costume] Pig Nose"), ("Tri Joint Card", "Tri-Joint Card"), ("+7 Sting hat", "+7 Sting Hat"), ("+7 Blade", "+7 Blade")] {
+            assert_eq!(canonical_item(sent, &db).as_deref(), Some(kept), "{sent}");
+            assert_eq!(game_spelling(sent).as_deref(), (sent != kept).then_some(kept), "{sent}");
+        }
+        assert_eq!(game_spelling("+8 Selling`Man's Gladius"), None, "a forged piece's name");
     }
 
     /// A cut name several items start with: what it may be, for the Shop Search to tell by the

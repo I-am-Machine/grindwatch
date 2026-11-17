@@ -46,6 +46,13 @@ pub struct Reply {
     /// The same once it is tested on the server's PC (`update::READY_HEADER`), for automatic
     /// updates.
     pub tested: Option<String>,
+    /// Seconds this tracker sends its debug data, as the update line's answer names them
+    /// (`debugreq::HEADER`).
+    pub debug: Option<u64>,
+    /// The bytes a second it sends them at (`debugreq::PACE_HEADER`).
+    pub pace: Option<u64>,
+    /// Seconds left of the operator's request to update (`update::WANTED_HEADER`).
+    pub wanted: Option<u64>,
 }
 
 /// The parts of an http(s) URL WinHTTP wants separately.
@@ -94,7 +101,7 @@ pub fn enc(s: &str) -> String {
 
 pub fn get(url: &str, headers: &[(&str, &str)], timeout: Duration) -> Result<Reply, NetError> {
     let u = parse_url(url).ok_or(NetError::BadUrl)?;
-    transport::request("GET", &u, headers, None, timeout, None, true)
+    transport::request("GET", &u, headers, None, timeout, None, true, None)
 }
 
 /// `get` through this address instead of the one the name resolves to, like curl's
@@ -104,14 +111,14 @@ pub fn get(url: &str, headers: &[(&str, &str)], timeout: Duration) -> Result<Rep
 /// `WINHTTP_OPTION_RESOLUTION_HOSTNAME`); elsewhere always `Offline`.
 pub fn get_via(url: &str, addr: std::net::IpAddr, headers: &[(&str, &str)], timeout: Duration) -> Result<Reply, NetError> {
     let u = parse_url(url).ok_or(NetError::BadUrl)?;
-    transport::request("GET", &u, headers, None, timeout, Some(addr), true)
+    transport::request("GET", &u, headers, None, timeout, Some(addr), true, None)
 }
 
 pub fn post_json(url: &str, headers: &[(&str, &str)], body: &[u8], timeout: Duration) -> Result<Reply, NetError> {
     let u = parse_url(url).ok_or(NetError::BadUrl)?;
     let mut h: Vec<(&str, &str)> = vec![("Content-Type", "application/json")];
     h.extend_from_slice(headers);
-    transport::request("POST", &u, &h, Some(body), timeout, None, true)
+    transport::request("POST", &u, &h, Some(body), timeout, None, true, None)
 }
 
 /// `post_json` that follows no redirect: the answer is the one of this address, a redirect comes
@@ -121,12 +128,53 @@ pub fn post_json_direct(url: &str, headers: &[(&str, &str)], body: &[u8], timeou
     let u = parse_url(url).ok_or(NetError::BadUrl)?;
     let mut h: Vec<(&str, &str)> = vec![("Content-Type", "application/json")];
     h.extend_from_slice(headers);
-    transport::request("POST", &u, &h, Some(body), timeout, None, false)
+    transport::request("POST", &u, &h, Some(body), timeout, None, false, None)
 }
+
+/// A debug upload (`debugreq`). To a market server that names a pace (from 1.3.227) it goes
+/// packed with gzip, and with `paced` piece by piece at that pace, one such upload of this tracker
+/// at a time; without `paced` (a small report, sent on the market's own thread) at once, counted
+/// against the pace. To a server that names none, as `post_json`.
+pub fn post_debug(url: &str, headers: &[(&str, &str)], body: &[u8], timeout: Duration, paced: bool) -> Result<Reply, NetError> {
+    post_packed(url, headers, body, timeout, crate::debugreq::pace(), &crate::debugreq::PACER, paced)
+}
+
+/// `post_debug` at `rate` (`None`: as `post_json`) on `pacer`.
+pub fn post_packed(url: &str, headers: &[(&str, &str)], body: &[u8], timeout: Duration, rate: Option<u64>, pacer: &crate::debugreq::Pacer, paced: bool) -> Result<Reply, NetError> {
+    let Some(rate) = rate else { return post_json(url, headers, body, timeout) };
+    let u = parse_url(url).ok_or(NetError::BadUrl)?;
+    let packed = gzip(body);
+    let mut h: Vec<(&str, &str)> = vec![("Content-Type", "application/json"), ("Content-Encoding", "gzip")];
+    h.extend_from_slice(headers);
+    if !paced {
+        pacer.wait(packed.len(), rate, std::time::Instant::now());
+        return transport::request("POST", &u, &h, Some(&packed), timeout, None, true, None);
+    }
+    let _turn = pacer.turn();
+    let mut pace = |n: usize| {
+        let w = pacer.wait(n, rate, std::time::Instant::now());
+        if !w.is_zero() {
+            std::thread::sleep(w);
+        }
+    };
+    transport::request("POST", &u, &h, Some(&packed), timeout, None, true, Some((&mut pace, crate::debugreq::piece(rate))))
+}
+
+/// `body` packed with gzip.
+pub fn gzip(body: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let mut enc = flate2::write::GzEncoder::new(Vec::with_capacity(body.len() / 2), flate2::Compression::default());
+    let _ = enc.write_all(body);
+    enc.finish().unwrap_or_default()
+}
+
+/// The pace of a body sent piece by piece: called with each piece's length before it goes, and
+/// the piece's size.
+type Pace<'a> = Option<(&'a mut dyn FnMut(usize), usize)>;
 
 #[cfg(windows)]
 mod transport {
-    use super::{NetError, Reply, Url, MAX_BODY};
+    use super::{NetError, Pace, Reply, Url, MAX_BODY};
     use std::ffi::c_void;
     use std::time::Duration;
     use windows::core::{HSTRING, PCWSTR};
@@ -179,7 +227,7 @@ mod transport {
             .map(|_| v)
     }
 
-    pub fn request(method: &str, u: &Url, headers: &[(&str, &str)], body: Option<&[u8]>, timeout: Duration, via: Option<std::net::IpAddr>, redirects: bool) -> Result<Reply, NetError> {
+    pub fn request(method: &str, u: &Url, headers: &[(&str, &str)], body: Option<&[u8]>, timeout: Duration, via: Option<std::net::IpAddr>, redirects: bool, pace: Pace) -> Result<Reply, NetError> {
         unsafe {
             let agent = HSTRING::from("Grindwatch");
             // Through a given address: a proxy would resolve the name itself.
@@ -207,6 +255,9 @@ mod transport {
             }
             let _ = WinHttpSetTimeouts(req.0, ms, ms, ms, ms);
             let _ = WinHttpSetOption(Some(req.0 as *const c_void), WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, Some(&(ms as u32).to_ne_bytes()));
+            // Answers packed with gzip (the market server's lists from 1.3.228): WinHTTP asks for
+            // them and unpacks by itself (Windows 8.1 and newer; older ones get them unpacked).
+            let _ = WinHttpSetOption(Some(req.0 as *const c_void), WINHTTP_OPTION_DECOMPRESSION, Some(&(WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE).to_ne_bytes()));
             if !redirects {
                 // The 3xx itself is the answer.
                 WinHttpSetOption(Some(req.0 as *const c_void), WINHTTP_OPTION_REDIRECT_POLICY, Some(&WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_ne_bytes())).map_err(map)?;
@@ -224,12 +275,28 @@ mod transport {
             let text: String = headers.iter().map(|(k, v)| format!("{}: {}\r\n", k, v)).collect();
             let wide: Vec<u16> = text.encode_utf16().collect();
             let hdrs = (!wide.is_empty()).then_some(wide.as_slice());
-            match body {
-                Some(b) => {
+            match (body, pace) {
+                (Some(b), Some((pace, piece))) => {
+                    // The length first, then the body a piece at a time as the pace allows.
+                    WinHttpSendRequest(req.0, hdrs, None, 0, b.len() as u32, 0).map_err(map)?;
+                    for part in b.chunks(piece.max(1)) {
+                        pace(part.len());
+                        let mut at = 0;
+                        while at < part.len() {
+                            let mut n = 0u32;
+                            WinHttpWriteData(req.0, Some(part[at..].as_ptr() as *const c_void), (part.len() - at) as u32, &mut n).map_err(map)?;
+                            if n == 0 {
+                                return Err(NetError::Offline);
+                            }
+                            at += n as usize;
+                        }
+                    }
+                }
+                (Some(b), None) => {
                     let len = b.len() as u32;
                     WinHttpSendRequest(req.0, hdrs, Some(b.as_ptr() as *const c_void), len, len, 0).map_err(map)?
                 }
-                None => WinHttpSendRequest(req.0, hdrs, None, 0, 0, 0).map_err(map)?,
+                (None, _) => WinHttpSendRequest(req.0, hdrs, None, 0, 0, 0).map_err(map)?,
             }
             WinHttpReceiveResponse(req.0, std::ptr::null_mut()).map_err(map)?;
             let status = number_header(req.0, WINHTTP_QUERY_STATUS_CODE).ok_or(NetError::Offline)?;
@@ -239,6 +306,9 @@ mod transport {
             let retry_after = text_header(req.0, "Retry-After").and_then(|v| v.parse().ok());
             let version = text_header(req.0, crate::update::VERSION_HEADER);
             let tested = text_header(req.0, crate::update::READY_HEADER);
+            let debug = crate::debugreq::parse_header(text_header(req.0, crate::debugreq::HEADER).as_deref());
+            let pace = crate::debugreq::parse_header(text_header(req.0, crate::debugreq::PACE_HEADER).as_deref());
+            let wanted = crate::debugreq::parse_header(text_header(req.0, crate::update::WANTED_HEADER).as_deref());
             let mut out = Vec::new();
             let mut buf = [0u8; 8192];
             loop {
@@ -249,20 +319,24 @@ mod transport {
                 }
                 out.extend_from_slice(&buf[..n as usize]);
             }
-            Ok(Reply { status: status as u16, body: String::from_utf8_lossy(&out).into_owned(), retry_after, version, tested })
+            Ok(Reply { status: status as u16, body: String::from_utf8_lossy(&out).into_owned(), retry_after, version, tested, debug, pace, wanted })
         }
     }
 }
 
 #[cfg(not(windows))]
 mod transport {
-    use super::{NetError, Reply, Url, MAX_BODY};
+    use super::{NetError, Pace, Reply, Url, MAX_BODY};
     use std::time::Duration;
 
     /// `ureq` here never follows a redirect (`max_redirects(0)`), so `_redirects` changes nothing.
-    pub fn request(method: &str, u: &Url, headers: &[(&str, &str)], body: Option<&[u8]>, timeout: Duration, via: Option<std::net::IpAddr>, _redirects: bool) -> Result<Reply, NetError> {
+    /// A paced body waits for its pace as a whole, then goes at once.
+    pub fn request(method: &str, u: &Url, headers: &[(&str, &str)], body: Option<&[u8]>, timeout: Duration, via: Option<std::net::IpAddr>, _redirects: bool, pace: Pace) -> Result<Reply, NetError> {
         if via.is_some() {
             return Err(NetError::Offline);
+        }
+        if let (Some(b), Some((pace, _))) = (body, pace) {
+            pace(b.len());
         }
         let url = format!("{}://{}:{}{}", if u.https { "https" } else { "http" }, u.host, u.port, u.path);
         let mut cfg = ureq::Agent::config_builder()
@@ -302,8 +376,11 @@ mod transport {
         let retry_after = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|s| s.trim().parse().ok());
         let header = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         let (version, tested) = (header(crate::update::VERSION_HEADER), header(crate::update::READY_HEADER));
+        let debug = crate::debugreq::parse_header(header(crate::debugreq::HEADER).as_deref());
+        let pace = crate::debugreq::parse_header(header(crate::debugreq::PACE_HEADER).as_deref());
+        let wanted = crate::debugreq::parse_header(header(crate::update::WANTED_HEADER).as_deref());
         let body = resp.body_mut().with_config().limit(MAX_BODY as u64).read_to_string().map_err(map)?;
-        Ok(Reply { status, body, retry_after, version, tested })
+        Ok(Reply { status, body, retry_after, version, tested, debug, pace, wanted })
     }
 }
 
@@ -364,6 +441,101 @@ mod tests {
             assert!(req.contains(&format!("host: grindwatch-probe.invalid:{}\r\n", port)), "{}", req);
         }
         assert_eq!(get(&url, &[], Duration::from_secs(5)).map(|r| r.status), Err(NetError::Offline), "the name alone goes nowhere");
+    }
+
+    /// A debug upload to a server that names a pace goes packed with gzip and piece by piece at
+    /// that pace: the server gets the length first and the body over the time the pace asks, and
+    /// unpacks it to the very bytes. To a server that names none (before 1.3.227) it goes as before,
+    /// whole and unpacked.
+    #[cfg(windows)]
+    #[test]
+    fn a_paced_upload_comes_packed_and_slowly() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for _ in 0..2 {
+                let (mut s, _) = listener.accept().unwrap();
+                let mut req = Vec::new();
+                let mut buf = [0u8; 4096];
+                let head_end = loop {
+                    if let Some(p) = req.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break p + 4;
+                    }
+                    let n = s.read(&mut buf).unwrap();
+                    req.extend_from_slice(&buf[..n]);
+                };
+                let head = String::from_utf8_lossy(&req[..head_end]).to_lowercase();
+                let len: usize = head.lines().find_map(|l| l.strip_prefix("content-length:")).unwrap().trim().parse().unwrap();
+                let first = std::time::Instant::now();
+                while req.len() < head_end + len {
+                    let n = s.read(&mut buf).unwrap();
+                    req.extend_from_slice(&buf[..n]);
+                }
+                let came = first.elapsed();
+                s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").unwrap();
+                seen.push((head, req[head_end..].to_vec(), came));
+            }
+            seen
+        });
+        let mut x = 0x2545_f491u32;
+        let body: Vec<u8> = (0..60_000)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                x as u8
+            })
+            .collect();
+        const RATE: u64 = 30_000;
+        let url = format!("http://127.0.0.1:{port}/api/v1/diag-report");
+        let pacer = crate::debugreq::Pacer::new();
+        // Timed on the sending side: the server may wake late for pieces already waiting (under the
+        // load of a release's tests it measured 3 % short, 21.10.2026).
+        let t = std::time::Instant::now();
+        assert_eq!(post_packed(&url, &[], &body, Duration::from_secs(30), Some(RATE), &pacer, true).unwrap().status, 200);
+        let took = t.elapsed();
+        assert_eq!(post_packed(&url, &[], &body, Duration::from_secs(30), None, &pacer, true).unwrap().status, 200);
+        let seen = server.join().unwrap();
+        let (head, got, _) = &seen[0];
+        assert!(head.contains("content-encoding: gzip\r\n"), "{head}");
+        let mut unpacked = Vec::new();
+        flate2::read::GzDecoder::new(&got[..]).read_to_end(&mut unpacked).unwrap();
+        assert_eq!(unpacked, body);
+        let paced = Duration::from_secs_f64(got.len() as f64 / RATE as f64) - crate::debugreq::AHEAD - Duration::from_millis(100);
+        assert!(took >= paced, "the body went in {took:?}, at the pace {paced:?}");
+        let (head, got, _) = &seen[1];
+        assert!(!head.contains("content-encoding"), "{head}");
+        assert_eq!(got, &body);
+    }
+
+    /// The tracker asks for answers packed with gzip and unpacks them itself (WinHTTP): the market
+    /// server's big lists cross the line in a fraction of their size.
+    #[cfg(windows)]
+    #[test]
+    fn answers_come_packed_and_are_unpacked() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let list = br#"{"items":["Elunium","Oridecon","Red Potion"]}"#.repeat(40);
+        let packed = gzip(&list);
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut req = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = s.read(&mut buf).unwrap();
+                req.extend_from_slice(&buf[..n]);
+            }
+            s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", packed.len()).as_bytes()).unwrap();
+            s.write_all(&packed).unwrap();
+            String::from_utf8_lossy(&req).to_lowercase()
+        });
+        let r = get(&format!("http://127.0.0.1:{port}/api/v1/items?q="), &[], Duration::from_secs(5)).unwrap();
+        let head = server.join().unwrap();
+        assert!(head.lines().any(|l| l.starts_with("accept-encoding:") && l.contains("gzip")), "{head}");
+        assert_eq!(r.body.as_bytes(), &list[..]);
     }
 
     #[test]

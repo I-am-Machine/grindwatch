@@ -18,8 +18,9 @@
 //! * Install: the version on offer is checked again first, since it may have moved on since the
 //!   button appeared and the same address always serves the newest file (a download checked
 //!   against the size of an older release would come out "incomplete" every time). Then the
-//!   program is downloaded next to the running exe, checked against its SHA-256, then swapped
-//!   in. Windows cannot overwrite a running exe but can rename it, so the running one becomes
+//!   program is downloaded next to the running exe (from 1.3.231 as the difference to the running
+//!   one where the server makes it, about a megabyte instead of 10.7, see `crate::delta`), checked
+//!   against its SHA-256, then swapped in. Windows cannot overwrite a running exe but can rename it, so the running one becomes
 //!   `Grindwatch.alt.exe` and the new one takes its name (same path, so the Start-menu entry and
 //!   the autostart stay valid). The new exe is started with `--nach-update`; it closes the old
 //!   window the way any newer start does (see `main.rs`) and removes the `.alt.exe` once it
@@ -40,6 +41,14 @@
 //!   a version came out (the user on 2026-10-17: "2min nachdem es bei mir im test gelaufen ist
 //!   ohne probleme", 1.3.127, then "1min nachdem sie bei mir ohne fehler laufen"). Not on the PC
 //!   with the market server, where the release script installs.
+//! * Asked by the operator (from 1.3.280): an installation the operator names in `WANTED_FILE`
+//!   next to the market server's database (or all with "alle"), with the end of the request,
+//!   gets the tested version the same way, also with the setting off: the server says so in
+//!   `WANTED_HEADER` on the update line, at once when it changes (`State::wanted`). Same rules
+//!   as the automatic install (tested version only, never with a store open, not on the server's
+//!   PC). Why: on 2026-11-11 a new player with three clients at 250 % UI scaling (install
+//!   20209f8c) sent no market data; 1.3.277 fixed it, but the tracker had automatic updates off
+//!   and stayed on 1.3.276 reading nothing, and nothing the server said could change that.
 //! * Notes: every step and failure, with its time, goes to `update-verlauf.txt` in the data
 //!   folder (`Options::log`), for the day a player says the update does not work.
 //!
@@ -56,13 +65,16 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The version on offer at the common market server (`market::BUILTIN_SERVER`).
-pub const DEFAULT_URL: &str = "https://simulatedworlds.tail54f3fd.ts.net/api/v1/update";
+pub const DEFAULT_URL: &str = "https://vmd211150.contaboserver.net/api/v1/update";
 /// Where players find the newest version, for a manual download.
-pub const RELEASES_PAGE: &str = "https://simulatedworlds.tail54f3fd.ts.net/download";
+pub const RELEASES_PAGE: &str = "https://vmd211150.contaboserver.net/download";
 /// Release files from the official server come from here and nowhere else.
-const DOWNLOAD_ORIGIN: &str = "https://simulatedworlds.tail54f3fd.ts.net/download/";
+const DOWNLOAD_ORIGIN: &str = "https://vmd211150.contaboserver.net/download/";
 pub const EXE_ASSET: &str = "Grindwatch.exe";
 pub const SHA_ASSET: &str = "Grindwatch.exe.sha256";
+/// The difference from the running version to the one on offer (`crate::delta`), asked with the
+/// checksums of both (`?von=…&zu=…`); market servers from 1.3.231 list it with the release.
+pub const PATCH_ASSET: &str = "Grindwatch.exe.patch";
 /// The argument the new exe is started with after an update.
 pub const AFTER_UPDATE: &str = "--nach-update";
 /// Environment variable with another URL for the release JSON (a local test server).
@@ -73,6 +85,13 @@ pub const VERSION_HEADER: &str = "X-Grindwatch-Version";
 /// The header that names the version on offer once it is tested on the server's PC (see
 /// `market_server::TEST_TIME`): automatic updates take only that one, at once.
 pub const READY_HEADER: &str = "X-Grindwatch-Tested";
+/// The header of the update line's answer while the operator asks this installation to update
+/// (seconds left of the request, `WANTED_FILE`): the tested version goes in as with automatic
+/// updates on.
+pub const WANTED_HEADER: &str = "X-Grindwatch-Update";
+/// The operator's update requests next to the market server's database, as `debugreq::FILE`:
+/// `{"<installation or its first 8 or more characters, or alle>": "2026-11-12 18:00"}`.
+pub const WANTED_FILE: &str = "update-anfordern.json";
 
 /// One small request (about 1.5 KB) an hour: a new version shows its button the same hour, not
 /// up to six hours later, which on a day of several releases left players without a button.
@@ -81,6 +100,14 @@ pub const CHECK_EVERY: Duration = Duration::from_secs(3600);
 /// down, a certificate problem on the way): one small request every quarter hour costs nothing,
 /// and six hours without a button are long. Only a rate limit is waited out as the server asks.
 pub const RETRY_AFTER_ERROR: Duration = Duration::from_secs(15 * 60);
+/// Wait before an automatic install that Windows' application control blocked
+/// (`UpdError::Blocked`) goes in again: the file's standing with it grows as the release goes
+/// round; a try every quarter hour would only download it again and again.
+pub const RETRY_AFTER_BLOCK: Duration = Duration::from_secs(60 * 60);
+/// Windows' errors for a program its application control does not let start: "An Application
+/// Control policy has blocked this file" (ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION), and its
+/// reputation check that could not be made offline (ERROR_SYSTEM_INTEGRITY_REPUTATION_OFFLINE).
+const BLOCKED_BY_POLICY: [i32; 2] = [4551, 4583];
 /// Least time between two checks a hint asks for (see `Updater::nudge`): the market traffic
 /// brings a hint every two minutes or more often, and a header that names a version which is not
 /// on offer (stale, from another server, made up) must not turn into a check per upload.
@@ -277,6 +304,12 @@ pub enum UpdError {
     Replace(String),
     /// The new version did not start; the old one is back.
     Start,
+    /// Windows' application control (Smart App Control) refused to start the new version (the
+    /// system's text); the old one is back. Its verdict rests on what the cloud knows of a file
+    /// and changes as a release goes round: on 15.11.2026 1.3.290 was "blocked by an Application
+    /// Control policy (os error 4551)" on a player's PC at 13:46, and the same file went in by a
+    /// click at 16:55. An automatic install tries again by itself after `RETRY_AFTER_BLOCK`.
+    Blocked(String),
     /// The new version did not start and the old one could not be put back.
     RollbackFailed(String),
     /// Updates only exist for the Windows version.
@@ -303,7 +336,7 @@ impl UpdError {
     /// server answers (`State::resume_due`), after its tries by themselves are used up: all of
     /// `retryable` but a rate limit, whose time the server names.
     pub fn resumable(&self) -> bool {
-        self.retryable() && !matches!(self, UpdError::RateLimited(_))
+        self.retryable() && !matches!(self, UpdError::RateLimited(_)) || matches!(self, UpdError::Blocked(_))
     }
 
     /// Plain words for the window, in the player's language (German in the tests).
@@ -332,6 +365,7 @@ impl UpdError {
             UpdError::Write(e) => trf!("Die neue Version konnte nicht gespeichert werden ({}). Ist die Festplatte voll? Es wurde nichts geändert.", e),
             UpdError::Replace(e) => trf!("Das Programm konnte nicht ersetzt werden ({}). Die bisherige Version läuft weiter.", e),
             UpdError::Start => tr!("Die neue Version ließ sich nicht starten. Die bisherige Version ist wiederhergestellt und läuft weiter.").into(),
+            UpdError::Blocked(_) => tr!("Windows (Smart App Control) hat den Start der neuen Version blockiert. Die bisherige Version läuft weiter; mit Auto-Update versucht der Tracker es in einer Stunde wieder.").into(),
             UpdError::RollbackFailed(e) => trf!(
                 "Die neue Version ließ sich nicht starten, und die bisherige konnte nicht zurückgeholt werden ({}). Bitte den Tracker neu herunterladen: {}",
                 e,
@@ -372,6 +406,9 @@ pub struct Release {
     pub page: String,
     pub exe: Option<Asset>,
     pub sha_file: Option<Asset>,
+    /// Where the difference to the running version comes from (`PATCH_ASSET`), if the server
+    /// makes them.
+    pub patch: Option<Asset>,
 }
 
 #[derive(Deserialize)]
@@ -426,6 +463,7 @@ pub fn parse_release(json: &str) -> Result<Release, UpdError> {
         page: r.html_url.clone().filter(|u| u.starts_with("https://")).unwrap_or_else(|| RELEASES_PAGE.to_string()),
         exe: asset(EXE_ASSET),
         sha_file: asset(SHA_ASSET),
+        patch: asset(PATCH_ASSET),
     })
 }
 
@@ -686,6 +724,17 @@ fn file_sha256(path: &Path) -> std::io::Result<(u64, String)> {
 /// holds for the file on disk too, not only for the bytes that came in: a file deleted or
 /// written to under the running download is `Vanished`.
 pub fn download(rel: &Release, exe: &Path, api_url: &str, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf, UpdError> {
+    download_noting(rel, exe, api_url, progress, &mut |_| {})
+}
+
+/// The largest difference taken (`crate::delta`): far above two releases' 1 to 2 MB.
+const MAX_PATCH: u64 = 64 << 20;
+
+/// `download`, first as the difference from `exe` to the version on offer where the server makes
+/// them (`Release::patch`, `crate::delta`): about a megabyte instead of the whole program. The
+/// result is checked like a downloaded program; whatever fails on that way leaves the whole
+/// download as before. `note` hears which way it came.
+pub fn download_noting(rel: &Release, exe: &Path, api_url: &str, progress: &mut dyn FnMut(u64, u64), note: &mut dyn FnMut(String)) -> Result<PathBuf, UpdError> {
     use std::io::Write;
     let asset = rel.exe.as_ref().ok_or(UpdError::NoAsset)?;
     if !download_allowed(&asset.url, api_url) {
@@ -694,6 +743,18 @@ pub fn download(rel: &Release, exe: &Path, api_url: &str, progress: &mut dyn FnM
     let want = expected_sha256(rel, api_url)?;
     let path = download_path(exe);
     let _busy = Busy::new(exe);
+    if let Some(p) = rel.patch.as_ref().filter(|p| download_allowed(&p.url, api_url)) {
+        match by_patch(&p.url, asset.size, exe, &want, &path, progress) {
+            Ok(bytes) => {
+                note(format!("als Unterschied zur laufenden Version geladen: {} Bytes statt {} Bytes", bytes, asset.size));
+                return Ok(path);
+            }
+            Err(why) => {
+                let _ = std::fs::remove_file(&path);
+                note(format!("Unterschied zur laufenden Version nicht genutzt ({}), lade das ganze Programm", why));
+            }
+        }
+    }
     let result = (|| {
         let mut file = std::fs::File::create(&path).map_err(|e| UpdError::Write(e.to_string()))?;
         let mut hash = sha256::Sha256::new();
@@ -739,6 +800,48 @@ pub fn download(rel: &Release, exe: &Path, api_url: &str, progress: &mut dyn FnM
             Err(e)
         }
     }
+}
+
+/// The new version made from `exe` and the difference at `url` (`crate::delta`), written to
+/// `path` and checked like a downloaded program: its size (`size`, 0 for unknown), its checksum
+/// `want`, the start of a program, the file on disk. The bytes of the difference, or why not.
+fn by_patch(url: &str, size: u64, exe: &Path, want: &str, path: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<u64, String> {
+    use std::io::Write;
+    let old = std::fs::read(exe).map_err(|e| format!("das laufende Programm ist nicht lesbar: {}", e))?;
+    let sep = if url.contains('?') { '&' } else { '?' };
+    let ask = format!("{}{}von={}&zu={}", url, sep, sha256::digest_hex(&old), want);
+    let mut patch = Vec::new();
+    progress(0, 0);
+    let reply = http::get(&ask, &[], TIMEOUT, MAX_PATCH, &mut |b| {
+        patch.extend_from_slice(b);
+        progress(patch.len() as u64, 0);
+        Ok(())
+    })
+    .map_err(|e| format!("{:?}", e))?;
+    match reply.status {
+        200 => {}
+        404 => return Err("der Server hat keinen".into()),
+        s => return Err(format!("HTTP {}", s)),
+    }
+    let new = crate::delta::apply(&old, &patch, want, MAX_EXE).map_err(|e| format!("{:?}", e))?;
+    if size > 0 && new.len() as u64 != size {
+        return Err(format!("{} Bytes statt {}", new.len(), size));
+    }
+    if sha256::digest_hex(&new) != want {
+        return Err("Prüfsumme stimmt nicht".into());
+    }
+    if !looks_like_exe(&new) {
+        return Err("kein Programm".into());
+    }
+    let mut file = std::fs::File::create(path).map_err(|e| e.to_string())?;
+    file.write_all(&new).and_then(|_| file.sync_all()).map_err(|e| e.to_string())?;
+    drop(file);
+    match file_sha256(path) {
+        Ok((len, sha)) if len == new.len() as u64 && sha == want => {}
+        _ => return Err("die Datei ist nach dem Schreiben anders".into()),
+    }
+    progress(new.len() as u64, new.len() as u64);
+    Ok(patch.len() as u64)
 }
 
 /// A rename, tried again for up to 10 seconds: right after the download a virus scanner may
@@ -900,6 +1003,9 @@ pub struct State {
     gave_ups: u32,
     /// When the market server last answered, on the update line or to a check.
     pub heard: Option<Instant>,
+    /// The operator asks this installation to update (`WANTED_HEADER`, as the update line last
+    /// heard): the tested version goes in by itself, also with automatic updates off.
+    pub wanted: bool,
     /// The new version runs: close the window now.
     pub close_now: bool,
     /// When a hint last asked for a check (`Updater::nudge`).
@@ -921,7 +1027,14 @@ impl State {
     pub fn resume_due(&self, now: Instant) -> bool {
         matches!(self.install, Install::Failed(_))
             && self.retry_at.is_none()
-            && self.gave_up.is_some_and(|at| self.heard.is_some_and(|h| h > at) && (self.gave_ups <= 1 || now >= at + RETRY_AFTER_ERROR))
+            && self.gave_up.is_some_and(|at| {
+                let wait = match &self.install {
+                    Install::Failed(UpdError::Blocked(_)) => Some(RETRY_AFTER_BLOCK),
+                    _ if self.gave_ups <= 1 => None,
+                    _ => Some(RETRY_AFTER_ERROR),
+                };
+                self.heard.is_some_and(|h| h > at) && wait.is_none_or(|w| now >= at + w)
+            })
     }
 }
 
@@ -1020,6 +1133,7 @@ impl Updater {
             gave_up: None,
             gave_ups: 0,
             heard: None,
+            wanted: false,
             close_now: false,
             hinted_at: None,
             refuted: None,
@@ -1165,13 +1279,23 @@ fn line_url(url: &str) -> Option<String> {
 /// One request of the update line: the version last heard of (`have`) and the one last heard of
 /// as tested (`tested`, empty for none: the server answers when either changes), and for the
 /// market server's list of trackers this one's version (`mine`), its installation and whether
-/// automatic updates are on (servers before 1.3.109 ignore them, before 1.3.127 `tested`).
-fn line_query(url: &str, have: &Version, tested: Option<&Version>, mine: &Version, report: Option<(String, bool)>) -> String {
+/// automatic updates are on (servers before 1.3.109 ignore them, before 1.3.127 `tested`), and
+/// whether it sends its debug data now (`debug`, see `debugreq`: the server answers at once when
+/// that should change; before 1.3.226 it ignores it), and how many seconds its window has run
+/// this version without a pause (`window`, from 1.3.255; none in a run with a program error):
+/// from the operator's installation that is what tests the version on offer for a server without
+/// a window of its own (`market_server::wait_for_release`, the Linux VM), and whether it believes
+/// the operator asks it to update (`wanted`, from 1.3.280: answered at once when that changes).
+#[allow(clippy::too_many_arguments)]
+fn line_query(url: &str, have: &Version, tested: Option<&Version>, mine: &Version, report: Option<(String, bool)>, debug: bool, window: Option<u64>, wanted: bool) -> String {
     let enc = crate::market_net::enc;
     let tested = tested.map_or(String::new(), |t| t.to_string());
     let mut q = format!("{}?have={}&tested={}&mine={}", url, enc(&have.to_string()), enc(&tested), enc(&mine.to_string()));
     if let Some((install, auto)) = report {
-        q.push_str(&format!("&install={}&auto={}", enc(&install), if auto { 1 } else { 0 }));
+        q.push_str(&format!("&install={}&auto={}&debug={}&wanted={}", enc(&install), if auto { 1 } else { 0 }, if debug { 1 } else { 0 }, u8::from(wanted)));
+        if let Some(w) = window {
+            q.push_str(&format!("&window={}", w));
+        }
     }
     q
 }
@@ -1195,16 +1319,30 @@ fn listen(url: &str, updater: &Updater, log: Option<&Path>) {
         let asked = Instant::now();
         // Taken on its own: a lock taken inside the request stays until the answer, the whole
         // hold, and the window and the check wait for it (1.3.109 and 1.3.110 hung at the start).
-        let (report, tested) = {
+        let (report, tested, wanted) = {
             let s = updater.state();
-            (s.report.clone(), s.tested.clone())
+            (s.report.clone(), s.tested.clone(), s.wanted)
         };
-        let reply = crate::market_net::get(&line_query(url, &have, tested.as_ref(), &current, report), &[], LINE_HOLD + TIMEOUT);
+        // How long the window has run this version, for the operator's word on a release; a run
+        // with a program error says nothing (`note_panic`).
+        let window = if panicked() { None } else { crate::market_server::window_running_secs() };
+        let reply = crate::market_net::get(&line_query(url, &have, tested.as_ref(), &current, report, crate::debugreq::requested(), window, wanted), &[], LINE_HOLD + TIMEOUT);
         // The version tested on the server's PC, as this answer names it: news too.
         let news = match &reply {
             Ok(r) if r.status == 200 || r.status == 204 => {
+                // Whether the server asks for the debug data (`debugreq`) and at what pace, in
+                // every answer.
+                crate::debugreq::heard(r.debug);
+                crate::debugreq::heard_pace(r.pace);
                 let now_tested = r.tested.as_deref().and_then(Version::parse);
                 let changed = now_tested != tested;
+                // Whether the operator asks for the update (`WANTED_HEADER`), in every answer.
+                let now_wanted = r.wanted.is_some();
+                if now_wanted != wanted {
+                    note(log, if now_wanted { "Leitung zum Marktserver: der Betreiber fordert das Update an (es kommt auch ohne Auto-Update, sobald die Version auf dem Server-PC getestet ist)" } else { "Leitung zum Marktserver: Update-Anforderung des Betreibers vorbei" });
+                    updater.state().wanted = now_wanted;
+                }
+                let changed_wanted = now_wanted != wanted;
                 // The server answers: an install that gave up while it was out of reach may go
                 // in again (`State::resume_due`).
                 let back = {
@@ -1222,14 +1360,14 @@ fn listen(url: &str, updater: &Updater, log: Option<&Path>) {
                     }
                     updater.state().tested = now_tested;
                 }
-                if changed || back {
+                if changed || back || changed_wanted {
                     // The window decides about the automatic install at once, not within the
                     // 20 seconds it looks by itself (`update_ui`).
                     if let Some(wake) = &updater.wake {
                         wake();
                     }
                 }
-                changed
+                changed || changed_wanted
             }
             _ => false,
         };
@@ -1449,11 +1587,20 @@ fn worker(rx: Receiver<Job>, state: Arc<Mutex<State>>, url: String, opts: Option
     }
 }
 
+/// What a new version that would not start (`start_new`) failed of: Windows' application
+/// control (`BLOCKED_BY_POLICY`) or anything else.
+fn start_error(e: &std::io::Error) -> UpdError {
+    match e.raw_os_error() {
+        Some(code) if BLOCKED_BY_POLICY.contains(&code) => UpdError::Blocked(e.to_string()),
+        _ => UpdError::Start,
+    }
+}
+
 /// Download, check, swap, start the new version and watch it for `opts.watch`; rolled back if
 /// it does not start or ends at once.
 fn install(rel: &Release, url: &str, opts: &Options, progress: &mut dyn FnMut(u64, u64), starting: &mut dyn FnMut(), log: &impl Fn(String)) -> Result<(), UpdError> {
     let _busy = Busy::new(&opts.exe);
-    let new = download(rel, &opts.exe, url, progress)?;
+    let new = download_noting(rel, &opts.exe, url, progress, &mut |text| log(text))?;
     log(format!("Version {} heruntergeladen und geprüft: {} Bytes", rel.version, std::fs::metadata(&new).map_or(0, |m| m.len())));
     let swapped = swap_in(&opts.exe, &new)?;
     log(format!("getauscht: bisherige Version liegt als {}", swapped.alt.display()));
@@ -1463,7 +1610,7 @@ fn install(rel: &Release, url: &str, opts: &Options, progress: &mut dyn FnMut(u6
         Err(e) => {
             log(format!("die neue Version startet nicht ({}); zurück zur bisherigen", e));
             roll_back(&swapped)?;
-            return Err(UpdError::Start);
+            return Err(start_error(&e));
         }
     };
     let t0 = Instant::now();
@@ -1482,17 +1629,20 @@ fn install(rel: &Release, url: &str, opts: &Options, progress: &mut dyn FnMut(u6
 mod tests {
     use super::*;
 
-    /// The update line names the tracker's own version, and once known its installation and
-    /// the switch; the version last heard of stays apart.
+    /// The update line names the tracker's own version, and once known its installation, the
+    /// switch, whether it sends its debug data now and whether it believes the operator asks it
+    /// to update; the version last heard of stays apart.
     #[test]
     fn the_update_line_says_who_asks() {
         let v = |s: &str| Version::parse(s).unwrap();
         let url = "https://x.example/api/v1/update/wait";
-        assert_eq!(line_query(url, &v("1.3.110"), None, &v("1.3.108"), None), "https://x.example/api/v1/update/wait?have=1.3.110&tested=&mine=1.3.108");
+        assert_eq!(line_query(url, &v("1.3.110"), None, &v("1.3.108"), None, true, Some(61), true), "https://x.example/api/v1/update/wait?have=1.3.110&tested=&mine=1.3.108", "no window without the installation");
         assert_eq!(
-            line_query(url, &v("1.3.108"), Some(&v("1.3.108")), &v("1.3.108"), Some(("b382af66".into(), true))),
-            "https://x.example/api/v1/update/wait?have=1.3.108&tested=1.3.108&mine=1.3.108&install=b382af66&auto=1"
+            line_query(url, &v("1.3.108"), Some(&v("1.3.108")), &v("1.3.108"), Some(("b382af66".into(), true)), false, None, false),
+            "https://x.example/api/v1/update/wait?have=1.3.108&tested=1.3.108&mine=1.3.108&install=b382af66&auto=1&debug=0&wanted=0"
         );
+        assert!(line_query(url, &v("1.3.108"), None, &v("1.3.108"), Some(("b382af66".into(), false)), true, None, true).ends_with("&auto=0&debug=1&wanted=1"));
+        assert!(line_query(url, &v("1.3.108"), None, &v("1.3.108"), Some(("b382af66".into(), true)), false, Some(61), false).ends_with("&auto=1&debug=0&wanted=0&window=61"));
     }
 
     /// 1.3.109 and 1.3.110 are taken back, the versions around them are not.
@@ -1671,9 +1821,10 @@ mod tests {
 
     #[test]
     fn download_sources() {
-        assert!(download_allowed("https://simulatedworlds.tail54f3fd.ts.net/download/Grindwatch.exe", DEFAULT_URL));
-        assert!(!download_allowed("http://simulatedworlds.tail54f3fd.ts.net/download/Grindwatch.exe", DEFAULT_URL));
-        assert!(!download_allowed("https://simulatedworlds.tail54f3fd.ts.net.evil.example/download/x.exe", DEFAULT_URL));
+        assert!(download_allowed("https://vmd211150.contaboserver.net/download/Grindwatch.exe", DEFAULT_URL));
+        assert!(!download_allowed("http://vmd211150.contaboserver.net/download/Grindwatch.exe", DEFAULT_URL));
+        assert!(!download_allowed("https://vmd211150.contaboserver.net.evil.example/download/x.exe", DEFAULT_URL));
+        assert!(!download_allowed("https://simulatedworlds.tail54f3fd.ts.net/download/Grindwatch.exe", DEFAULT_URL), "the old address of the PC");
         assert!(!download_allowed("https://github.com/I-am-Machine/grindwatch/releases/download/v1.2.0/Grindwatch.exe", DEFAULT_URL));
         assert!(!download_allowed("https://evil.example/Grindwatch.exe", DEFAULT_URL));
         // A test server serves its own files.
@@ -1703,6 +1854,7 @@ mod tests {
             UpdError::Write("Zugriff verweigert".into()),
             UpdError::Replace("Zugriff verweigert".into()),
             UpdError::Start,
+            UpdError::Blocked("Eine Anwendungssteuerungsrichtlinie hat diese Datei blockiert. (os error 4551)".into()),
             UpdError::RollbackFailed("Zugriff verweigert".into()),
             UpdError::Unsupported,
         ];
@@ -1725,9 +1877,55 @@ mod tests {
         for e in [UpdError::Offline, UpdError::Timeout, UpdError::Server(502), UpdError::BadAnswer, UpdError::RateLimited(None), UpdError::NoAsset, UpdError::Incomplete, UpdError::Mismatch] {
             assert!(e.retryable(), "{e:?}");
         }
-        for e in [UpdError::Tls, UpdError::NoRelease, UpdError::NoChecksum, UpdError::BadSource, UpdError::TooLarge, UpdError::NotAnExe, UpdError::Write("x".into()), UpdError::Replace("x".into()), UpdError::Start, UpdError::RollbackFailed("x".into()), UpdError::Unsupported] {
+        for e in [UpdError::Tls, UpdError::NoRelease, UpdError::NoChecksum, UpdError::BadSource, UpdError::TooLarge, UpdError::NotAnExe, UpdError::Write("x".into()), UpdError::Replace("x".into()), UpdError::Start, UpdError::Blocked("x".into()), UpdError::RollbackFailed("x".into()), UpdError::Unsupported] {
             assert!(!e.retryable(), "{e:?}");
         }
+        // Windows' application control: not at once, but resumed later; any other start failure
+        // stays with the player.
+        assert!(UpdError::Blocked("x".into()).resumable() && !UpdError::Start.resumable());
+        let os = |code: i32| std::io::Error::from_raw_os_error(code);
+        assert_eq!(start_error(&os(4551)), UpdError::Blocked(os(4551).to_string()));
+        assert_eq!(start_error(&os(4583)), UpdError::Blocked(os(4583).to_string()));
+        assert_eq!(start_error(&os(5)), UpdError::Start);
+        assert_eq!(start_error(&std::io::Error::other("x")), UpdError::Start);
+    }
+
+    /// An automatic install that gave up goes in again once the server answers since: at once
+    /// the first time, a quarter of an hour later from the second give-up on, and an hour later
+    /// when Windows' application control blocked the new version (a player's PC, 15.11.2026).
+    #[test]
+    fn a_given_up_install_resumes_after_its_wait() {
+        let t0 = Instant::now();
+        let mut s = State {
+            current: Version::parse("1.3.289").unwrap(),
+            disabled: false,
+            checking: false,
+            checked: None,
+            available: None,
+            newer_since: None,
+            tested: None,
+            install: Install::Failed(UpdError::Offline),
+            retry_at: None,
+            gave_up: Some(t0),
+            gave_ups: 1,
+            heard: Some(t0 + Duration::from_secs(1)),
+            wanted: false,
+            close_now: false,
+            hinted_at: None,
+            refuted: None,
+            report: None,
+        };
+        assert!(s.resume_due(t0 + Duration::from_secs(2)));
+        s.gave_ups = 2;
+        assert!(!s.resume_due(t0 + Duration::from_secs(60)));
+        assert!(s.resume_due(t0 + RETRY_AFTER_ERROR));
+        s.install = Install::Failed(UpdError::Blocked("os error 4551".into()));
+        s.gave_ups = 1;
+        assert!(!s.resume_due(t0 + RETRY_AFTER_ERROR));
+        assert!(s.resume_due(t0 + RETRY_AFTER_BLOCK));
+        // Not before the server answered since the give-up.
+        s.heard = Some(t0);
+        assert!(!s.resume_due(t0 + RETRY_AFTER_BLOCK));
     }
 
     #[test]

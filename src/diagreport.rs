@@ -1,8 +1,10 @@
-//! Diagnostic pictures from every tracker to the market server: the whole picture of a game
+//! Diagnostic pictures from the trackers to the market server: the whole picture of a game
 //! window at a moment the tracker's reading of it looks wrong, with a sheet of what each reader
-//! saw in that very picture and what the tracker knew of the client. Players are beta testers:
-//! they go without asking, as the logs do (`logreport`). Only pictures of the game itself: none of
-//! a window read from the screen (another program may lie in front), none of a login screen.
+//! saw in that very picture and what the tracker knew of the client. Every tracker makes them and
+//! keeps the newest [`QUEUE_MAX`]; they go only while the market server asks it for its debug
+//! data (`debugreq`), as the logs do (`logreport`): until 1.3.225 they went without asking, over a
+//! gigabyte a day. Only pictures of the game itself: none of a window read from the screen
+//! (another program may lie in front), none of a login screen.
 //!
 //! Why: on 17.10.2026 Zantetzu's hunting character showed "Nicht im Spiel" in a dark cave. His
 //! logs told when, never why; the one picture that told it was a screenshot he sent by hand, and
@@ -12,11 +14,14 @@
 //!
 //! Reasons ([`REASONS`]): a window taken for a lobby or loading screen for a moment while its
 //! character played (`REASON_BLIP`), a window counted out of the game for a minute although its
-//! screen's words tell no lobby screen (`REASON_OUT`), and once a day per character a picture of
-//! it playing (`REASON_DAY`), so every player's layout is known before something goes wrong.
+//! screen's words tell no lobby screen (`REASON_OUT`), a character farming without EXP
+//! (`REASON_EXP`), and one on the highest level farming without a kill seen (`REASON_KILLS`):
+//! only when something looks wrong. Up to 1.3.226 also once a day per character a
+//! picture of it playing (`REASON_DAY`, 441 MB from all trackers on 19.10.2026); none is made any
+//! more, and one still waiting is dropped instead of sent.
 //!
 //! The engine puts a report into a queue in the data folder ([`queue`], the picture is made off
-//! its thread); the market worker sends what waits ([`send`]). The server keeps them in
+//! its thread); the market worker sends what waits ([`send`]) while asked. The server keeps them in
 //! `diagnose-meldungen/<installation>/<day>/<time>_<window>_<reason>.png/.txt` next to its
 //! database, at most [`CAP`] bytes and [`DAYS`] days; nothing of it goes to other players.
 
@@ -40,7 +45,7 @@ pub const DIR: &str = "diagnose-meldungen";
 pub const CAP: u64 = 6 << 30;
 pub const DAYS: i64 = 30;
 /// The queue in the tracker's data folder, and how many reports wait there at most (the oldest
-/// go first: a tracker without a server keeps a few, not a disk full).
+/// go first: a tracker nobody asks keeps the newest few, not a disk full).
 pub const QUEUE: &str = "debug/diagnose";
 pub const QUEUE_MAX: usize = 12;
 /// How long one sending may take.
@@ -52,17 +57,23 @@ pub const REASON_BLIP: &str = "lobby-kurz";
 /// A window out of the game for a minute although its screen's words tell no login, server list
 /// or character select: perhaps the game, misread.
 pub const REASON_OUT: &str = "nicht-im-spiel";
-/// Once a day per character: the window while it plays, the player's layout.
+/// Once a day per character: the window while it plays, the player's layout. Made up to 1.3.226
+/// only; the server still knows it for those trackers.
 pub const REASON_DAY: &str = "tagesbild";
 /// A character farming for 10 minutes without one EXP line read or estimated, while its weight
 /// rose, monsters were hit or its EXP bar moved: the battle log and what the kill thread sees.
 pub const REASON_EXP: &str = "exp-fehlt";
+/// A character on the highest level (the game gives no EXP lines there, its kills come from the
+/// monster bars alone) farming for 10 minutes while the kill thread saw no monster hit: the
+/// window and how often and how fast the kill thread looked at it.
+pub const REASON_KILLS: &str = "kills-fehlen";
 /// Every reason with what it means, for the server's sheet.
 pub const REASONS: &[(&str, &str)] = &[
     (REASON_BLIP, "für einen Moment als Lobby- oder Ladebild gezählt, kurz danach wieder im Spiel"),
     (REASON_OUT, "seit einer Minute als „nicht im Spiel“ gezählt, die Texte des Bildes sagen aber keinen Login und keine Char-Auswahl"),
     (REASON_DAY, "Tagesbild: der Char beim Spielen, einmal am Tag"),
     (REASON_EXP, "jagt seit 10 Minuten mit Autohunt, aber keine EXP kam an (weder gelesen noch geschätzt), obwohl das Gewicht stieg, Monster getroffen wurden oder der EXP-Balken wuchs"),
+    (REASON_KILLS, "Höchststufe (keine EXP-Zeilen, Kills nur aus den Monster-Balken), seit 10 Minuten Autohunt an, aber der Kill-Thread sah kein getroffenes Monster"),
 ];
 
 /// One report (`POST` [`PATH`]).
@@ -171,22 +182,23 @@ pub fn clear(data: &Path) {
     }
 }
 
-/// Sends the waiting reports as installation `install`, oldest first; each one the server took
-/// (or refused as wrong, which sending again would not change) leaves the queue. Whether none is
-/// left waiting.
+/// Sends the waiting reports as installation `install`, oldest first, packed and at the pace the
+/// server names (`market_net::post_debug`); each one the server took (or refused as wrong, which
+/// sending again would not change) leaves the queue, a day picture left from 1.3.226 goes unsent.
+/// Whether none is left waiting.
 pub fn send(data: &Path, url: &str, install: &str, key: &str) -> bool {
     let mut headers = Vec::new();
     if !key.is_empty() {
         headers.push((crate::market::KEY_HEADER, key));
     }
     for path in queued(data) {
-        let Some(mut r) = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<DiagReport>(&b).ok()) else {
+        let Some(mut r) = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<DiagReport>(&b).ok()).filter(|r| r.reason != REASON_DAY) else {
             let _ = std::fs::remove_file(&path);
             continue;
         };
         r.install = install.to_string();
         let body = serde_json::to_vec(&r).unwrap_or_default();
-        match crate::market_net::post_json(&format!("{url}{PATH}"), &headers, &body, TIMEOUT) {
+        match crate::market_net::post_debug(&format!("{url}{PATH}"), &headers, &body, TIMEOUT, true) {
             Ok(reply) if matches!(reply.status, 200 | 400 | 413) => {
                 let _ = std::fs::remove_file(&path);
             }
@@ -264,13 +276,19 @@ mod tests {
         let waiting: DiagReport = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(base64_decode(&waiting.png), Some(png()));
         for i in 0..QUEUE_MAX + 3 {
-            queue(&data, DiagReport::new(REASON_DAY, 1, (800, 600), &[format!("{i}")]), None, now).unwrap();
+            queue(&data, DiagReport::new(REASON_EXP, 1, (800, 600), &[format!("{i}")]), None, now).unwrap();
         }
         assert_eq!(queued(&data).len(), QUEUE_MAX, "the oldest go");
         assert!(!queued(&data).contains(&path));
         // Nothing listens there: nothing leaves the queue.
         assert!(!send(&data, "http://127.0.0.1:9", "cbedea42f6efa6f2", ""));
         assert_eq!(queued(&data).len(), QUEUE_MAX);
+        // A day picture left from 1.3.226 goes unsent, the picture of a fault after it waits.
+        let old = folder("old");
+        let day = queue(&old, DiagReport::new(REASON_DAY, 1, (800, 600), &["Char: Tester".to_string()]), Some(&png()), now).unwrap();
+        let fault = queue(&old, DiagReport::new(REASON_BLIP, 1, (800, 600), &["Char: Tester".to_string()]), Some(&png()), now).unwrap();
+        assert!(!send(&old, "http://127.0.0.1:9", "cbedea42f6efa6f2", ""));
+        assert_eq!(queued(&old), vec![fault], "{day:?} dropped");
 
         let mut sent = waiting.clone();
         sent.install = "cbedea42f6efa6f2e2be2a0129dcad20".into();

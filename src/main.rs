@@ -60,6 +60,11 @@ fn testlauf(args: &[String], mut cfg: AppConfig) -> i32 {
     let secs: f64 = args.iter().position(|a| a == "--testlauf").and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()).unwrap_or(60.0);
     grabber::use_pictures();
     grindwatch::market::start(cfg.market.clone(), config_path(), data_dir());
+    // Whether the market server asks for the debug data, as the update line hears it in a real
+    // run (`grindwatch::debugreq`).
+    if let (Some(url), Some(install)) = (grindwatch::market::server_url(&cfg.market, None), grindwatch::market::install_id()) {
+        let _ = std::thread::Builder::new().name("fehlersuche".into()).spawn(move || grindwatch::debugreq::listen(url.trim_end_matches('/'), &install));
+    }
     let shared = Arc::new(Mutex::new(engine::Shared::new()));
     let stop = Arc::new(AtomicBool::new(false));
     let (done_tx, done) = std::sync::mpsc::channel();
@@ -76,6 +81,48 @@ fn testlauf(args: &[String], mut cfg: AppConfig) -> i32 {
     } else {
         0
     }
+}
+
+/// The market server alone (`--server`), without a window or engine: for the Linux machine that
+/// collects the prices for everyone. The settings in its data folder (`GRINDWATCH_HOME`) must
+/// have the server on (`market.server_on`, `server_bind`, `server_key`); everything the server
+/// keeps lies next to them as it did on the tracker's PC (`markt.sqlite`, `release`,
+/// `markt-weitergabe.json`, `fehlersuche.json`, the reports). Runs until SIGTERM or SIGINT (the
+/// stop of its systemd service), then ends the market thread as a close does. No Funnel of its
+/// own (Tailscale is set up on the machine, see `docs/marktserver.md`), and no version counts as
+/// tested here: that takes the window of the tracker on the operator's PC. Ends with 0, 2 when
+/// the settings have no server, 1 when it could not open its address.
+#[cfg(not(windows))]
+fn server_only(cfg: AppConfig) -> i32 {
+    static STOP: AtomicBool = AtomicBool::new(false);
+    extern "C" fn on_signal(_: libc::c_int) {
+        STOP.store(true, Ordering::SeqCst);
+    }
+    if !cfg.market.server_on {
+        eprintln!("--server: in {} ist market.server_on nicht an", config_path().display());
+        return 2;
+    }
+    for sig in [libc::SIGTERM, libc::SIGINT] {
+        // SAFETY: the handler only stores an atomic, which is safe inside a signal handler.
+        unsafe { libc::signal(sig, on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t) };
+    }
+    grindwatch::market::start(cfg.market.clone(), config_path(), data_dir());
+    // The market thread opens the server as it starts; a moment later its state says so, or why not.
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    match grindwatch::market::state().map(|s| s.server) {
+        Some(grindwatch::market::ServerStatus::Running { addr, stored }) => println!("Marktserver läuft auf {} mit {} Preisen, Daten in {}", addr, stored, data_dir().display()),
+        other => {
+            eprintln!("--server: kein Marktserver auf {}: {:?}", cfg.market.server_bind.trim(), other);
+            grindwatch::market::stop();
+            return 1;
+        }
+    }
+    while !STOP.load(Ordering::SeqCst) {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    println!("Marktserver wird beendet");
+    grindwatch::market::stop();
+    0
 }
 
 #[cfg(windows)]
@@ -200,8 +247,20 @@ fn main() {
     #[cfg(not(windows))]
     let console = true;
     log_panics();
+    // The helper that keeps the game clients at high priority, and its setup (both with
+    // administrator rights, see `win::gameprio`): nothing of the tracker.
+    #[cfg(windows)]
+    {
+        use grindwatch::win::gameprio;
+        if has(gameprio::RUN) {
+            std::process::exit(gameprio::run_helper());
+        }
+        if has(gameprio::SETUP) {
+            std::process::exit(gameprio::setup());
+        }
+    }
     // Before anything reads the data folder: a PC that ran the tracker under its former name.
-    if !has("--selftest") && !has("--capture-ro") && !has("--testlauf") {
+    if !has("--selftest") && !has("--capture-ro") && !has("--testlauf") && !has("--server") {
         if let Some(problem) = platform::take_over_legacy() {
             log_error(&problem);
         }
@@ -217,6 +276,10 @@ fn main() {
     }
     if has("--testlauf") {
         std::process::exit(testlauf(&args, cfg));
+    }
+    #[cfg(not(windows))]
+    if has("--server") {
+        std::process::exit(server_only(cfg));
     }
     #[cfg(windows)]
     if has("--capture-ro") {
@@ -303,6 +366,10 @@ fn main() {
         c.autostart = true;
         c.start_menu = true;
         let _ = register(&c);
+    }
+    // „Spiel-Prio“ on: its helper runs (started again if it ended; never asks Windows here).
+    if cfg.game_priority {
+        platform::game_priority_on(false);
     }
 
     // Data that earlier versions kept under misread character names joins the real names (or

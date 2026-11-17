@@ -100,6 +100,10 @@ pub struct AppConfig {
     /// had that on by default and wrote it so into every file it saved, so a `true` there was no
     /// choice of the player's; it is left unread.
     pub auto_install: bool,
+    /// Every Ragnarok client at high priority, through a helper with administrator rights (switch
+    /// „Spiel-Prio“, see `win::gameprio`). Off until the player turns it on: Windows asks for
+    /// administrator rights then.
+    pub game_priority: bool,
     /// Language of the tracker's texts: "de", "en", "fr", "es", or "auto" for the language of
     /// Windows (see `i18n::resolve`).
     pub ui_language: String,
@@ -260,6 +264,10 @@ pub struct TelegramConfig {
     /// automatic: on once one of its autopot's potions is known (see `pots_active`).
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub pots_mode: std::collections::BTreeMap<String, bool>,
+    /// What the "Map gesamt" line of a character's row shows, chosen by the player (a click on
+    /// "Map gesamt"). A character not listed shows its kills and the loot's Zeny.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub map_total: std::collections::BTreeMap<String, MapTotalShow>,
     /// The rules the potion lists were learnt with (see `POT_RULES`). A file without it was
     /// written before this version: 0.
     #[serde(default)]
@@ -325,12 +333,43 @@ impl Default for TelegramConfig {
             hp_pot_items: std::collections::BTreeMap::new(),
             hp_pot_removed: std::collections::BTreeMap::new(),
             pots_mode: std::collections::BTreeMap::new(),
+            map_total: std::collections::BTreeMap::new(),
             pot_rules: POT_RULES,
             conv_items: std::collections::BTreeMap::new(),
             conv_removed: std::collections::BTreeMap::new(),
             sp_pot_item: std::collections::BTreeMap::new(),
             woe_sea: false,
             muted: Vec::new(),
+        }
+    }
+}
+
+/// What the "Map gesamt" line of a character's row shows: its kills on the map, the loot's Zeny,
+/// and how many of the chosen items it picked up there (e.g. "1.234 Witch Starsand"). Without a
+/// choice: kills and Zeny, as before there was one.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(default)]
+pub struct MapTotalShow {
+    pub kills: bool,
+    pub zeny: bool,
+    /// Items by their name in the game, in the order the player ticked them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<String>,
+}
+
+impl Default for MapTotalShow {
+    fn default() -> Self {
+        MapTotalShow { kills: true, zeny: true, items: Vec::new() }
+    }
+}
+
+impl MapTotalShow {
+    /// The item ticked on or off: on goes to the end of the line, off leaves it.
+    pub fn toggle_item(&mut self, item: &str) {
+        if let Some(i) = self.items.iter().position(|x| x == item) {
+            self.items.remove(i);
+        } else {
+            self.items.push(item.to_string());
         }
     }
 }
@@ -382,6 +421,9 @@ pub struct OverlayFields {
     /// EXP/h of the last 5 minutes, beside the 15 minutes of `exp`.
     pub exp_short: bool,
     pub level_up: bool,
+    /// The time to the next job level. Off at first: it widens the card, and files of earlier
+    /// versions keep their panels as they were.
+    pub job_up: bool,
     pub zeny: bool,
     pub kills: bool,
     /// The character's next storage run.
@@ -393,7 +435,7 @@ pub struct OverlayFields {
 
 impl Default for OverlayFields {
     fn default() -> Self {
-        Self { exp: true, exp_short: true, level_up: true, zeny: true, kills: true, run: true, pots: true, warnings: true }
+        Self { exp: true, exp_short: true, level_up: true, job_up: false, zeny: true, kills: true, run: true, pots: true, warnings: true }
     }
 }
 
@@ -724,6 +766,19 @@ impl TelegramConfig {
         }
     }
 
+    /// What the character's "Map gesamt" line shows (kills and Zeny unless the player chose).
+    pub fn map_total(&self, name: &str) -> MapTotalShow {
+        self.map_total.iter().find(|(k, _)| crate::names::same_name(k, name)).map(|(_, v)| v.clone()).unwrap_or_default()
+    }
+
+    /// The player's choice for the line; the plain one (kills and Zeny) is not kept.
+    pub fn set_map_total(&mut self, name: &str, show: MapTotalShow) {
+        self.map_total.retain(|k, _| !crate::names::same_name(k, name));
+        if show != MapTotalShow::default() {
+            self.map_total.insert(name.to_string(), show);
+        }
+    }
+
     /// What the automatic pots mode says: on once one of the autopot's potions is known for the
     /// character (found by the bars, or added by the player).
     pub fn pots_auto(&self, name: &str) -> bool {
@@ -821,6 +876,7 @@ impl Default for AppConfig {
             telegram: TelegramConfig::default(),
             market: MarketConfig::default(),
             auto_install: false,
+            game_priority: false,
             ui_language: "auto".into(),
         }
     }
@@ -841,11 +897,10 @@ impl AppConfig {
 
     pub fn load(path: &Path) -> AppConfig {
         let mut cfg: AppConfig = load_json_or_keep(path);
-        // The game's table, also where a file saved before 1.3.217 holds it from level 50 on
-        // only: the levels it lacks come in (NinaAckermann at 47 had no check against her bar).
-        for (level, exp) in default_base_table() {
-            cfg.base_exp_table.entry(level).or_insert(exp);
-        }
+        // The game's table, whatever a saved file holds: it is fixed game data, nobody sets it.
+        // Saved ones hold what the game asked before the patch of 12.11.2026 (2,500 for level 1,
+        // 682,466,700 for 70, on up to 109), the ones saved before 1.3.217 from level 50 on only.
+        cfg.base_exp_table = default_base_table();
         cfg.poll_ms = cfg.poll_ms.clamp(150, 5000);
         // 1.3.98 to 1.3.100 turned the player's 68 into 70 by themselves (there is no switch
         // for it, so a 70 is theirs): back to what the player set.
@@ -904,6 +959,14 @@ pub fn save_auto_install(path: &Path, on: bool) -> Result<(), String> {
     let _guard = PART_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut cfg = AppConfig::load(path);
     cfg.auto_install = on;
+    cfg.save(path)
+}
+
+/// Writes the switch „Spiel-Prio“ into `config.json` and leaves everything else in it as it is.
+pub fn save_game_priority(path: &Path, on: bool) -> Result<(), String> {
+    let _guard = PART_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cfg = AppConfig::load(path);
+    cfg.game_priority = on;
     cfg.save(path)
 }
 
@@ -1030,6 +1093,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The choice for the "Map gesamt" line: kills and Zeny without one (also from files of
+    /// earlier versions), kept per character by name, the plain choice not written at all.
+    #[test]
+    fn map_total_choice_per_character() {
+        let mut t: TelegramConfig = serde_json::from_str(r#"{"pot_rules": 2}"#).unwrap();
+        assert_eq!(t.map_total("Sinx"), MapTotalShow { kills: true, zeny: true, items: vec![] });
+        let mut show = t.map_total("Sinx");
+        show.kills = false;
+        show.toggle_item("Witch Starsand");
+        show.toggle_item("Jellopy");
+        show.toggle_item("Jellopy");
+        t.set_map_total("Sinx", show.clone());
+        assert_eq!(show.items, ["Witch Starsand"]);
+        assert_eq!(t.map_total("sinx"), show);
+        assert_eq!(t.map_total("Other"), MapTotalShow::default());
+        // Written and read back; a file without the item list reads an empty one.
+        let back: TelegramConfig = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
+        assert_eq!(back.map_total("Sinx"), show);
+        let old: MapTotalShow = serde_json::from_str(r#"{"kills": false}"#).unwrap();
+        assert_eq!(old, MapTotalShow { kills: false, zeny: true, items: vec![] });
+        // Back to kills and Zeny: nothing kept.
+        t.set_map_total("SINX", MapTotalShow::default());
+        assert!(t.map_total.is_empty() && !serde_json::to_string(&t).unwrap().contains("map_total"));
+    }
+
 
     #[test]
     fn roundtrip_and_defaults() {
@@ -1038,7 +1126,8 @@ mod tests {
         let p = dir.join("config.json");
         let d = AppConfig::load(&p);
         assert_eq!(d.characters.len(), 1);
-        assert_eq!(d.base_exp_table.get(&75), Some(&1_698_195_300));
+        assert_eq!(d.base_exp_table.get(&70), Some(&577_729_800));
+        assert_eq!(d.base_exp_table.get(&79), None);
         let mut c = d.clone();
         c.characters[0].chat = Some(Region { x: -1920, y: 100, w: 500, h: 180 });
         c.characters.push(CharacterConfig { id: c.next_id(), name: "Sinx".into(), ..Default::default() });
@@ -1054,23 +1143,34 @@ mod tests {
         assert_eq!(partial.poll_ms, 150);
         assert_eq!(partial.characters[0].name, "X");
         assert_eq!(partial.characters[0].level, 50);
-        assert_eq!(partial.base_exp_table.len(), 109);
+        assert_eq!(partial.base_exp_table.len(), 78);
     }
 
-    /// A config.json saved before 1.3.217 holds the table from level 50 on: the levels below
-    /// come in when it loads, the saved ones stay.
+    /// A config.json saved before the patch of 12.11.2026 holds the old table (2,500 for level 1,
+    /// 1.2 times per level up to 109), one saved before 1.3.217 only its levels from 50 on: either
+    /// loads as the game's table of now, no old value left and no level missing.
     #[test]
-    fn an_old_table_gets_the_levels_below_50() {
-        let dir = std::env::temp_dir().join(format!("grindwatch_cfg_table_{}", std::process::id()));
+    fn a_saved_table_loads_as_the_games() {
+        let dir = std::env::temp_dir().join(format!("grindwatch_cfg_patch_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("config.json");
-        let old: ExpTable = default_base_table().into_iter().filter(|(l, _)| *l >= 50).collect();
-        assert_eq!(old.len(), 60);
-        std::fs::write(&p, serde_json::json!({ "base_exp_table": old }).to_string()).unwrap();
-        let cfg = AppConfig::load(&p);
-        assert_eq!(cfg.base_exp_table, default_base_table());
-        assert_eq!(crate::exptable::need(&cfg.base_exp_table, 47), Some(10_302_000));
+        let mut old = ExpTable::new();
+        let mut exp = 2_500u64;
+        for level in 1..=109u32 {
+            old.insert(level, exp);
+            exp = exp * 12 / 10 / 100 * 100;
+        }
+        assert_eq!((old[&47], old[&69], old[&70], old[&109]), (10_302_000, 568_722_300, 682_466_700, 835_891_572_900));
+        let from_50: ExpTable = old.iter().filter(|(l, _)| **l >= 50).map(|(l, e)| (*l, *e)).collect();
+        for saved in [old, from_50] {
+            std::fs::write(&p, serde_json::json!({ "base_exp_table": saved }).to_string()).unwrap();
+            let cfg = AppConfig::load(&p);
+            assert_eq!(cfg.base_exp_table, default_base_table());
+            assert_eq!(crate::exptable::need(&cfg.base_exp_table, 47), Some(1_309_600));
+            assert_eq!(crate::exptable::need(&cfg.base_exp_table, 70), Some(577_729_800));
+            assert_eq!(crate::exptable::need(&cfg.base_exp_table, 79), None);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

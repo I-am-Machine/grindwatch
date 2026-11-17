@@ -817,7 +817,7 @@ mod tests {
         let row = |item: &str| Row { item: item.into(), price: 1000, map: "prontera market street".into(), pos: Some((152, 87)), merchant: "Annex".into(), ..Default::default() };
         let r = record(7, 1, &row("Elunium"));
         assert_eq!((r.base_item.as_str(), r.item_id, r.item_ids.clone(), r.refine), ("Elunium", Some(985), vec![985], 0));
-        assert_eq!((r.map.as_deref(), r.map_code, r.navi.as_deref(), r.x, r.y), (Some("Prontera Market Street"), Some("prt_mk"), Some("/navi prt_mk 152/87"), Some(152), Some(87)));
+        assert_eq!((r.map.as_deref(), r.map_code, r.navi.as_deref(), r.x, r.y), (Some("Prontera Market Street"), Some("prt_mk_g1"), Some("/navi prt_mk_g1 152/87"), Some(152), Some(87)));
         assert_eq!((r.merchant.as_deref(), r.shop.as_deref(), r.source, r.kind), (Some("Annex"), None, "store", "vending"));
         // A name of several ids (the weapon with other slots): all of them, none picked.
         let r = record(8, 2, &row("+7 Blade"));

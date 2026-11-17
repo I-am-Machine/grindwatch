@@ -44,8 +44,10 @@ const MIN_PICTURE: u32 = 64;
 /// The biggest picture read (the usual one is 512 x 512).
 const MAX_PICTURE: u32 = 1024;
 pub const CACHE_FILE: &str = "minimap-bilder.json";
-/// Goes up when the cells or the file change: an older file is then read again from the GRF.
-const CACHE_VERSION: u32 = 1;
+/// Goes up when the cells, the names or the file change: an older file is then read again from
+/// the GRF. 2: one map under two English names named (`mapnames::place`). 3: whether a map of
+/// the game is drawn with a picture (`Picture::used`).
+const CACHE_VERSION: u32 = 3;
 /// Pictures this alike are one picture: the copies of a map under other codes (prt_mk and
 /// prt_mk_g1, sp_d04_a to sp_d04_z). The fields of one name are at most 0.73 alike (Sograt
 /// Desert's moc_fild17 and moc_fild18; the Prontera fields 0.54).
@@ -62,6 +64,10 @@ pub struct Picture {
     pub code: String,
     /// The name the client shows for the maps drawn with it, when it is one name.
     pub map: Option<String>,
+    /// A map of the game (`mapnames::codes`) is drawn with it. A picture without (cmd_fild18: the
+    /// GRF holds Comodo fields RO Zero does not have) is never the minimap of the map a character
+    /// is on.
+    pub used: bool,
     /// Brightness per cell.
     gray: Vec<u8>,
     /// Whether the cell shows map (not the game behind the minimap).
@@ -150,7 +156,7 @@ fn picture(code: &str, map: Option<String>, icon: &Icon) -> Option<Picture> {
             shown[cy * CELLS + cx] = all > 0 && seen * 2 >= all;
         }
     }
-    Some(Picture { code: code.to_string(), map, gray, shown })
+    Some(Picture { code: code.to_string(), map, used: true, gray, shown })
 }
 
 /// How much the minimap looks like the picture over the cells that show map: the correlation of
@@ -207,6 +213,8 @@ struct Stored {
 struct StoredPicture {
     code: String,
     map: Option<String>,
+    #[serde(default)]
+    used: bool,
     gray: String,
     shown: String,
 }
@@ -219,14 +227,14 @@ impl Picture {
                 bits[i / 8] |= 1 << (i % 8);
             }
         }
-        StoredPicture { code: self.code.clone(), map: self.map.clone(), gray: hex(&self.gray), shown: hex(&bits) }
+        StoredPicture { code: self.code.clone(), map: self.map.clone(), used: self.used, gray: hex(&self.gray), shown: hex(&bits) }
     }
 
     fn from_stored(s: &StoredPicture) -> Option<Picture> {
         let gray = unhex(&s.gray).filter(|g| g.len() == N)?;
         let bits = unhex(&s.shown).filter(|b| b.len() == N / 8)?;
         let shown = (0..N).map(|i| bits[i / 8] & (1 << (i % 8)) != 0).collect();
-        Some(Picture { code: s.code.clone(), map: s.map.clone(), gray, shown })
+        Some(Picture { code: s.code.clone(), map: s.map.clone(), used: s.used, gray, shown })
     }
 }
 
@@ -234,7 +242,8 @@ impl Bank {
     /// Every minimap picture of the GRF, with the name of its map where the client's map table
     /// (`mapnames::codes`) names one map for it: the map's own picture, or its map's through the
     /// alias table (`moc_f01_a.rsw` -> `moc_fild01.rsw`). A picture of no named map, or of
-    /// several, still takes part in the comparison and answers no name.
+    /// several, still takes part in the comparison and answers no name; one of no map of the
+    /// game at all is marked (`Picture::used`).
     pub fn build(grf: &mut Grf) -> Bank {
         let alias: HashMap<String, String> = grf
             .aliases()
@@ -269,9 +278,13 @@ impl Bank {
             file.extend_from_slice(code.as_bytes());
             file.extend_from_slice(b".bmp");
             let Some(icon) = grf.read_file(&file).and_then(|b| itemicons::bmp_up_to(&b, MAX_PICTURE)) else { continue };
-            let map = names.get(code).filter(|s| s.len() == 1).and_then(|s| s.iter().next().cloned());
+            // One map under two English names is one map (`mapnames::place`): beach_dun3 is East
+            // Cave Mao, its channel copies bea_d03_a to _z Eastern Cave Mao. Counted as two, the
+            // classic look (no name box) never named Comodo's caves.
+            let places: BTreeSet<&str> = names.get(code).into_iter().flatten().map(|n| crate::mapnames::place(n).unwrap_or(n.as_str())).collect();
+            let map = places.first().filter(|_| places.len() == 1).map(|n| n.to_string());
             if let Some(p) = picture(code, map, &icon) {
-                pictures.push(p);
+                pictures.push(Picture { used: names.contains_key(code.as_str()), ..p });
             }
         }
         pictures.sort_by(|a, b| a.code.cmp(&b.code));
@@ -302,10 +315,12 @@ impl Bank {
     /// picture: Lutie Plaza (ztw_evt03, a Christmas field with Christmas Porings) is Prontera
     /// Market Street's picture pixel for pixel, and without the name box (the classic look) the
     /// market stayed unnamed and every store row read there waited in vain (17.10.2026). The
-    /// town stands always, the event field only during its event. Two towns, or a picture
-    /// without one name, name nothing.
+    /// town stands always, the event field only during its event. Two towns, or a picture of
+    /// several names, name nothing. A picture no map of the game is drawn with (`used`) is no
+    /// other name: Sograt Desert's moc_fild18 has a twin of a Comodo field RO Zero does not have
+    /// (cmd_fild18), and Thargod hunting there in the classic look (04.11.2026) had no map.
     fn drawn_name(&self, drawn: &[usize]) -> Option<&str> {
-        let names: BTreeSet<&str> = drawn.iter().map(|&j| self.pictures[j].map.as_deref()).collect::<Option<_>>()?;
+        let names: BTreeSet<&str> = drawn.iter().filter(|&&j| self.pictures[j].used).map(|&j| self.pictures[j].map.as_deref()).collect::<Option<_>>()?;
         if names.len() == 1 {
             return names.into_iter().next();
         }
@@ -490,8 +505,14 @@ pub fn field(frame: &Rgba, at: Option<(u32, u32)>, name: &str) -> Field {
 mod tests {
     use super::*;
 
+    /// A picture of the map `map`, or of no map of the game at all.
     fn flat(code: &str, map: Option<&str>, gray: Vec<u8>) -> Picture {
-        Picture { code: code.into(), map: map.map(str::to_string), gray, shown: vec![true; N] }
+        Picture { code: code.into(), map: map.map(str::to_string), used: map.is_some(), gray, shown: vec![true; N] }
+    }
+
+    /// A picture several maps of other names are drawn with.
+    fn shared(code: &str, gray: Vec<u8>) -> Picture {
+        Picture { used: true, ..flat(code, None, gray) }
     }
 
     /// A pattern, drawn darker and half transparent, is still the pattern; its negative is not.
@@ -509,8 +530,13 @@ mod tests {
         assert_eq!(correlation(&little, &live), None, "a picture without map says nothing");
         // Named only when the best picture is good, of one map, and clearly ahead.
         let noise: Vec<u8> = (0..N).map(|i| ((i * 37 + 11) % 251) as u8).collect();
-        let bank = Bank { key: String::new(), pictures: vec![p.clone(), flat("b", Some("B"), noise.clone()), flat("c", None, pattern.iter().map(|v| v / 3).collect())] };
-        assert_eq!(bank.name(&live), None, "a picture of no named map is as close");
+        let faint: Vec<u8> = pattern.iter().map(|v| v / 3).collect();
+        let bank = Bank { key: String::new(), pictures: vec![p.clone(), flat("b", Some("B"), noise.clone()), shared("c", faint.clone())] };
+        assert_eq!(bank.name(&live), None, "a picture of several maps is as close");
+        // A picture no map of the game is drawn with is none of them (cmd_fild18 beside Sograt
+        // Desert's moc_fild18, 04.11.2026).
+        let bank = Bank { key: String::new(), pictures: vec![p.clone(), flat("b", Some("B"), noise.clone()), flat("c", None, faint)] };
+        assert_eq!(bank.name(&live), Some("A"), "a picture of no map of the game is as close");
         let bank = Bank { key: String::new(), pictures: vec![p, flat("b", Some("B"), noise)] };
         assert_eq!(bank.name(&live), Some("A"));
         assert_eq!(bank.name(&vec![77; N]), None);
@@ -535,10 +561,15 @@ mod tests {
             ("minimap_zero_sograt", "Sograt Desert", "moc_fild13"),
             ("minimap_zero_nordfeld_a", "Nordfeld Cave 2F", "nrd_dun02"),
             ("minimap_zero_nordfeld_b", "Nordfeld Cave 2F", "nrd_dun02"),
+            // Map reports of two players in the classic look (19.10. a03cd7cf, 17.10. d1aa89c6):
+            // from Comodo into its west cave, no map read. One map under two English names
+            // (`mapnames::place`), named only since 23.10.2026.
+            ("minimap_classic_karu_a", "Western Cave Karu", "beach_dun"),
+            ("minimap_classic_karu_b", "Western Cave Karu", "beach_dun"),
         ];
         for (file, map, code) in cases {
             let f = crate::imageops::load_png_rgba(&crate::testdata::path().join(format!("{file}.png"))).unwrap();
-            let at = crate::minimap::find(&f).unwrap_or_else(|| panic!("{file}"));
+            let at = crate::minimap::locate(&f).unwrap_or_else(|| panic!("{file}"));
             let live = cells(&f, at).unwrap();
             let ranked = bank.ranked(&live);
             let top: Vec<(String, f32)> = ranked.iter().take(3).map(|(s, i)| (bank.pictures[*i].code.clone(), *s)).collect();
@@ -634,6 +665,59 @@ mod tests {
         let icon = g.read_file(&file).and_then(|b| itemicons::bmp_up_to(&b, MAX_PICTURE)).unwrap();
         let live = cells(&drawn(&icon), (0, 0)).unwrap();
         assert_eq!(bank.name(&live), Some("Prontera Market Street"), "{shared:#?}");
+    }
+
+    /// With the game installed: the pictures of Comodo's caves and Prontera's sewer carry their
+    /// map's name, and the caves, as the classic look draws their minimaps (no name box there),
+    /// are named. Each picture is drawn for the original code and its channel copies, which the
+    /// English client names otherwise (beach_dun3 East Cave Mao, bea_d03_a to _z Eastern Cave
+    /// Mao); counted as two maps they named nothing, and Helly's chars hunted Comodo's east cave
+    /// without a map (23.10.2026).
+    #[test]
+    fn one_map_under_two_english_names_is_named() {
+        let Some(path) = crate::testdata::game_grf() else { return };
+        let mut g = Grf::open(&path).expect("data.grf lesbar");
+        let bank = Bank::build(&mut g);
+        for (code, map) in [("beach_dun3", "East Cave Mao"), ("beach_dun", "Western Cave Karu"), ("prt_sewb1", "Sewer Tunnel 1F"), ("prt_sewb4", "Sewer Tunnel 4F")] {
+            let p = bank.pictures.iter().find(|p| p.code == code).unwrap_or_else(|| panic!("{code}"));
+            assert_eq!(p.map.as_deref(), Some(map), "{code}");
+        }
+        // The caves drawn as their minimap. (Not the sewer: drawn by `drawn` its picture matches
+        // no picture, not even its own; and no capture of it exists.)
+        for (code, map) in [("beach_dun3", "East Cave Mao"), ("beach_dun", "Western Cave Karu"), ("beach_dun2", "Northern Cave Luanda")] {
+            let mut file = MAP_DIR.to_vec();
+            file.extend_from_slice(format!("{code}.bmp").as_bytes());
+            let icon = g.read_file(&file).and_then(|b| itemicons::bmp_up_to(&b, MAX_PICTURE)).unwrap();
+            let live = cells(&drawn(&icon), (0, 0)).unwrap();
+            let top: Vec<String> = bank.ranked(&live).iter().take(3).map(|(s, j)| format!("{}={s:.3}", bank.pictures[*j].code)).collect();
+            assert_eq!(bank.name(&live), Some(map), "{code}: {top:?}");
+        }
+        // Maps of other names on one picture stay unnamed: the guild dungeon's 2F on its 1F's.
+        let p = bank.pictures.iter().find(|p| p.code == "gld_dun01").expect("gld_dun01");
+        assert_eq!(p.map, None);
+        assert!(p.used, "a map of the game is drawn with it");
+    }
+
+    /// With the game installed: Sograt Desert's moc_fild18 has a twin in data.grf no map of RO
+    /// Zero is drawn with (cmd_fild18, a Comodo field the game does not have). Thargod hunting
+    /// there in the classic look (04.11.2026, his minimap 0.986 like moc_fild18 and 0.973 like
+    /// cmd_fild18) had no map, so none of his hunting there counted. The minimap as the classic
+    /// look draws it is Sograt Desert now.
+    #[test]
+    fn a_twin_of_no_map_of_the_game_names_nothing_away() {
+        let Some(path) = crate::testdata::game_grf() else { return };
+        let mut g = Grf::open(&path).expect("data.grf lesbar");
+        let bank = Bank::build(&mut g);
+        let twin = bank.pictures.iter().find(|p| p.code == "cmd_fild18").expect("cmd_fild18");
+        assert!(!twin.used && twin.map.is_none(), "no map of the game is drawn with it");
+        let own = bank.pictures.iter().find(|p| p.code == "moc_fild18").expect("moc_fild18");
+        assert!(own.used && own.map.as_deref() == Some("Sograt Desert"));
+        let mut file = MAP_DIR.to_vec();
+        file.extend_from_slice(b"moc_fild18.bmp");
+        let icon = g.read_file(&file).and_then(|b| itemicons::bmp_up_to(&b, MAX_PICTURE)).unwrap();
+        let live = cells(&drawn(&icon), (0, 0)).unwrap();
+        let top: Vec<String> = bank.ranked(&live).iter().take(3).map(|(s, j)| format!("{}={s:.3}", bank.pictures[*j].code)).collect();
+        assert_eq!(bank.name(&live), Some("Sograt Desert"), "{top:?}");
     }
 
     /// With the game installed: the market as the classic look shows it (Mafioso, 17.10.2026),

@@ -15,6 +15,14 @@
 //! window with neither is looked at every `QUIET_EVERY` seconds. An unchanged picture needs no
 //! new OCR (see `want_ocr`).
 //!
+//! A window that shows the damage between the own character and monsters ("[Orc Archer]
+//! inflicted '345' damage.", "[Orc Archer] received '5940' damage.", see `hits`) is read every
+//! tick, however big it is: such lines come several a second, and a read every two seconds of a
+//! big window's newest lines would let them run past. The hits of its new lines go to the
+//! character's death watch at first sight (`ChatTick::hits`), from one window only, the one with
+//! the most such lines lately. A line seen once may be misread; a death's message cannot wait for
+//! the votes of later reads.
+//!
 //! RO Zero's EXP lines name no monster and no time: killing the same monster again and again
 //! without anything else in between fills the window with one kill's lines, and from then on
 //! another such kill leaves its picture as it is (a solo hunt of one monster without loot, or
@@ -24,6 +32,7 @@
 
 use crate::character::vote;
 use crate::chatbox::{line_slots, READ_SLOTS, READ_W};
+use crate::hits::{parse_hit, Hit};
 use crate::lines::{Finalized, LineTracker, Picture, UpdateOut};
 use crate::loot;
 use crate::parser::ExpParser;
@@ -105,6 +114,8 @@ pub enum Kind {
     Learning,
     /// EXP lines lately (maybe pickups too).
     Exp,
+    /// Lines of damage the character took lately, no EXP lines.
+    Hits,
     /// Pickups lately, no EXP lines.
     Items,
     /// Neither, for a while.
@@ -135,6 +146,8 @@ struct Read {
     kinds: Vec<LineKind>,
     /// Kills whose lines it showed first (see `kills_in`).
     kills: usize,
+    /// Hits the character took that its new lines tell (see `hits::parse_hit`).
+    hits: Vec<Hit>,
 }
 
 pub struct ChatWin {
@@ -156,12 +169,14 @@ pub struct ChatWin {
     /// Fingerprint of the picture last read into the line memory.
     taken_fp: Option<u64>,
     turn: usize,
-    /// Last read that showed an EXP line or a pickup.
+    /// Last read that showed an EXP line, a pickup, a hit the character took.
     exp_seen: Option<f64>,
     items_seen: Option<f64>,
-    /// First sight of each EXP and pickup line finalized lately.
+    hits_seen: Option<f64>,
+    /// First sight of each EXP and pickup line finalized lately, and of each new hit line.
     exp_lines: VecDeque<f64>,
     item_lines: VecDeque<f64>,
+    hit_lines: VecDeque<f64>,
     last_read: Option<f64>,
     read: Option<Read>,
     /// OCR reads of this window.
@@ -196,8 +211,10 @@ impl ChatWin {
             turn: 0,
             exp_seen: None,
             items_seen: None,
+            hits_seen: None,
             exp_lines: VecDeque::new(),
             item_lines: VecDeque::new(),
+            hit_lines: VecDeque::new(),
             last_read: None,
             read: None,
             ocr_reads: 0,
@@ -218,6 +235,8 @@ impl ChatWin {
         let lately = |t: Option<f64>| t.is_some_and(|t| now - t < LATELY);
         if lately(self.exp_seen) {
             Kind::Exp
+        } else if lately(self.hits_seen) {
+            Kind::Hits
         } else if lately(self.items_seen) {
             Kind::Items
         } else if now - self.found_at < LEARN_SECS {
@@ -233,14 +252,14 @@ impl ChatWin {
     }
 
     fn fast(&self, now: f64) -> bool {
-        self.kind(now) == Kind::Exp && self.slots() <= FAST_SLOTS
+        (matches!(self.kind(now), Kind::Exp | Kind::Hits) && self.slots() <= FAST_SLOTS) || self.hits_seen.is_some_and(|t| now - t < LATELY)
     }
 
     /// Seconds between reads.
     pub fn every(&self, now: f64) -> f64 {
         match self.kind(now) {
             _ if self.fast(now) => FAST_EVERY,
-            Kind::Exp | Kind::Learning => READ_EVERY,
+            Kind::Exp | Kind::Hits | Kind::Learning => READ_EVERY,
             Kind::Items => ITEM_EVERY,
             Kind::Quiet => QUIET_EVERY,
         }
@@ -251,7 +270,7 @@ impl ChatWin {
         match self.kind(now) {
             _ if self.fast(now) => REREAD_FAST,
             Kind::Learning => 0.0,
-            Kind::Exp | Kind::Items => REREAD_SLOW,
+            Kind::Exp | Kind::Hits | Kind::Items => REREAD_SLOW,
             Kind::Quiet => f64::INFINITY,
         }
     }
@@ -260,6 +279,11 @@ impl ChatWin {
     pub fn counts(&self, now: f64) -> (usize, usize) {
         let n = |v: &VecDeque<f64>| v.iter().filter(|t| now - **t < LATELY).count();
         (n(&self.exp_lines), n(&self.item_lines))
+    }
+
+    /// New lines of hits the character took in the last `LATELY` seconds.
+    pub fn hit_count(&self, now: f64) -> usize {
+        self.hit_lines.iter().filter(|t| now - **t < LATELY).count()
     }
 
     /// The OCR lines of its last read, top first.
@@ -286,6 +310,8 @@ pub struct ChatTick {
     pub exp: Option<(Vec<String>, UpdateOut)>,
     /// Pickups finalized in the pickup window.
     pub items: Vec<(String, u32)>,
+    /// Hits the character took, from the new lines of the window that shows them.
+    pub hits: Vec<Hit>,
     /// Some window went through the OCR.
     pub read: bool,
 }
@@ -297,8 +323,12 @@ pub struct ChatWins {
     next_id: u64,
     /// Full scans in a row that found no chat window at all.
     pub scans_failed: u32,
+    /// A battle log with EXP lines whose right end another game window covers, as the last full
+    /// scan saw it (`chatbox::find_covered_logs`): it cannot be read.
+    pub covered: Option<Rect>,
     exp_src: Option<Source>,
     item_src: Option<Source>,
+    hit_src: Option<Source>,
     /// The kill thread's count of monsters seen dying on the client's window, as last given.
     mobs: Option<u64>,
     /// Deaths counted lately whose kills' lines have not shown, oldest first. Each waits
@@ -516,7 +546,7 @@ impl ChatWins {
         w.next_read = now + w.every(now);
         // Fewer lines than before read the newest of the same lines: the line memory follows.
         let slots = match w.kind(now) {
-            Kind::Exp => EXP_SLOTS,
+            Kind::Exp | Kind::Hits => EXP_SLOTS,
             Kind::Items => ITEM_SLOTS,
             Kind::Learning | Kind::Quiet => READ_SLOTS,
         };
@@ -569,6 +599,14 @@ impl ChatWins {
         w.moved = false;
         w.raw = raw.clone();
         let kills = kills_in(&out.fresh, parser, &w.known);
+        let hits: Vec<Hit> = out.fresh.iter().filter_map(|l| parse_hit(l)).collect();
+        if !hits.is_empty() {
+            w.hits_seen = Some(now);
+            w.hit_lines.extend(std::iter::repeat_n(now, hits.len()));
+        }
+        while w.hit_lines.front().is_some_and(|t| now - *t >= LATELY) {
+            w.hit_lines.pop_front();
+        }
         for l in raw.iter().filter(|l| parser.parse(l).is_some() && !parser.is_ignored(l)) {
             if !w.known.contains(l) {
                 w.known.push_back(l.clone());
@@ -597,26 +635,33 @@ impl ChatWins {
                 v.pop_front();
             }
         }
-        w.read = Some(Read { raw, out, kinds, kills });
+        w.read = Some(Read { raw, out, kinds, kills, hits });
     }
 
     /// Chooses the windows EXP and pickups count from and hands out what they brought this tick.
     pub fn settle(&mut self, now: f64) -> ChatTick {
         self.exp_src = choose(&self.wins, self.exp_src, now, |w| w.counts(now).0);
         self.item_src = choose(&self.wins, self.item_src, now, |w| w.counts(now).1);
+        self.hit_src = choose(&self.wins, self.hit_src, now, |w| w.hit_count(now));
         // Kills whose lines showed this tick: in the window repeats are looked for in; without
         // one, in the window that showed most (windows with battle messages show the same kills).
         let counting = self.repeat_window(now).map(|i| self.wins[i].id);
         let mut kills = 0;
         let mut tick = ChatTick::default();
         for w in &mut self.wins {
-            let Some(Read { raw, mut out, kinds, kills: k }) = w.read.take() else { continue };
+            let Some(Read { raw, mut out, kinds, kills: k, hits }) = w.read.take() else { continue };
             kills = match counting {
                 Some(id) if id == w.id => k,
                 Some(_) => kills,
                 None => kills.max(k),
             };
             tick.read = true;
+            if let Some(src) = self.hit_src.as_mut().filter(|s| s.id == w.id) {
+                src.last_read = w.last_read;
+                if now >= src.from {
+                    tick.hits.extend(hits);
+                }
+            }
             if let Some(src) = self.item_src.as_mut().filter(|s| s.id == w.id) {
                 src.last_read = w.last_read;
                 for (f, k) in out.finalized.iter().zip(&kinds) {
@@ -714,7 +759,8 @@ impl ChatWins {
             .map(|w| {
                 let (e, i) = w.counts(now);
                 let rep = if w.repeating() { " Wiederholung" } else { "" };
-                format!("{:?} {:?}{}{} exp={} items={} ocr={}", w.rect, w.kind(now), role(w), rep, e, i, w.ocr_reads)
+                let hits = if self.hit_src.is_some_and(|s| s.id == w.id) { " Treffer" } else { "" };
+                format!("{:?} {:?}{}{}{} exp={} items={} treffer={} ocr={}", w.rect, w.kind(now), role(w), hits, rep, e, i, w.hit_count(now), w.ocr_reads)
             })
             .collect();
         let waiting = self.deaths.iter().filter(|d| d.unit.is_some()).count();
@@ -810,6 +856,45 @@ mod tests {
         }
         assert_eq!(total, 2099);
         assert_eq!(cw.exp_window().map(|w| w.rect), Some(LOG));
+    }
+
+    /// The battle log shows the damage the character takes and deals beside its EXP, and so does
+    /// the chat: each hit goes out once, at first sight, from one window; the EXP counts as
+    /// before; both windows are read every tick, the big chat too.
+    #[test]
+    fn hits_go_out_once_from_one_window() {
+        let p = parser();
+        let mut s = Screen::default();
+        for r in [LOG, CHAT] {
+            kill(&mut s, r, 5970);
+        }
+        let mut cw = ChatWins::default();
+        cw.scan(0.0, &[LOG, CHAT], |_| None);
+        let (mut now, mut total, mut hits) = (0.0, 0, Vec::new());
+        let ticks = |cw: &mut ChatWins, s: &Screen, now: &mut f64, total: &mut u64, hits: &mut Vec<Hit>| {
+            for _ in 0..8 {
+                *now += 0.75;
+                let (t, _) = tick(cw, s, *now, &p);
+                *total += base(&t, &p);
+                hits.extend(t.hits);
+            }
+        };
+        ticks(&mut cw, &s, &mut now, &mut total, &mut hits);
+        for (r, l) in [(LOG, "[High Orc] inflicted '512' damage."), (CHAT, "[High Orc] inflicted '512' damage.")] {
+            s.push(r, l);
+        }
+        ticks(&mut cw, &s, &mut now, &mut total, &mut hits);
+        for r in [LOG, CHAT] {
+            s.push(r, "[General Orc] inflicted '1,750' damage.");
+            kill(&mut s, r, 2099);
+            s.push(r, "[High Orc] received '800' damage.");
+        }
+        ticks(&mut cw, &s, &mut now, &mut total, &mut hits);
+        let hit = |monster: &str, dmg: u32, taken: bool| Hit { monster: monster.into(), dmg, taken };
+        assert_eq!(hits, vec![hit("High Orc", 512, true), hit("General Orc", 1750, true), hit("High Orc", 800, false)]);
+        assert_eq!(total, 2099);
+        assert_eq!((cw.wins[0].every(now), cw.wins[1].every(now)), (FAST_EVERY, FAST_EVERY));
+        assert!(cw.wins[1].slots() > FAST_SLOTS);
     }
 
     /// Ticks of 0.75 s for `secs`, adding the base EXP counted to `total`.

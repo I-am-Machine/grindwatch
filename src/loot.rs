@@ -139,44 +139,47 @@ impl Prices {
         hit
     }
 
-    /// An item of Ragnarok Zero an OCR'd name refers to: the NPC price table first, else the item
-    /// names of the game client (`assets/roz_items.txt`), which also hold the game's own gear
-    /// ("Hill Patrol Boots") the table lacks. Only the name; no price comes with it.
+    /// An item of Ragnarok Zero an OCR'd name refers to, as the game client names it: an item
+    /// name of the client (`assets/roz_items.txt`, what its windows show). Only the name; no
+    /// price comes with it.
     ///
-    /// The name exactly (signs aside) in either list comes first. Else the closest name of both
-    /// (see [`fuzzy`]), and only where no other item is as close: names of the game that differ in
-    /// a digit or a letter ("Armor +7 Refinement Guarantee Ticket", "Armor +8 …") are all as far
+    /// The name exactly (signs aside) comes first. Else the closest name of the client (see
+    /// [`fuzzy`]), and only where no other item is as close: names of the game that differ in a
+    /// digit or a letter ("Armor +7 Refinement Guarantee Ticket", "Armor +8 …") are all as far
     /// from an OCR slip in that place ("Armor +B …"), and none of them is the one.
+    ///
+    /// Never a name of the NPC price table the client does not have: that list is rAthena's, and
+    /// 25,379 of its 27,172 names are no item of Ragnarok Zero ("Hunter's Cap"). Up to 1.3.274 it
+    /// was looked through as well, and the client's Hunter’s Cape (new with the patch of
+    /// 29.10.2026, which the client's list here did not have yet) came out as "Hunter's Cap", a
+    /// letter off: 290 offers up to 06.11.2026, 141 of them without the item window a garment
+    /// needs (a hat of the NPC list was no gear). A name the client's list here lacks is no item
+    /// now, never another one.
     pub fn game_item(&mut self, name: &str) -> Option<String> {
         let k = key(name);
         if k.len() < 3 {
             return None;
         }
-        if let Some((n, _)) = self.by_key.get(&k) {
-            return Some(n.clone());
-        }
-        if let Some(n) = game_names().get(&k) {
+        if let Some(n) = client_name(name) {
             return Some(n.to_string());
         }
         if let Some(hit) = self.game_cache.get(&k) {
             return hit.clone();
         }
-        let names = || self.by_key.iter().map(|(o, (n, _))| (o.as_str(), n.as_str())).chain(game_names().iter().map(|(o, n)| (o.as_str(), *n)));
-        let hit = fuzzy(&k, names).map(str::to_string);
+        let hit = fuzzy(&k, || game_names().iter().map(|(o, n)| (o.as_str(), *n))).map(str::to_string);
         self.game_cache.insert(k, hit.clone());
         hit
     }
 
     /// The one item of the game an OCR'd name is with a thin letter it lost put back ("Muffer":
-    /// Muffler); for names of five letters and more, which `game_item` did not find.
+    /// Muffler); for names of five letters and more, which `game_item` did not find. Only the
+    /// client's names, as there.
     pub fn game_item_thin(&self, name: &str) -> Option<String> {
         let k = key(name);
         if k.len() < 5 {
             return None;
         }
-        let mut hits: Vec<String> = with_a_thin_letter(&k)
-            .filter_map(|t| self.by_key.get(&t).map(|(n, _)| n.clone()).or_else(|| game_names().get(&t).map(|n| n.to_string())))
-            .collect();
+        let mut hits: Vec<String> = with_a_thin_letter(&k).filter_map(|t| game_names().get(&t).map(|n| n.to_string())).collect();
         hits.sort_by_key(|n| key(n));
         hits.dedup_by_key(|n| key(n));
         match hits.as_slice() {
@@ -213,8 +216,8 @@ impl Prices {
         // A name the game starts with a sign ("★ Stiletto Forging Token") shows it in front: a
         // start without one is none of these (the key leaves signs out).
         let start_signed = signed(start.trim_start());
+        // The client's names only, as in `game_item`.
         let mut hits: Vec<&str> = game_names().iter().filter(|(other, n)| other.starts_with(&k) && (start_signed || !signed(n))).map(|(_, n)| *n).collect();
-        hits.extend(self.by_key.iter().filter(|(other, _)| other.starts_with(&k)).map(|(_, (n, _))| n.as_str()));
         hits.sort_by_key(|n| key(n));
         hits.dedup_by_key(|n| key(n));
         hits.into_iter().map(str::to_string).collect()
@@ -278,9 +281,12 @@ impl Prices {
         game_names().keys().any(|o| close(o)) || self.by_key.keys().any(|o| close(o))
     }
 
-    /// `exact` for any item of the game: the table, else the client's item names.
+    /// `exact` for any item of the game, as the client names it: an item name of the client
+    /// (case, spaces and signs aside), never one only the NPC price table has (see
+    /// [`Prices::game_item`]): the server keeps no offer under a name the game's windows never
+    /// show, from a tracker of 1.3.274 or older either ("Hunter's Cap").
     pub fn exact_game_item(&self, name: &str) -> Option<String> {
-        self.exact(name).map(|(n, _)| n).or_else(|| game_names().get(&key(name)).map(|n| n.to_string()))
+        client_name(name).map(str::to_string)
     }
 
     /// The English name of an item named in another language of the client, spelled `name`
@@ -331,6 +337,26 @@ fn one_item(named: Option<&'static str>, en: &'static str) -> Option<&'static st
 /// of a tag and the "+" of a refine.
 fn signed(name: &str) -> bool {
     name.starts_with(|c: char| !c.is_alphanumeric() && c != '[' && c != '+')
+}
+
+/// An item's name as the game client spells it: the client's name with the same letters and
+/// digits, else `name` as it is. The NPC price table comes from rAthena and spells 408 items of
+/// the client otherwise: "VIT Exchange Stone(Lower)" for the client's "VIT Exchange Stone
+/// (Lower)", "Costume Pig Nose" for "[Costume] Pig Nose", "Tri Joint Card" for "Tri-Joint Card".
+/// Up to 1.3.234 the market kept the table's spelling for these (122 offers of 26 items on
+/// 22.10.2026), the user: "auf die Schreibweise des Spiels umstellen". Never a star weapon's
+/// name for a plain one (see [`game_names`]).
+pub fn as_in_game(name: &str) -> String {
+    match game_names().get(&key(name)) {
+        Some(n) if signed(n) == signed(name) => n.to_string(),
+        _ => name.to_string(),
+    }
+}
+
+/// The client's name of the item spelled `name` (case, spaces and signs aside; a plain weapon
+/// keeps its name over its star weapon's, see [`game_names`]).
+fn client_name(name: &str) -> Option<&'static str> {
+    game_names().get(&key(name)).copied()
 }
 
 /// The item names of the game client, by `key`. A star weapon ("★ Short Spear") has the key of
@@ -473,6 +499,11 @@ const POT_SLACK: f64 = 3.0;
 /// off), so the evidence is a quiet span: it starts with a weight read while hunting and lasts
 /// as long as no read is higher than the one before and no item message ("You got …") comes.
 /// A rise, a pickup or a gap in the reads starts it over; anything but hunting ends it.
+///
+/// Others pick up only a few items: an autohunt set to pick up cards only (ThisIsNuts!, 3./4.11.
+/// 2026: +1 weight at 22:07 and at 23:46, nothing else in 812 kills). Such a character loots,
+/// but its inventory does not fill either: it is `rare`, which keeps it from the forecast like
+/// one that picks nothing up, and keeps its pickups apart from those of a non-looter.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LootWatch {
     /// The quiet span: when it began and the weight then.
@@ -482,17 +513,32 @@ pub struct LootWatch {
     /// Monsters killed around the character within the span, and when the last one died.
     kills: u64,
     last_kill: Option<f64>,
+    /// When it last picked something up while hunting (an item message, or the weight rose),
+    /// and when the pickups up to it began (each within `NO_LOOT_SECS` of the one before).
+    /// Kept while the autohunt pauses: what its autohunt picks up stays the same.
+    looted: Option<f64>,
+    burst: Option<f64>,
+    /// It picks up only now and then: a pickup came after a quiet span long enough to count as
+    /// not looting, and no pickups at a steady pace since.
+    rare: bool,
 }
 
+/// An item message and the weight read that shows the item, or the items of one kill, come
+/// within this many seconds of each other: one pickup.
+pub const ONE_PICKUP: f64 = 60.0;
+
 impl LootWatch {
-    /// Not hunting (autohunt off, another character, out of the game): nothing is claimed, and
-    /// the evidence starts over.
+    /// Not hunting (autohunt off, out of the game, another map): nothing is claimed, and the
+    /// evidence starts over. What it picked up so far stays (another character: a new watch).
     pub fn reset(&mut self) {
-        *self = Self::default();
+        *self = Self { looted: self.looted, burst: self.burst, rare: self.rare, ..Self::default() };
     }
 
     /// A weight read while hunting.
     pub fn weight(&mut self, now: f64, cur: u32) {
+        if self.last.is_some_and(|(t, w)| cur > w && now - t <= NO_LOOT_GAP) {
+            self.picked(now);
+        }
         let quiet = self.since.is_some() && self.last.is_some_and(|(t, w)| cur <= w && now - t <= NO_LOOT_GAP);
         if !quiet {
             self.since = Some((now, cur));
@@ -503,8 +549,37 @@ impl LootWatch {
 
     /// An item picked up while farming (a "You got …" line).
     pub fn pickup(&mut self, now: f64) {
+        self.picked(now);
         self.since = self.last.map(|(_, w)| (now, w));
         self.kills = 0;
+    }
+
+    /// A pickup, before the quiet span starts over: after a span long enough to count as not
+    /// looting it picks up only now and then (`rare`), until pickups come at a steady pace again
+    /// (one more within `NO_LOOT_SECS`, apart from the same pickup).
+    fn picked(&mut self, now: f64) {
+        if !self.looted.is_some_and(|t| now - t < NO_LOOT_SECS) {
+            self.rare |= self.quiet_long();
+            self.burst = Some(now);
+        } else if self.burst.is_some_and(|b| now - b > ONE_PICKUP) {
+            self.rare = false;
+        }
+        self.looted = Some(now);
+    }
+
+    /// The quiet span covers `NO_LOOT_SECS` of weight reads and `NO_LOOT_KILLS` kills.
+    fn quiet_long(&self) -> bool {
+        matches!((self.since, self.last), (Some((t0, _)), Some((t1, _))) if t1 - t0 >= NO_LOOT_SECS) && self.kills >= NO_LOOT_KILLS
+    }
+
+    /// When it last picked something up while hunting.
+    pub fn looted(&self) -> Option<f64> {
+        self.looted
+    }
+
+    /// Whether it picks up only now and then (see `rare`).
+    pub fn rare(&self) -> bool {
+        self.rare
     }
 
     /// Monsters killed around it (its own, or its party's EXP messages).
@@ -515,14 +590,22 @@ impl LootWatch {
         }
     }
 
-    /// Whether it picks nothing up: the quiet span covers `NO_LOOT_SECS` of weight reads and
-    /// `NO_LOOT_KILLS` kills, it still hunts, and the weight fell at least about as much as the
-    /// potions it drank explain (`pots_per_h`: the weight they take off per hour, 0 when not
-    /// known). Potions drunk while the weight stays put mean loot made up for them.
+    /// Whether its inventory does not fill while it hunts: it picks nothing up, or only now and
+    /// then (`rare`; `looted` tells the two apart). Nothing up: the quiet span covers
+    /// `NO_LOOT_SECS` of weight reads and `NO_LOOT_KILLS` kills, it still hunts, and the weight
+    /// fell at least about as much as the potions it drank explain (`pots_per_h`: the weight
+    /// they take off per hour, 0 when not known). Potions drunk while the weight stays put mean
+    /// loot made up for them.
     pub fn not_looting(&self, now: f64, pots_per_h: f64) -> bool {
         let (Some((t0, w0)), Some((t1, w1))) = (self.since, self.last) else { return false };
         let hunting = self.last_kill.is_some_and(|t| now - t <= NO_LOOT_IDLE);
-        if !hunting || now - t1 > NO_LOOT_GAP || t1 - t0 < NO_LOOT_SECS || self.kills < NO_LOOT_KILLS {
+        if !hunting || now - t1 > NO_LOOT_GAP {
+            return false;
+        }
+        if self.rare {
+            return true;
+        }
+        if t1 - t0 < NO_LOOT_SECS || self.kills < NO_LOOT_KILLS {
             return false;
         }
         let fell = w0 as f64 - w1 as f64;
@@ -606,6 +689,38 @@ mod tests {
     }
 
     #[test]
+    fn a_character_that_picks_up_cards_only_loots_now_and_then() {
+        // ThisIsNuts! on 3.11.2026: its autohunt picks up cards only. 770 weight, a kill every
+        // 30 s, +1 (a card) after 1 h 47 min and after 3 h 26 min, nothing else.
+        let cards = |t: f64| 770 + (t >= 6420.0) as u32 + (t >= 12360.0) as u32;
+        let mut w = LootWatch::default();
+        hunt(&mut w, 0.0, 3000.0, 30.0, cards, &[]);
+        assert!(w.not_looting(3000.0, 0.0) && w.looted().is_none(), "nichts aufgehoben gesehen: hebt nichts auf");
+        hunt(&mut w, 3008.0, 3480.0, 30.0, cards, &[]);
+        assert_eq!(w.looted(), Some(6424.0));
+        assert!(w.rare() && w.not_looting(6488.0, 0.0), "die Karte nach langer Ruhe: hebt nur selten auf, das Inventar wird nicht voll");
+        // The item message of the same card a few seconds later changes nothing.
+        w.pickup(6430.0);
+        assert!(w.rare() && w.not_looting(6488.0, 0.0));
+        // Autohunt off for two minutes, then on again: the same autohunt, still rare.
+        w.reset();
+        hunt(&mut w, 6620.0, 5800.0, 30.0, cards, &[]);
+        assert!(w.rare() && w.looted() == Some(12364.0) && w.not_looting(12420.0, 0.0));
+        // Never before a kill: not hunting, nothing claimed.
+        let mut v = LootWatch::default();
+        hunt(&mut v, 0.0, 3000.0, 30.0, cards, &[]);
+        v.reset();
+        v.weight(3100.0, 770);
+        assert!(!v.not_looting(3100.0, 0.0));
+        // Two cards five minutes apart are pickups at a steady pace: it loots, measured again.
+        let mut s = LootWatch::default();
+        hunt(&mut s, 0.0, 3000.0, 30.0, |_| 770, &[3000.0]);
+        assert!(s.rare());
+        hunt(&mut s, 3008.0, 400.0, 30.0, |_| 770, &[3300.0]);
+        assert!(!s.rare() && !s.not_looting(3408.0, 0.0));
+    }
+
+    #[test]
     fn unknown_weight_keeps_quiet_and_looting_again_clears_at_once() {
         // The inventory closed for 5 minutes in between: the reads before say nothing.
         let mut w = LootWatch::default();
@@ -618,17 +733,22 @@ mod tests {
         assert!(v.not_looting(900.0, 0.0));
         v.kills(1000.0, 1);
         assert!(!v.not_looting(1030.0, 0.0), "letztes Gewicht vor über 2 Minuten");
-        // Looting switched on: the first rise ends it.
+        // Looting switched on: the first rise makes it one that loots now and then, pickups
+        // going on for more than a minute a looter again.
         let mut l = LootWatch::default();
         hunt(&mut l, 0.0, 900.0, 5.0, |_| 1500, &[]);
-        assert!(l.not_looting(900.0, 0.0));
+        assert!(l.not_looting(900.0, 0.0) && l.looted().is_none());
         l.weight(908.0, 1501);
-        assert!(!l.not_looting(908.0, 0.0));
-        // So does an item message, and autohunt going off.
+        assert!(l.not_looting(908.0, 0.0) && l.rare() && l.looted() == Some(908.0));
+        hunt(&mut l, 916.0, 64.0, 5.0, |t| 1501 + ((t - 908.0) / 16.0) as u32, &[]);
+        assert!(!l.not_looting(980.0, 0.0) && !l.rare());
+        // So does an item message; autohunt going off ends the claim.
         let mut m = LootWatch::default();
         hunt(&mut m, 0.0, 900.0, 5.0, |_| 1500, &[]);
         m.pickup(905.0);
-        assert!(!m.not_looting(905.0, 0.0));
+        assert!(m.rare() && m.looted() == Some(905.0));
+        hunt(&mut m, 908.0, 90.0, 5.0, |_| 1500, &(0..9).map(|k| 910.0 + k as f64 * 10.0).collect::<Vec<_>>());
+        assert!(!m.not_looting(998.0, 0.0) && !m.rare());
         let mut o = LootWatch::default();
         hunt(&mut o, 0.0, 900.0, 5.0, |_| 1500, &[]);
         o.reset();
@@ -695,8 +815,9 @@ mod tests {
     fn names_with_slips_of_the_ocr() {
         let mut p = Prices::embedded();
         // "rn" read for "m" (17916_panel.png).
-        // The NPC table spells this costume without brackets; the same item (the same key).
-        assert_eq!(p.game_item("[Costurne] Ternari Candy Hair").as_deref(), Some("Costume Temari Candy Hair"));
+        // The NPC table spells this costume without brackets; the same item (the same key), as
+        // the client spells it.
+        assert_eq!(p.game_item("[Costurne] Ternari Candy Hair").as_deref(), Some("[Costume] Temari Candy Hair"));
         // A thin letter lost: only the one item it gives, only for names of five letters and more.
         assert_eq!(p.game_item("Muffer"), None, "too far for the fuzzy match");
         assert_eq!(p.game_item_thin("Muffer").as_deref(), Some("Muffler"));
@@ -751,7 +872,8 @@ mod tests {
         // With the "h" read as "tl" the name is Helm of Faith's: Helm of Faith II, a letter off
         // with the look-alikes merged ("tl" for "I", "I" left over), is not the one.
         assert_eq!(p.lookup("Helm of Faittl (Summoner)").map(|x| x.0).as_deref(), Some("Helm of Faith (Summoner)"));
-        assert_eq!(p.game_item("Helm of Faittl (Summoner)").as_deref(), Some("Helm of Faith (Summoner)"));
+        // Only the NPC list has these helms: no item of the game's windows.
+        assert_eq!(p.game_item("Helm of Faittl (Summoner)"), None);
         // "rn" read for "m": Capricorn Diadem, not Capricon Diadem.
         assert_eq!(p.lookup("Capricom Diadem").map(|x| x.0).as_deref(), Some("Capricorn Diadem"));
     }
@@ -793,9 +915,9 @@ mod tests {
         assert_eq!(p.game_item_starting("★ Stiletto Forg").as_deref(), Some("★ Stiletto Forging Token"));
         assert_eq!(p.game_item_starting("Nordfeld Mant").as_deref(), Some("Nordfeld Mantle"));
         // 10001_panel.png: "Athletic Subjugation Team..." is the start of four items' names in
-        // the client, and of the NPC list's name of the boots.
+        // the client (the NPC list's "Subjugation Team's Boots" is none of the client's).
         assert_eq!(p.game_item_starting("Subjugation Team"), None);
-        assert_eq!(p.game_items_starting("Subjugation Team"), ["Subjugation Team Boots", "Subjugation Team's Armor", "Subjugation Team's Boots", "Subjugation Team's Ring", "Subjugation Team's Shoulder Belt"]);
+        assert_eq!(p.game_items_starting("Subjugation Team"), ["Subjugation Team Boots", "Subjugation Team's Armor", "Subjugation Team's Ring", "Subjugation Team's Shoulder Belt"]);
         assert!(p.client_item("+9 Subjugation Team's Armor") && p.client_item("Subjugation Team Boots") && !p.client_item("Subjugation Team's Boots"));
         assert_eq!(p.game_items_starting("Subjugation Team's Ar"), ["Subjugation Team's Armor"]);
         // The whole name, cut before its slots ("Subjugation Team's Armor [1]").
@@ -824,6 +946,68 @@ mod tests {
         // The other languages of the client: the plain weapon, not none of the two.
         for (n, en) in [("Kurzer Speer", "Short Spear"), ("Lance courte", "Short Spear"), ("Kısa Mızrak", "Short Spear"), ("Stilett", "Stiletto"), ("Estilete", "Stiletto")] {
             assert_eq!(p.foreign_item(n).as_deref(), Some(en), "{n}");
+        }
+    }
+
+    /// The client's Hunter’s Cape (patch of 29.10.2026, its apostrophe a typographic one) is
+    /// itself, read with any apostrophe or none; up to 1.3.274 the client's list here lacked it,
+    /// and the market took the NPC list's "Hunter's Cap", a letter off, which Ragnarok Zero does
+    /// not have. A name only that list has is no item of the market now; the loot keeps the list.
+    #[test]
+    fn items_of_the_client_only_never_one_of_the_npc_list_alone() {
+        let mut p = Prices::embedded();
+        for read in ["Hunter’s Cape", "Hunter's Cape", "Hunters Cape", "Hunter`s Cape", "Hunter's Cap"] {
+            assert_eq!(p.game_item(read).as_deref(), Some("Hunter’s Cape"), "{read}");
+        }
+        assert_eq!(p.exact_game_item("Hunter's Cape").as_deref(), Some("Hunter’s Cape"));
+        assert_eq!(p.exact_game_item("Hunter's Cap"), None, "no item of the game");
+        assert_eq!(p.game_item("General's Cape").as_deref(), Some("General’s Cape"));
+        assert_eq!(p.items_cut_from("Hunter’s Ca"), ["Hunter’s Cape"]);
+        assert!(p.client_item("+7 Hunter's Cape") && !p.client_item("Hunter's Cap"));
+        assert!(p.lookup("Hunter's Cap").is_some(), "the loot's list");
+        // Every name the market takes is the client's: also for a slip close to one only the NPC
+        // list has ("Mystery Wing", "Elemental Converter").
+        for read in ["Mystery Wing", "Mystery Wlng", "Elemental Converter", "Concentration I", "Failed Engine"] {
+            assert!(p.game_item(read).is_none_or(|n| p.client_item(&n)), "{read}");
+            assert_eq!(p.exact_game_item(read), None, "{read}");
+        }
+        // New items of the patches up to 06.11.2026 are themselves, not the older ones beside them.
+        for n in ["Budget Pack II", "Mid Powder", "[Event] CM Reward Box II", "Fashion Connoisseur Pack II", "[Costume] Ghost Bat"] {
+            assert_eq!(p.game_item(n).as_deref(), Some(n));
+        }
+        assert_eq!(p.game_item("Costume Ghost Bat").as_deref(), Some("[Costume] Ghost Bat"));
+    }
+
+    /// The market names an item as the game's windows show it, not as the NPC price table from
+    /// rAthena spells it: up to 1.3.234 the Exchange Stones of the Costume Enchant Master went in
+    /// as "VIT Exchange Stone(Lower)" (97 offers on 22.10.2026), costumes as "Costume Pig Nose".
+    /// The loot keeps the table's names, which its values go by.
+    #[test]
+    fn market_names_as_the_client_spells_them() {
+        let mut p = Prices::embedded();
+        for (read, game) in [
+            ("VIT Exchange Stone(Lower)", "VIT Exchange Stone (Lower)"),
+            ("VIT Exchange Stone (Lower)", "VIT Exchange Stone (Lower)"),
+            ("DEX Exchange Stone(Middle)", "DEX Exchange Stone (Middle)"),
+            ("Costume Pig Nose", "[Costume] Pig Nose"),
+            ("[Costume] Pig Nose", "[Costume] Pig Nose"),
+            ("Tri Joint Card", "Tri-Joint Card"),
+            ("Def Stone(Middle)", "DEF Stone (Middle)"),
+        ] {
+            assert_eq!(p.game_item(read).as_deref(), Some(game), "{read}");
+            assert_eq!(p.exact_game_item(read).as_deref(), Some(game), "{read}");
+        }
+        // An OCR slip in it, a thin letter lost.
+        assert_eq!(p.game_item("VIT Exchange Stone(Lowor)").as_deref(), Some("VIT Exchange Stone (Lower)"));
+        assert_eq!(p.game_item_thin("Tr-Joint Card").as_deref(), Some("Tri-Joint Card"));
+        assert_eq!(p.lookup("Tri-Joint Card").map(|x| x.0).as_deref(), Some("Tri Joint Card"), "the loot's name");
+        // Every name of the table is the client's where the client has one with its letters.
+        for name in TABLE.lines().filter_map(|l| l.split_once('\t')).map(|(n, _)| n) {
+            let g = as_in_game(name);
+            assert_eq!(key(&g), key(name), "{name}");
+            if game_names().contains_key(&key(name)) && !signed(game_names()[&key(name)]) {
+                assert!(GAME_ITEMS.lines().any(|l| l.trim() == g), "{name} -> {g}");
+            }
         }
     }
 

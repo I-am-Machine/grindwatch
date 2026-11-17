@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
 
 const MAP: &str = include_str!("../assets/roz_item_icons.tsv");
 /// "data\texture\유저인터페이스\item\" as the GRF stores it (cp949, lower case).
@@ -47,11 +48,20 @@ struct Entry {
 /// The pictures of one `data.grf` (item icons, minimaps) and the alias table: their entries, by
 /// lower-case file name.
 pub struct Grf {
-    file: std::fs::File,
+    path: PathBuf,
+    /// Open from the table's read until `close` (opened again by the next read).
+    file: Option<std::fs::File>,
+    /// Size and change time of the file this table is of: the game's patcher writes into it.
+    stamp: Option<(u64, SystemTime)>,
     entries: HashMap<Vec<u8>, Entry>,
 }
 
 const HEADER: u64 = 46;
+
+fn stamp(path: &Path) -> Option<(u64, SystemTime)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
 
 fn u32_at(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
@@ -77,6 +87,7 @@ impl Grf {
     /// Reads the file table and keeps the packed files whose lower-case name `keep` takes (the
     /// monster sprites for `sprite`).
     pub fn open_where(path: &Path, keep: &dyn Fn(&[u8]) -> bool) -> Option<Grf> {
+        let stamp = stamp(path);
         let mut file = std::fs::File::open(path).ok()?;
         let mut head = [0u8; HEADER as usize];
         file.read_exact(&mut head).ok()?;
@@ -119,7 +130,28 @@ impl Grf {
                 entries.insert(lower, entry);
             }
         }
-        Some(Grf { file, entries })
+        Some(Grf { path: path.to_path_buf(), file: Some(file), stamp, entries })
+    }
+
+    /// Lets go of the file. The game's patcher writes into data.grf only while no other program
+    /// has it open (it says "failed to write" otherwise), so a GRF kept for later reads closes it
+    /// after each (`Store`).
+    pub fn close(&mut self) {
+        self.file = None;
+    }
+
+    /// Opens the file again after `close`; false while that fails (the patcher holds it).
+    pub fn reopen(&mut self) -> bool {
+        if self.file.is_none() {
+            self.file = std::fs::File::open(&self.path).ok();
+        }
+        self.file.is_some()
+    }
+
+    /// Whether the file is still the one this table was read from: after a patch its packed
+    /// files lie elsewhere. Without a stamp from the table's read nothing tells.
+    pub fn current(&self) -> bool {
+        self.stamp.is_none() || stamp(&self.path) == self.stamp
     }
 
     /// The file `name` (lower case, as `ICON_DIR` + resource + ".bmp"), unscrambled and unpacked.
@@ -128,9 +160,13 @@ impl Grf {
         if e.aligned > 16 << 20 || e.size > 16 << 20 {
             return None;
         }
-        self.file.seek(SeekFrom::Start(HEADER + e.offset)).ok()?;
+        if !self.reopen() {
+            return None;
+        }
+        let file = self.file.as_mut()?;
+        file.seek(SeekFrom::Start(HEADER + e.offset)).ok()?;
         let mut raw = vec![0u8; e.aligned as usize];
-        self.file.read_exact(&mut raw).ok()?;
+        file.read_exact(&mut raw).ok()?;
         des::decode(&mut raw, e.flags, e.packed);
         inflate(raw.get(..e.packed as usize)?, e.size as usize)
     }
@@ -383,6 +419,9 @@ fn key(item: &str) -> String {
     crate::market::split_refine(item).1.trim().to_lowercase()
 }
 
+/// How long icons wait while the game's patcher holds data.grf (it writes into it).
+const HELD_RETRY: Duration = Duration::from_secs(10);
+
 struct Store {
     /// The GRF tried (None: none found yet), and the folder a game window runs from.
     grf: Option<Option<Grf>>,
@@ -390,11 +429,63 @@ struct Store {
     icons: HashMap<String, Option<Arc<Icon>>>,
     wanted: Vec<String>,
     busy: bool,
+    /// The GRF's file could not be opened (the patcher holds it): nothing is read before this.
+    held_until: Option<Instant>,
 }
 
 fn store() -> &'static Mutex<Store> {
     static STORE: OnceLock<Mutex<Store>> = OnceLock::new();
-    STORE.get_or_init(|| Mutex::new(Store { grf: None, game_dir: None, icons: HashMap::new(), wanted: Vec::new(), busy: false }))
+    STORE.get_or_init(|| Mutex::new(Store { grf: None, game_dir: None, icons: HashMap::new(), wanted: Vec::new(), busy: false, held_until: None }))
+}
+
+/// The client's GRF, its table read (a moment for a big GRF, so outside the lock): `Ok(None)`
+/// without one on this PC, `Err` while its file is there but can't be opened (the patcher holds
+/// it while it writes into it).
+fn open_grf(game_dir: Option<&Path>) -> Result<Option<Grf>, ()> {
+    let Some(path) = grf_path(game_dir) else { return Ok(None) };
+    if std::fs::File::open(&path).is_err() {
+        return Err(());
+    }
+    Ok(Grf::open(&path))
+}
+
+impl Store {
+    fn held(&self) -> bool {
+        self.held_until.is_some_and(|t| Instant::now() < t)
+    }
+
+    /// Forgets a GRF the patcher has changed since its table was read: the table is read again,
+    /// and icons the old one did not have are looked for again.
+    fn drop_patched(&mut self) {
+        if matches!(&self.grf, Some(Some(g)) if !g.current()) {
+            self.grf = None;
+            self.icons.retain(|_, icon| icon.is_some());
+        }
+    }
+
+    /// Takes the GRF opened outside the lock (`open_grf`) unless another thread was quicker.
+    fn take(&mut self, opened: Option<Result<Option<Grf>, ()>>) {
+        match opened {
+            Some(Ok(g)) if self.grf.is_none() => self.grf = Some(g),
+            Some(Err(())) => self.held_until = Some(Instant::now() + HELD_RETRY),
+            _ => {}
+        }
+    }
+
+    /// Reads the icons of `keys` and closes the file again. Without a GRF nothing is cached (a
+    /// game folder found later still gives the icon), nor while the file can't be opened.
+    fn read(&mut self, keys: Vec<String>) {
+        let Some(Some(g)) = &mut self.grf else { return };
+        if !g.reopen() {
+            self.held_until = Some(Instant::now() + HELD_RETRY);
+            return;
+        }
+        for k in keys {
+            let icon = resources().get(&k).and_then(|res| g.icon(res)).map(Arc::new);
+            self.icons.insert(k, icon);
+        }
+        g.close();
+    }
 }
 
 /// The folder of the game client (from a game window's program), where `data.grf` lies.
@@ -481,8 +572,9 @@ pub fn get(item: &str) -> Option<Arc<Icon>> {
     if let Some(found) = s.icons.get(&k) {
         return found.clone();
     }
-    // No game found on this PC: nothing to read until a game window shows where it is.
-    if matches!(s.grf, Some(None)) {
+    // No game found on this PC: nothing to read until a game window shows where it is (nor
+    // while the patcher holds the file).
+    if matches!(s.grf, Some(None)) || s.held() {
         return None;
     }
     if !s.wanted.contains(&k) {
@@ -501,33 +593,26 @@ pub fn get(item: &str) -> Option<Arc<Icon>> {
 /// without a known icon.
 pub fn get_now(item: &str) -> Option<Arc<Icon>> {
     let k = key(item);
-    let res = *resources().get(&k)?;
+    if !resources().contains_key(&k) {
+        return None;
+    }
     let (game_dir, open) = {
-        let s = store().lock().unwrap_or_else(|e| e.into_inner());
+        let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
         if let Some(found) = s.icons.get(&k) {
             return found.clone();
         }
-        if matches!(s.grf, Some(None)) {
+        if matches!(s.grf, Some(None)) || s.held() {
             return None;
         }
+        s.drop_patched();
         (s.game_dir.clone(), s.grf.is_none())
     };
     // The table is read outside the lock, as in `load_wanted`.
-    let opened = if open { Some(grf_path(game_dir.as_deref()).and_then(|p| Grf::open(&p))) } else { None };
+    let opened = if open { Some(open_grf(game_dir.as_deref())) } else { None };
     let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(g) = opened {
-        if s.grf.is_none() {
-            s.grf = Some(g);
-        }
-    }
-    let icon = match &mut s.grf {
-        Some(Some(g)) => g.icon(res).map(Arc::new),
-        _ => None,
-    };
-    if icon.is_some() || matches!(s.grf, Some(Some(_))) {
-        s.icons.insert(k, icon.clone());
-    }
-    icon
+    s.take(opened);
+    s.read(vec![k.clone()]);
+    s.icons.get(&k).cloned().flatten()
 }
 
 /// A colour channel as the client draws its textures on the screen: in 16-bit colour, 5 bits a
@@ -547,28 +632,19 @@ fn load_wanted() {
     loop {
         let (names, grf_tried, game_dir) = {
             let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
-            if s.wanted.is_empty() {
+            if s.wanted.is_empty() || s.held() {
                 s.busy = false;
+                s.wanted.clear();
                 return;
             }
+            s.drop_patched();
             (std::mem::take(&mut s.wanted), s.grf.is_some(), s.game_dir.clone())
         };
         // The table is read once, outside the lock (a moment for a big GRF).
-        let opened = if grf_tried { None } else { Some(grf_path(game_dir.as_deref()).and_then(|p| Grf::open(&p))) };
+        let opened = if grf_tried { None } else { Some(open_grf(game_dir.as_deref())) };
         let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(g) = opened {
-            s.grf = Some(g);
-        }
-        for k in names {
-            let icon = match (&mut s.grf, resources().get(&k)) {
-                (Some(Some(g)), Some(res)) => g.icon(res).map(Arc::new),
-                _ => None,
-            };
-            // Without a GRF nothing is cached: a game folder found later still gives the icon.
-            if icon.is_some() || matches!(s.grf, Some(Some(_))) {
-                s.icons.insert(k, icon);
-            }
-        }
+        s.take(opened);
+        s.read(names);
         if matches!(s.grf, Some(None)) {
             s.busy = false;
             s.wanted.clear();
@@ -581,9 +657,8 @@ fn load_wanted() {
 mod tests {
     use super::*;
 
-    #[test]
-    fn bitmaps_of_the_client() {
-        // A 2x2 24-bit bitmap, bottom-up: magenta and red below, green and blue above.
+    /// A 2x2 24-bit bitmap, bottom-up: magenta and red below, green and blue above.
+    fn two_by_two() -> Vec<u8> {
         let mut b = Vec::new();
         b.extend_from_slice(b"BM");
         b.extend_from_slice(&(54u32 + 16).to_le_bytes());
@@ -597,7 +672,12 @@ mod tests {
         b.extend_from_slice(&[0; 24]);
         b.extend_from_slice(&[255, 0, 255, 0, 0, 255, 0, 0]);
         b.extend_from_slice(&[0, 255, 0, 255, 0, 0, 0, 0]);
-        let icon = bmp(&b).unwrap();
+        b
+    }
+
+    #[test]
+    fn bitmaps_of_the_client() {
+        let icon = bmp(&two_by_two()).unwrap();
         assert_eq!((icon.w, icon.h), (2, 2));
         assert_eq!(&icon.rgba[0..4], &[0, 255, 0, 255]);
         assert_eq!(&icon.rgba[4..8], &[0, 0, 255, 255]);
@@ -644,5 +724,74 @@ mod tests {
             ok += 1;
         }
         assert!(ok > 3000, "{}", ok);
+    }
+
+    /// A GRF as the client's (version 0x200), with the icons of these items, unscrambled.
+    fn small_grf(path: &Path, items: &[&str]) {
+        use std::io::Write;
+        let (mut data, mut table) = (Vec::new(), Vec::new());
+        for item in items {
+            let mut packed = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+            packed.write_all(&two_by_two()).unwrap();
+            let packed = packed.finish().unwrap();
+            table.extend_from_slice(ICON_DIR);
+            table.extend(hex(resources()[*item]).unwrap());
+            table.extend_from_slice(b".bmp\0");
+            for n in [packed.len(), packed.len(), two_by_two().len()] {
+                table.extend_from_slice(&(n as u32).to_le_bytes());
+            }
+            table.push(1);
+            table.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            data.extend(packed);
+        }
+        let mut packed_table = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        packed_table.write_all(&table).unwrap();
+        let packed_table = packed_table.finish().unwrap();
+        let mut head = b"Master of Magic".to_vec();
+        head.resize(30, 0);
+        head.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        head.extend_from_slice(&[0; 8]);
+        head.extend_from_slice(&0x200u32.to_le_bytes());
+        let mut file = head;
+        file.extend(data);
+        file.extend_from_slice(&(packed_table.len() as u32).to_le_bytes());
+        file.extend_from_slice(&(table.len() as u32).to_le_bytes());
+        file.extend(packed_table);
+        std::fs::write(path, file).unwrap();
+    }
+
+    /// The game's patcher opens data.grf for itself alone, which fails ("failed to write") while
+    /// another program has it open. Until 1.3.255 the icons kept it open as long as the tracker
+    /// ran: now the file is open only during a read, read again a moment after the patcher held
+    /// it, and a patched file's table is read anew.
+    #[cfg(windows)]
+    #[test]
+    fn data_grf_is_left_free_for_the_patcher() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let patcher = |path: &Path| std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(path);
+        let dir = std::env::temp_dir().join(format!("grindwatch_grf_patch_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("data.grf");
+        small_grf(&path, &["jellopy"]);
+        let mut s = Store { grf: Some(Grf::open(&path)), game_dir: None, icons: HashMap::new(), wanted: Vec::new(), busy: false, held_until: None };
+        assert!(patcher(&path).is_err(), "the table's read holds the file");
+        s.read(vec!["jellopy".into()]);
+        assert_eq!(s.icons["jellopy"].as_ref().map(|i| (i.w, i.h)), Some((2, 2)));
+        let held = patcher(&path).expect("free after the read");
+        // While the patcher writes, nothing is read nor cached, and the icons wait a moment.
+        s.read(vec!["gakkung bow".into()]);
+        assert!(!s.icons.contains_key("gakkung bow") && s.held());
+        drop(held);
+        // The patch brings the bow's icon: the old table is let go, so is the bow's empty answer.
+        s.read(vec!["gakkung bow".into()]);
+        assert_eq!(s.icons["gakkung bow"], None);
+        small_grf(&path, &["jellopy", "gakkung bow"]);
+        s.drop_patched();
+        assert!(s.grf.is_none() && !s.icons.contains_key("gakkung bow") && s.icons["jellopy"].is_some());
+        s.take(Some(Ok(Grf::open(&path))));
+        s.read(vec!["gakkung bow".into()]);
+        assert_eq!(s.icons["gakkung bow"].as_ref().map(|i| (i.w, i.h)), Some((2, 2)));
+        assert!(patcher(&path).is_ok(), "free again");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

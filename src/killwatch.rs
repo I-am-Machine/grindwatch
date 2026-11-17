@@ -14,9 +14,17 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Time between two looks at a client: fast while monster bars are around (a monster's filled
-/// bar shows for 0.3 s at least), slower when nothing is being fought.
-const FAST: Duration = Duration::from_millis(120);
-const SLOW: Duration = Duration::from_millis(300);
+/// bar shows for 0.3 s at least), slower when nothing is being fought. Up to 1.3.273 120 and
+/// 300 ms: every look copies the whole game window off the graphics card (with 9 clients about
+/// 2,100 a minute, the most pictures the tracker took). About half as many count the same kills: the
+/// four recordings of 4 to 10 clients (3 minutes each, 503 kills) replayed at these gaps
+/// (`killreplay::resample`) counted 502, per recording 0, -2, 0 and +1; at 250 ms and 1 s 479.
+const FAST: Duration = Duration::from_millis(240);
+const SLOW: Duration = Duration::from_millis(400);
+/// ... and on a client that can see no monster (in a town, out of the game, on a loading screen;
+/// `KillShared::calm`): only for whether its picture still moves (a vending shop's lost
+/// connection, see `Engine::watched_still`, counts after 20 s).
+const CALM: Duration = Duration::from_secs(3);
 /// Seconds after the last bar during which a client is looked at fast.
 const BUSY_SECS: f64 = 3.0;
 /// Part of the window that is scanned, centred on the character: the monsters it fights are
@@ -33,7 +41,7 @@ const DYING: f32 = 0.02;
 const DEATHS_KEPT: usize = 64;
 
 /// What the kill thread sees on one client window.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct WinKills {
     /// Monsters hit so far (each counted once).
     pub total: u64,
@@ -46,6 +54,12 @@ pub struct WinKills {
     /// Since when the picture has not changed at all: a frozen client hangs or shows "connection
     /// lost", a live one may stand still where nothing moves.
     pub still_since: Option<Instant>,
+    /// Looks at the window so far, since when, and how long one took of late (milliseconds, the
+    /// grab and the bar search): a bar shows for 0.3 s at least, so a window looked at more
+    /// rarely loses kills (the diagnostic sheet tells it).
+    pub looks: u64,
+    pub first_look: Option<Instant>,
+    pub look_ms: f32,
 }
 
 /// Debug recording, started with `debug/killprobe.flag`.
@@ -105,6 +119,9 @@ impl Deaths {
 pub struct KillShared {
     pub wins: HashMap<isize, WinKills>,
     pub probe: Option<Probe>,
+    /// Windows whose character can see no monster now (set by the engine): looked at every
+    /// `CALM` only.
+    pub calm: std::collections::HashSet<isize>,
 }
 
 pub fn append(file: &str, line: &str) {
@@ -197,7 +214,10 @@ fn run(shared: Arc<Mutex<KillShared>>, mut grabber: Grabber, stop: Arc<AtomicBoo
             shared.lock().unwrap().wins.retain(|id, _| wins.iter().any(|w| w.id == *id));
             next_enum = round + Duration::from_secs(2);
         }
-        let probe = shared.lock().unwrap().probe.clone().filter(|p| p.active(round));
+        let (probe, calm) = {
+            let s = shared.lock().unwrap();
+            (s.probe.clone().filter(|p| p.active(round)), s.calm.clone())
+        };
         let only = probe.as_ref().and_then(|p| p.fast);
         for w in wins.iter().filter(|w| !w.minimized && only.map_or(true, |id| id == w.id)) {
             let _client = crate::perf::client(w.id);
@@ -245,7 +265,14 @@ fn run(shared: Arc<Mutex<KillShared>>, mut grabber: Grabber, stop: Arc<AtomicBoo
             let tracker = trackers.entry(w.id).or_default();
             let born = tracker.update(t, &bars);
             let died = deaths.entry(w.id).or_default().update(&tracker.tracks);
-            due.insert(w.id, g0 + if tracker.busy(t, BUSY_SECS) { FAST } else { SLOW });
+            let gap = if tracker.busy(t, BUSY_SECS) {
+                FAST
+            } else if calm.contains(&w.id) {
+                CALM
+            } else {
+                SLOW
+            };
+            due.insert(w.id, g0 + gap);
             let recent = covers.entry(w.id).or_default();
             recent.push_back(cover);
             while recent.len() > COVER_LOOKS {
@@ -256,7 +283,11 @@ fn run(shared: Arc<Mutex<KillShared>>, mut grabber: Grabber, stop: Arc<AtomicBoo
             let cover_now = sorted[sorted.len() / 2];
             {
                 let mut s = shared.lock().unwrap();
-                let wk = s.wins.entry(w.id).or_insert_with(|| WinKills { total: 0, died: 0, visible: 0, cover: 0.0, still_since: None });
+                let wk = s.wins.entry(w.id).or_default();
+                let ms = (g1 - g0).as_secs_f32() * 1000.0;
+                wk.look_ms = if wk.looks == 0 { ms } else { wk.look_ms * 0.9 + ms * 0.1 };
+                wk.looks += 1;
+                wk.first_look.get_or_insert(g0);
                 // A foreign look is no picture of the game to compare the next one with.
                 let last = if foreign { looks.remove(&w.id) } else { looks.insert(w.id, look) };
                 wk.still_since = still_after(wk.still_since, last, look, foreign, g0);
@@ -344,7 +375,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let probe = |start: Instant| Probe { start, until: start + Duration::from_secs(180), frames: None, full: true, fast: None };
         let (first, second) = (Instant::now(), Instant::now() + Duration::from_secs(19));
-        let shared = Mutex::new(KillShared { wins: HashMap::new(), probe: Some(probe(first)) });
+        let shared = Mutex::new(KillShared { wins: HashMap::new(), probe: Some(probe(first)), calm: Default::default() });
         let img = Rgba::new(4, 3);
         write_frame(&shared, first, &dir.join("f0011_18632.png"), &img);
         assert!(dir.join("f0011_18632.png").exists(), "ein Bild der laufenden Aufnahme");

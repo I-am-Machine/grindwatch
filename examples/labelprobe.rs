@@ -7,6 +7,7 @@
 //! Cave 1F and 2F put in, cut as the client cuts them ("Nordfeld-Höhle 1....", "Nordfeld-Höhle
 //! 1. ..."), in the yellow and shadow of the client: what a German client's box shows, which no
 //! picture of the author's clients does.
+#![cfg_attr(not(windows), allow(dead_code, unused_imports))]
 use grindwatch::hud::{clean_map_name, map_label_box, read_map_label};
 use grindwatch::imageops::{load_png_rgba, prepare_for_ocr_ex, Rgba};
 use grindwatch::mapnames::canonical;
@@ -17,6 +18,7 @@ use std::path::Path;
 const YELLOW: [u8; 4] = [255, 239, 57, 255];
 const SHADOW: [u8; 4] = [0, 0, 0, 255];
 
+#[cfg(windows)]
 fn ocr_read(ocr: &mut grindwatch::win::ocr::WinOcr, crop: &Rgba, scale: u32) -> (String, Option<String>, Option<String>) {
     let (g, _) = prepare_for_ocr_ex(crop, scale, true, ocr.max_dim, None);
     let text = ocr.recognize_lines(&g).map(|l| l.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" ")).unwrap_or_default();
@@ -69,6 +71,7 @@ fn painted(area: &Rgba, text: &str, top: i32) -> Rgba {
     img
 }
 
+#[cfg(windows)]
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let german = args.first().is_some_and(|a| a == "--german");
@@ -143,3 +146,6 @@ fn main() {
         println!("{n:6}  {k}");
     }
 }
+
+#[cfg(not(windows))]
+fn main() {}

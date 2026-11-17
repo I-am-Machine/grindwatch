@@ -146,13 +146,13 @@ fn npc_differs(zeny: f64, npc: f64) -> bool {
     (zeny - npc).abs() > 0.005 * npc.max(1.0)
 }
 
-/// What the diagnostic reports send, on hover of their switch.
+/// What the diagnostic reports send, and when, on hover of their switch.
 fn diagnostics_note() -> &'static str {
-    tr!("Hilft, Fehler des Trackers zu finden. Gesendet werden an den Marktserver: Bilder des Spielfensters, wenn der Tracker es falsch zu lesen scheint, und einmal am Tag eins pro Char; die Protokolle des Trackers; Meldungen zu Namen, Maps, Beute und Shops, die er nicht lesen kann, mit Ausschnitten des Spielbilds; die Aufnahmen des Markt-Lesens. Darauf ist zu sehen, was das Spiel zeigt, auch Namen anderer Spieler und der Chat. Das sieht nur der Betreiber des Marktservers, andere Spieler nie, und kein Bild, solange ein anderes Fenster vor dem Spiel liegt. Aus: nichts davon wird gemacht oder gesendet. Die Preise aus Shops gehen weiter, die Map-Werte, solange sie geteilt werden.")
+    tr!("Hilft, Fehler des Trackers zu finden. Normalerweise bleibt das alles auf deinem PC (nur die letzten Bilder und Meldungen werden aufgehoben). Erst wenn der Betreiber des Marktservers mit dir einen Fehler sucht und dafür deinen Tracker anfragt, gehen bis zum Ende der Suche an den Marktserver: Bilder des Spielfensters, wenn der Tracker es falsch zu lesen scheint, und eins pro Char am Tag; die Protokolle des Trackers; Meldungen zu Namen, Maps, Beute und Shops, die er nicht lesen kann, mit Ausschnitten des Spielbilds; die Aufnahmen des Markt-Lesens. Darauf ist zu sehen, was das Spiel zeigt, auch Namen anderer Spieler und der Chat. Das sieht nur der Betreiber des Marktservers, andere Spieler nie, und kein Bild, solange ein anderes Fenster vor dem Spiel liegt. Aus: nichts davon wird gemacht oder gesendet, auch nicht auf Anfrage. Die Preise aus Shops gehen immer, die Map-Werte, solange sie geteilt werden.")
 }
 
 fn maps_note() -> &'static str {
-    tr!("Gesendet wird pro Char und Map: die Map, was aufgehoben wurde (Items und Menge), Gewicht, Base-EXP und Kills mit der jeweils gemessenen Zeit, das Base-Level, die Klasse (aus dem Charakterfenster), ob er in einer Party war, und die Uhrzeit. Kein Charname: ein Char ist nur eine Zufallskennung, die ohne deinen PC keinem Namen zuzuordnen ist.")
+    tr!("Gesendet wird pro Char und Map: die Map, was aufgehoben wurde (Items und Menge), Gewicht, Base-EXP und Kills mit der jeweils gemessenen Zeit, das Base-Level, die Klasse (aus dem Charakterfenster), ob er in einer Party war, und die Uhrzeit. Dazu für die EXP-Tabelle Strecken des EXP-Balkens: das Level, von welchem bis zu welchem Pixel der Balken lief und wie viel Base-EXP der Kampflog dazwischen zeigte. Kein Charname: ein Char ist nur eine Zufallskennung, die ohne deinen PC keinem Namen zuzuordnen ist.")
 }
 
 #[derive(Default)]
@@ -521,7 +521,7 @@ fn shows_pos(o: &Offer) -> bool {
 }
 
 /// The game's command that guides a character to where an offer's store was opened ("/navi
-/// prt_mk 152/87"), where [`offer_place`] names that place and the game's navigation knows the
+/// prt_mk_g1 152/87"), where [`offer_place`] names that place and the game's navigation knows the
 /// map (`mapnames::navi_command`).
 fn offer_navi(o: &Offer) -> Option<String> {
     let (x, y) = o.pos.filter(|_| shows_pos(o))?;
@@ -1454,7 +1454,8 @@ impl App {
     }
 
     /// The switch for the diagnostic reports, in the footer beside "Auto-Update": on unless the
-    /// player turns it off (`MarketConfig::diagnostics`).
+    /// player turns it off (`MarketConfig::diagnostics`); beside it, while the market server asks
+    /// this tracker for them (`debugreq`), that a search for a fault runs.
     pub(super) fn diagnostics_toggle(&mut self, ui: &mut egui::Ui) {
         let mut on = market::diagnostics();
         let toggle = egui::Checkbox::new(&mut on, RichText::new(tr!("Diagnose")).font(reg(11.5)).color(MUTED));
@@ -1463,6 +1464,10 @@ impl App {
                 cfg.diagnostics = on;
                 market::set_config(cfg);
             }
+        }
+        if market::debug_sending() {
+            ui.label(RichText::new(tr!("Fehlersuche läuft")).font(reg(11.5)).color(WARN))
+                .on_hover_text(tr!("Der Betreiber des Marktservers sucht gerade mit dir einen Fehler: Bis zum Ende der Suche gehen die Diagnose-Daten an den Marktserver."));
         }
     }
 
@@ -3274,7 +3279,7 @@ mod tests {
         let path = std::path::PathBuf::from(path);
         grindwatch::imageops::save_png_rgba(&path, &img).unwrap();
         // The /navi command of the open piece just copied: "kopiert" in its row and its card.
-        m.navi_copied = Some(("/navi prt_mk 152/87".into(), Instant::now()));
+        m.navi_copied = Some(("/navi prt_mk_g1 152/87".into(), Instant::now()));
         m.icons.clear();
         let img = draw_offscreen(560.0, 4, |ui| m.market_detail(ui, &st, &market::Pick::item(RING)));
         grindwatch::imageops::save_png_rgba(&path.with_extension("navi.png"), &img).unwrap();
@@ -3617,7 +3622,7 @@ mod tests {
         let o = Offer { map: "prontera market street".into(), ..offer("Seller_1", 850_000, &[], 10) };
         assert_eq!(offer_navi(&o), None);
         let at = Offer { pos: Some((152, 87)), ..o.clone() };
-        assert_eq!(offer_navi(&at).as_deref(), Some("/navi prt_mk 152/87"));
+        assert_eq!(offer_navi(&at).as_deref(), Some("/navi prt_mk_g1 152/87"));
         // A hit of the Shop Search: its store stands elsewhere.
         assert_eq!(offer_navi(&Offer { source: market::SEARCH.into(), ..at.clone() }), None);
         assert_eq!(offer_navi(&Offer { map: String::new(), ..at.clone() }), None);
@@ -3626,11 +3631,11 @@ mod tests {
         assert_eq!(offer_navi(&Offer { map: "Prontera Field (prt_fild08)".into(), ..at.clone() }).as_deref(), Some("/navi prt_fild08 152/87"));
         // "kopiert" for the command copied, a while.
         let mut m = MarketUi::default();
-        assert!(!m.navi_just_copied("/navi prt_mk 152/87"));
-        m.navi_copied = Some(("/navi prt_mk 152/87".into(), Instant::now()));
-        assert!(m.navi_just_copied("/navi prt_mk 152/87") && !m.navi_just_copied("/navi prt_mk 150/90"));
-        m.navi_copied = Some(("/navi prt_mk 152/87".into(), Instant::now() - NAVI_COPIED_FOR));
-        assert!(!m.navi_just_copied("/navi prt_mk 152/87"));
+        assert!(!m.navi_just_copied("/navi prt_mk_g1 152/87"));
+        m.navi_copied = Some(("/navi prt_mk_g1 152/87".into(), Instant::now()));
+        assert!(m.navi_just_copied("/navi prt_mk_g1 152/87") && !m.navi_just_copied("/navi prt_mk_g1 150/90"));
+        m.navi_copied = Some(("/navi prt_mk_g1 152/87".into(), Instant::now() - NAVI_COPIED_FOR));
+        assert!(!m.navi_just_copied("/navi prt_mk_g1 152/87"));
     }
 
     /// The item's data lines of a description ("Type : Accessory") go into the table, with the
@@ -3746,21 +3751,52 @@ mod tests {
     #[test]
     fn map_total_line_draws() {
         use crate::engine::{CharView, StayView};
-        let stay = StayView { map: "Payon Cave 1F".into(), since: "14:05".into(), kills: 1234, kill_secs: 3600.0, zeny: 1_234_567, zeny_secs: 3500.0, away: None };
+        use grindwatch::config::MapTotalShow;
+        let items = vec![("Jellopy".to_string(), 300), ("Witch Starsand".to_string(), 57)];
+        let stay = StayView { map: "Payon Cave 1F".into(), since: "14:05".into(), kills: 1234, kill_secs: 3600.0, zeny: 1_234_567, zeny_secs: 3600.0, items, away: None };
         let here = CharView { name: "Sinx".into(), map: Some("Payon Cave 1F".into()), kills: Some(80), stay: Some(stay.clone()), ..Default::default() };
-        let away = CharView { map: Some("Payon".into()), stay: Some(StayView { away: Some(200.0), ..stay }), ..here.clone() };
+        let away = CharView { map: Some("Payon".into()), stay: Some(StayView { away: Some(200.0), ..stay.clone() }), ..here.clone() };
         let none = CharView { stay: None, ..here.clone() };
+        let plain = MapTotalShow::default();
+        let starsand = MapTotalShow { kills: false, zeny: true, items: vec!["Witch Starsand".into()] };
         let img = draw_offscreen(420.0, 3, |ui| {
-            super::super::stay_line(ui, &here);
-            super::super::stay_line(ui, &away);
+            super::super::stay_line(ui, &here, &plain);
+            super::super::stay_line(ui, &away, &plain);
+            super::super::stay_line(ui, &here, &starsand);
         });
         if let Some(path) = std::env::var_os("GRINDWATCH_UI_SHOT") {
             grindwatch::imageops::save_png_rgba(&std::path::PathBuf::from(path).with_extension("mapgesamt.png"), &img).unwrap();
         }
-        let empty = draw_offscreen(420.0, 3, |ui| super::super::stay_line(ui, &none));
-        assert!(img.h >= empty.h + 20, "{} {}", img.h, empty.h);
-        let tip = super::super::stay_tip(&away, away.stay.as_ref().unwrap());
+        let empty = draw_offscreen(420.0, 3, |ui| {
+            super::super::stay_line(ui, &none, &plain);
+        });
+        assert!(img.h >= empty.h + 30, "{} {}", img.h, empty.h);
+        let tip = super::super::stay_tip(&away, away.stay.as_ref().unwrap(), &plain);
         assert!(tip.starts_with("Auf Payon Cave 1F seit 14:05 Uhr") && tip.contains("Gerade auf Payon (seit 3 min weg)") && tip.contains("in 7 min neu"), "{tip}");
+        // What shows follows the choice: plain = kills and Zeny; the Starsand choice = Zeny and the
+        // item's amount with its rate (57 in one hour of farm time), not the kills.
+        let texts = |show: &MapTotalShow| super::super::stay_parts(&here, &stay, show).into_iter().map(|(a, r)| format!("{a} {}", r.unwrap_or_default())).collect::<Vec<_>>();
+        assert_eq!(texts(&plain), ["1.234 Kills 1.234/h", "1,23 Mio z 1,2M/h"]);
+        assert_eq!(texts(&starsand), ["1,23 Mio z 1,2M/h", "57 Witch Starsand 57/h"]);
+        // An item chosen on another map shows 0 here; a rare one keeps a decimal per hour.
+        let other = MapTotalShow { kills: false, zeny: false, items: vec!["Elunium".into(), "Witch Starsand".into()] };
+        assert_eq!(texts(&other), ["0 Elunium 0/h", "57 Witch Starsand 57/h"]);
+        let few = StayView { items: vec![("Witch Starsand".into(), 3)], zeny_secs: 7200.0, ..stay.clone() };
+        assert_eq!(super::super::stay_parts(&here, &few, &starsand)[1].1.as_deref(), Some("1,5/h"));
+        let tip = super::super::stay_tip(&here, &stay, &starsand);
+        assert!(tip.contains("\nWitch Starsand: 57 Witch Starsand in 1 Stunde = 57 pro Stunde."), "{tip}");
+        // All off: the line stays (with its "Map gesamt" to choose again), plain with nothing
+        // counted yet: no line.
+        let off = MapTotalShow { kills: false, zeny: false, items: vec![] };
+        let blank = StayView { kills: 0, kill_secs: 0.0, zeny: 0, zeny_secs: 0.0, items: vec![], ..stay.clone() };
+        let fresh = CharView { kills: None, stay: Some(blank), ..here.clone() };
+        let with_off = draw_offscreen(420.0, 3, |ui| {
+            super::super::stay_line(ui, &here, &off);
+        });
+        let fresh_plain = draw_offscreen(420.0, 3, |ui| {
+            super::super::stay_line(ui, &fresh, &plain);
+        });
+        assert!(with_off.h >= empty.h + 10 && fresh_plain.h == empty.h, "{} {} {}", with_off.h, fresh_plain.h, empty.h);
     }
 
     /// The window's pages in one language, for a look at the layout with the translations:
@@ -3824,7 +3860,10 @@ mod tests {
             eta_fill_px: Some((266, 421)),
             eta_calc: Some((883_200.0, 2_400_000.0, 1_200_000.0)),
             eta_secs: Some(44.16 * 60.0),
+            job_frac: Some(180.0 / 421.0),
             job_pct_per_h: Some(12.4),
+            job_fill_px: Some((180, 421)),
+            job_eta: Some((16_618.0, 16_549.0, 16_687.0)),
             active_secs: 2700.0,
             kills: Some(310),
             kills_per_h: Some(492.0),
@@ -3848,7 +3887,7 @@ mod tests {
             pot_items: vec![PotItem { sig: "b1".into(), name: Some("Blue Potion"), icon: None, count: Some(649), uses: 0, removed: false }],
             heal_on: true,
             heal: Some((88, Some(40.0), 0.0)),
-            stay: Some(StayView { map: "Payon Cave 1F".into(), since: "14:05".into(), kills: 1234, kill_secs: 7800.0, zeny: 1_234_567, zeny_secs: 7600.0, away: None }),
+            stay: Some(StayView { map: "Payon Cave 1F".into(), since: "14:05".into(), kills: 1234, kill_secs: 7800.0, zeny: 1_234_567, zeny_secs: 7600.0, items: vec![], away: None }),
             ..Default::default()
         };
         let unnamed = CharView { id: 2, name: crate::engine::UNNAMED.into(), state: ClientState::Live, hunt: (Tone::Warn, "Autohunt aus".into()), ..Default::default() };
@@ -3894,6 +3933,29 @@ mod tests {
         shot("telegram", &img);
         let img = draw_offscreen(900.0, 4, |ui| app.plan_panel(ui));
         shot("plan", &img);
+        // The footer with "Spenden" in the corner, and its window as it looks with a payment link.
+        let img = draw_offscreen(900.0, 4, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("2 Clients").font(reg(11.5)).color(MUTED));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| app.update_footer(ui));
+            });
+            ui.add_space(16.0);
+            egui::Frame::window(ui.style()).show(ui, |ui| super::super::update_ui::donate_window_body(ui, "https://buy.stripe.com/beispiel", "DE00 0000 0000 0000 0000 00"));
+        });
+        shot("spenden", &img);
+        // The "Map gesamt" line with Witch Starsand chosen, and its choice as the click opens it.
+        let items = vec![("Jellopy".to_string(), 412), ("Witch Starsand".to_string(), 57), ("Elunium".to_string(), 2)];
+        let stay = StayView { items, zeny_secs: 3600.0, ..farmer.stay.clone().unwrap() };
+        let starsand = grindwatch::config::MapTotalShow { kills: true, zeny: false, items: vec!["Witch Starsand".into()] };
+        let row = CharView { stay: Some(stay.clone()), ..farmer.clone() };
+        let img = draw_offscreen(520.0, 4, |ui| {
+            let _ = super::super::stay_line(ui, &row, &starsand);
+            ui.add_space(6.0);
+            egui::Frame::menu(ui.style()).show(ui, |ui| {
+                let _ = super::super::map_total_menu(ui, &stay, &starsand);
+            });
+        });
+        shot("mapgesamt-wahl", &img);
         // The market page's search for "nordfeld" in the view "Nach Item".
         let now = chrono::Utc::now().timestamp();
         let hit = |item: &str, variants: u64, count: u64, price: u64, last: u64, ago: i64| market::ItemHit { item: item.into(), count, last_seen: now - ago, price: Some(price), last_price: Some(last), variant_count: Some(variants), ..Default::default() };
@@ -3926,7 +3988,10 @@ mod tests {
             eta_calc: Some((883_200.0, 2_400_000.0, 1_200_000.0)),
             eta_secs: Some(44.16 * 60.0),
             eta_pace: "1,2 M EXP/h aus 45 min Jagdzeit dieser Sitzung (1,1 M) und 3,2 h frühere Jagd auf dieser Map (1,3 M, Lv. 66), diese zu 57 %".into(),
+            job_frac: Some(180.0 / 421.0),
             job_pct_per_h: Some(12.4),
+            job_fill_px: Some((180, 421)),
+            job_eta: Some((16_618.0, 16_549.0, 16_687.0)),
             active_secs: 2700.0,
             kills: Some(310),
             kills_per_h: Some(492.0),
@@ -3946,7 +4011,7 @@ mod tests {
             weight_full_secs: Some((3_740.0 - 2_100.0) / 410.0 * 3600.0),
             pots_on: true,
             pots: Some((649, Some(192.0), 0.0)),
-            stay: Some(StayView { map: "Payon Cave 1F".into(), since: "14:05".into(), kills: 1234, kill_secs: 7800.0, zeny: 1_234_567, zeny_secs: 7600.0, away: None }),
+            stay: Some(StayView { map: "Payon Cave 1F".into(), since: "14:05".into(), kills: 1234, kill_secs: 7800.0, zeny: 1_234_567, zeny_secs: 7600.0, items: vec![], away: None }),
             ..Default::default()
         };
         let tips = [
@@ -3959,7 +4024,8 @@ mod tests {
             ("SP-Pots", super::super::pots_cell(&c, false).3),
             ("Lv · %", super::super::base_tip(&c)),
             ("Job pro Stunde", super::super::job_tip(&c)),
-            ("Map gesamt", super::super::stay_tip(&c, c.stay.as_ref().unwrap())),
+            ("Job-Level-Up in", super::super::job_up_tip(&c)),
+            ("Map gesamt", super::super::stay_tip(&c, c.stay.as_ref().unwrap(), &grindwatch::config::MapTotalShow::default())),
             ("Zeny / h alle Accounts", super::super::zeny_rate_all_tip(std::slice::from_ref(&c))),
         ];
         let img = draw_offscreen(560.0, 3, |ui| {
@@ -3979,7 +4045,7 @@ mod tests {
     /// semibold: the umlauts, „“, –, …, € and the other signs of all texts in the code (without
     /// the tests) and of the guide. With the fonts of Windows (`system_fallbacks`) also the emoji
     /// of the Telegram messages, which "Verlauf" shows, and names in the scripts the game writes:
-    /// Hangul, Thai, Armenian, Georgian, next to Greek and Cyrillic, which Inter has.
+    /// Hangul, Thai, Armenian, Georgian, Han, next to Greek and Cyrillic, which Inter has.
     #[test]
     fn texts_of_the_program_draw_with_the_app_fonts() {
         let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -3999,14 +4065,14 @@ mod tests {
         // ("＋5"), the byte order mark.
         let mut chars: std::collections::BTreeSet<char> = text.chars().filter(|c| !c.is_ascii() && !"─＋\u{feff}".contains(*c)).collect();
         assert!(chars.len() > 80 && "äöüÄÖÜß„“–…•·×≈🔌🎒".chars().all(|c| chars.contains(&c)), "{chars:?}");
-        let windows = super::super::system_fallbacks().len() == 4;
+        let windows = super::super::system_fallbacks().len() == 5;
         let emoji = |c: &char| *c as u32 >= 0x2300 && !('\u{2500}'..'\u{2600}').contains(c) || *c == '\u{fe0f}';
         if !windows {
             chars.retain(|c| !emoji(c));
         }
         chars.extend("€‚‘’‹›«»°±²³µ¼½¾¡¿ÀÉÈÊÑÇØÅÆŒœŠšŽžŸ".chars());
         if windows {
-            chars.extend("김민준 갡 걙 สมชาย Արմեն გიორგი".chars().filter(|c| !c.is_whitespace()));
+            chars.extend("김민준 갡 걙 สมชาย Արմեն გიორგი 恨无涯".chars().filter(|c| !c.is_whitespace()));
         }
         chars.extend("Μαρία Мария Łukasz Şükrü Đorđe".chars().filter(|c| !c.is_whitespace() && !c.is_ascii()));
         let ctx = egui::Context::default();
@@ -4040,6 +4106,6 @@ mod tests {
         // thousand tests at once) 2 s were once not enough (4.6 s, 17.10.2026); a hang still shows.
         assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
         #[cfg(windows)]
-        assert!(windows, "Segoe UI, Leelawadee UI, Malgun Gothic und Segoe UI Emoji gehören zu Windows 10 und 11");
+        assert!(windows, "Segoe UI, Leelawadee UI, Malgun Gothic, MS Gothic und Segoe UI Emoji gehören zu Windows 10 und 11");
     }
 }

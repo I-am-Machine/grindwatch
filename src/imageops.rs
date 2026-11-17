@@ -172,6 +172,25 @@ pub fn png_bytes_rgba(w: u32, h: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// PNG file contents of an RGBA picture without its alpha channel when every pixel is opaque (a
+/// game picture always is): the same pixels when read back (`load_png_rgba_bytes`), some 15 %
+/// fewer bytes. A picture with any see-through pixel keeps its alpha.
+pub fn png_bytes_opaque(w: u32, h: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
+    if rgba.len() != w as usize * h as usize * 4 || rgba.chunks_exact(4).any(|p| p[3] != 255) {
+        return png_bytes_rgba(w, h, rgba);
+    }
+    let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+    let mut out = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut out, w, h);
+        enc.set_color(png::ColorType::Rgb);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut wr = enc.write_header().map_err(|e| e.to_string())?;
+        wr.write_image_data(&rgb).map_err(|e| e.to_string())?;
+    }
+    Ok(out)
+}
+
 pub fn save_png_gray(path: &Path, img: &Gray) -> Result<(), String> {
     let f = std::fs::File::create(path).map_err(|e| e.to_string())?;
     let mut enc = png::Encoder::new(BufWriter::new(f), img.w, img.h);
@@ -273,5 +292,16 @@ mod tests {
         save_png_rgba(&p, &img).unwrap();
         let back = load_png_rgba(&p).unwrap();
         assert_eq!(back.data, img.data);
+    }
+
+    #[test]
+    fn an_opaque_picture_goes_without_its_alpha_and_reads_back_the_same() {
+        let rgba: Vec<u8> = (0..64 * 48).flat_map(|i| [(i * 7) as u8, (i * 13) as u8, (i / 5) as u8, 255]).collect();
+        let png = png_bytes_opaque(64, 48, &rgba).unwrap();
+        assert!(png.len() < png_bytes_rgba(64, 48, &rgba).unwrap().len());
+        assert_eq!(load_png_rgba_bytes(&png).unwrap().data, rgba, "the same pixels");
+        let mut seen_through = rgba.clone();
+        seen_through[7] = 128;
+        assert_eq!(load_png_rgba_bytes(&png_bytes_opaque(64, 48, &seen_through).unwrap()).unwrap().data, seen_through, "a see-through pixel keeps the alpha");
     }
 }

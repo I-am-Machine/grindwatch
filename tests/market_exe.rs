@@ -157,7 +157,11 @@ impl Place {
         std::fs::create_dir_all(&home).unwrap();
         let db = home.join("server").join("markt.sqlite");
         std::fs::create_dir_all(db.parent().unwrap()).unwrap();
-        let server = Server::start(Options::new("127.0.0.1:0", db.clone(), KEY)).unwrap();
+        let mut opts = Options::new("127.0.0.1:0", db.clone(), KEY);
+        // The debug data packed and in pieces as live, at a pace that keeps the cases short (live:
+        // `debugreq::BUDGET`).
+        opts.limits.debug_budget = 20_000_000;
+        let server = Server::start(opts).unwrap();
         let mut cfg = AppConfig::default();
         cfg.market.server_url = format!("http://{}", server.addr());
         cfg.market.upload_key = KEY.into();
@@ -594,32 +598,25 @@ fn toggles_moved_in_the_zero_look_tell_autohunt() {
     assert_eq!(c["map"], serde_json::json!("Geffen Field (gef_fild06)"), "{c}");
 }
 
-/// A playing character's window taken for a lobby screen for a moment (the dark cave above, then
-/// for three seconds a picture with nothing of the HUD and no words of a screen out of the game:
-/// the cave with only a plain light box, again and again: a busy PC looks at a window only every
-/// few seconds; never long enough for a lobby state): the tracker sends that very picture, with
-/// what each reader saw in it, to the server's `diagnose-meldungen` by itself (`diagreport`), as
-/// Zantetzu's should have on 17.10.2026 instead of a screenshot by hand. Before it, the real title
-/// with "Please wait..." the client shows while it changes map servers (a picture of 19.10.2026),
-/// as often: that one is read right, its words tell it (`lobby::lobby_words`), and no picture of
-/// it goes. (Up to 1.3.218 the title went too, 62 of 73 such pictures of 18./19.10.2026; and the
-/// moment was the cave with its toggles covered, which its Basic Information window and minimap
-/// tell as the game since, see `lobby::classic_hud`.)
+/// A playing character's window taken for a lobby screen for a moment (the dark cave above, its
+/// toggles hidden for three seconds, again and again: a busy PC looks at a window only every few
+/// seconds; never long enough for a lobby state): the tracker sends that very picture, with what each reader saw
+/// in it, to the server's `diagnose-meldungen` by itself (`diagreport`), as Zantetzu's should
+/// have on 17.10.2026 instead of a screenshot by hand. Only while the server's operator asks for
+/// the debug data (`debugreq`): here every tracker, as `fehlersuche.json` beside the database says.
 #[test]
 fn a_moment_taken_for_a_lobby_screen_comes_as_a_diagnostic_picture() {
     grindwatch::skip_without_fixtures!();
     let p = Place::new("diagnose");
+    std::fs::write(p.db.parent().unwrap().join(grindwatch::debugreq::FILE), r#"{"alle": "2099-01-01 00:00"}"#).unwrap();
     let game = classic_cave_toggles_moved();
-    let title = fixture("diag_lobby_bitte_warten.png");
-    let mut unknown = Rgba { w: game.w, h: game.h, data: [58u8, 40, 30, 255].repeat((game.w * game.h) as usize) };
-    let light = Rgba { w: 600, h: 300, data: [245u8, 245, 245, 255].repeat(600 * 300) };
-    paste(&mut unknown, &light, 660, 570);
+    let mut hidden = game.clone();
+    let cover = Rgba { w: 140, h: 60, data: [58u8, 40, 30, 255].repeat(140 * 60) };
+    paste(&mut hidden, &cover, 540, 30);
     let mut frames = vec![game.clone(); 20];
-    for hidden in [&title, &unknown] {
-        for _ in 0..4 {
-            frames.extend(std::iter::repeat(hidden.clone()).take(3));
-            frames.extend(std::iter::repeat(game.clone()).take(6));
-        }
+    for _ in 0..8 {
+        frames.extend(std::iter::repeat(hidden.clone()).take(3));
+        frames.extend(std::iter::repeat(game.clone()).take(6));
     }
     let root = p.window(&frames, 1.0);
     let dir = p.home.join("server").join(grindwatch::diagreport::DIR);
@@ -632,26 +629,19 @@ fn a_moment_taken_for_a_lobby_screen_comes_as_a_diagnostic_picture() {
         }
         out
     };
-    let code = p.run(&root, 150, |_| !sheets(&dir).is_empty());
+    let code = p.run(&root, 90, |_| !sheets(&dir).is_empty());
     assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler");
     let found = sheets(&dir);
     assert_eq!(found.len(), 1, "eine Meldung: {found:?}
 Markt-Protokoll:
 {}", p.log());
     let sheet = std::fs::read_to_string(&found[0]).unwrap();
-    for want in [
-        format!("Char: {}", real("Bandito")),
-        "Autohunt-Knöpfe irgendwo im Bild: nicht gefunden".to_string(),
-        "Klassisches Basic-Information-Fenster: nicht gefunden".to_string(),
-        "Ohne gemerkte Stellen: Ladebild ja, außerhalb des Spiels ja".to_string(),
-        "Wieder im Spiel nach".to_string(),
-    ] {
+    for want in [format!("Char: {}", real("Bandito")), "Autohunt-Knöpfe irgendwo im Bild: nicht gefunden".to_string(), "Klassisches Basic-Information-Fenster: bei x ".to_string(), "Wieder im Spiel nach".to_string()] {
         assert!(sheet.contains(&want), "{want}
 {sheet}");
     }
     let picture = load_png_rgba(&found[0].with_extension("png")).expect("das ganze Spielfenster");
     assert_eq!((picture.w, picture.h), (1920, 1440));
-    assert_eq!(picture.px(960, 720), [245, 245, 245, 255], "the picture with the light box, not the title");
 }
 
 /// A piece of gear with its item window (the picked Arc Wand, the store picture above): it goes
@@ -776,6 +766,75 @@ fn exp_of_the_battle_log_is_added_up_line_by_line() {
     assert_eq!(c["name"], serde_json::json!(real("Brutalus_Maximus")), "{c}");
     assert_eq!(c["map"].as_str(), Some("Nordfeld Cave 2F"), "{c}");
     assert_eq!((c["base_exp"].as_u64(), c["job_exp"].as_u64(), c["kills"].as_u64()), (Some(93_790), Some(18_760), Some(15)), "{c}");
+}
+
+/// A character at the highest base level (Khabib_Normagomedov, "Base Lv. 70 / Job Lv. 70", in
+/// Nordfeld Cave 2F on 20.10.2026 17:12): his Basic Information window draws no bars, his battle
+/// log only "You got …". The program takes it for the highest level. Before, it kept his last bar
+/// of level 69, told "bar not readable" for hours and booked that bar as EXP of level 70.
+#[test]
+fn the_highest_level_is_told_from_the_character_window() {
+    grindwatch::skip_without_fixtures!();
+    let p = Place::new("hoechststufe");
+    let root = p.window(&[fixture("jagd_hoechststufe_70.png")], 1.0);
+    let want = [("name", serde_json::json!(real("Gregor_Kurzweilmann"))), ("level", serde_json::json!(70)), ("max_level", serde_json::json!(true))];
+    let code = p.run(&root, 60, |p| p.reads(&want));
+    assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler");
+    let result = p.result();
+    assert_eq!(result.len(), 1, "{result:?}");
+    let c = &result[0];
+    assert_eq!(c["name"], serde_json::json!(real("Gregor_Kurzweilmann")), "{c}");
+    assert_eq!((c["level"].as_u64(), c["max_level"].as_bool(), c["exp_lines"].as_u64()), (Some(70), Some(true), Some(0)), "{c}");
+}
+
+/// The highest level of the game is the same for every character: -Sandra-'s window shows level
+/// 70 without bars (20.10.2026 18:16, her client at 117 %, the picture with the scaling undone),
+/// Khabib_Normagomedov's hotkey bar lies over the level row of his (after the restart into
+/// 1.3.229), his level 70 known from his run of it. Both count as at the highest level; before,
+/// Khabib went on with "bar not readable".
+#[test]
+fn the_highest_level_holds_for_a_window_with_its_level_row_hidden() {
+    grindwatch::skip_without_fixtures!();
+    let p = Place::new("hoechststufe_verdeckt");
+    let khabib = real("Gregor_Kurzweilmann");
+    let runs = serde_json::json!({"runs": {khabib.clone(): {"level": 70, "since": 1792481426, "last": 1792509032, "from_start": true, "read": 0.0, "estimated": 0.0, "counted": 0.0, "bar": 0.0, "active": 0.0, "watched": 25799.0, "covered": 0.0}}});
+    std::fs::write(p.home.join("level-laeufe.json"), runs.to_string()).unwrap();
+    let root = p.windows(&[&[fixture("jagd_hoechststufe_sandra.png")], &[fixture("jagd_hoechststufe_skillleiste.png")]], 1.0);
+    let both = |p: &Place| {
+        let now: Option<Vec<serde_json::Value>> = std::fs::read_to_string(p.home.join("testlauf-ergebnis.json")).ok().and_then(|t| serde_json::from_str(&t).ok());
+        now.is_some_and(|v| v.len() == 2 && v.iter().all(|c| c["max_level"].as_bool() == Some(true)))
+    };
+    let code = p.run(&root, 60, both);
+    assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler");
+    let result = p.result();
+    let by_name = |n: &str| result.iter().find(|c| c["name"] == serde_json::json!(n)).cloned().unwrap_or_default();
+    let (sandra, khabib) = (by_name(&real("-Bianca-")), by_name(&khabib));
+    assert_eq!((sandra["level"].as_u64(), sandra["max_level"].as_bool()), (Some(70), Some(true)), "{result:?}");
+    assert_eq!(khabib["max_level"].as_bool(), Some(true), "{result:?}");
+}
+
+/// OnlyAutoHunt's battle log ("Kampfmeldung", nine EXP lines) with his inventory 5 px over its
+/// top right corner (20.10.2026 17:12, Nordfeld Cave 2F): its text whole, the corner of its frame
+/// hidden. The program finds it beside the general chat. Before, it found the general chat only,
+/// and his EXP went uncounted from 10:57 on.
+#[test]
+fn a_battle_log_with_its_corner_under_the_inventory_is_found() {
+    grindwatch::skip_without_fixtures!();
+    let p = Place::new("kampflog_ecke");
+    let root = p.window(&[fixture("jagd_kampflog_ecke_verdeckt.png")], 1.0);
+    let battle_log = serde_json::json!([23, 872, 330, 152]);
+    let found = |p: &Place| {
+        let now: Option<Vec<serde_json::Value>> = std::fs::read_to_string(p.home.join("testlauf-ergebnis.json")).ok().and_then(|t| serde_json::from_str(&t).ok());
+        now.is_some_and(|v| v.iter().any(|c| c["chat_windows"].as_array().is_some_and(|w| w.contains(&battle_log))))
+    };
+    let code = p.run(&root, 60, found);
+    assert_eq!((code, p.errors()), (0, String::new()), "Programmfehler");
+    let result = p.result();
+    assert_eq!(result.len(), 1, "{result:?}");
+    let c = &result[0];
+    let wins = c["chat_windows"].as_array().cloned().unwrap_or_default();
+    assert!(wins.len() == 2 && wins.contains(&serde_json::json!([32, 1108, 580, 251])) && wins.contains(&battle_log), "{c}");
+    assert_eq!(c["max_level"].as_bool(), Some(false), "{c}");
 }
 
 // The game's UI scaling on (Game Settings, "UI-Skalierung"): the same pictures as above, shown

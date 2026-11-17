@@ -64,6 +64,25 @@ fn run_down(img: &Rgba, x: u32, y: u32, c: [u8; 3]) -> u32 {
     (y..img.h).take_while(|&yy| near(img.px(x, yy), c)).count() as u32
 }
 
+/// Tallest piece of a frame line the game's mouse pointer hides: the client draws its own pointer
+/// where the mouse last was and leaves it there (an arrow of 21 rows).
+const POINTER_H: u32 = 26;
+
+/// Like `run_down`, across one gap of at most `POINTER_H` rows where the line goes on below:
+/// Milkshake's pointer lay on the left line of his chat on 16.11.2026, rows 1020 to 1040, the
+/// line ended above the bottom line at 1026, and no chat was found as long as the mouse rested
+/// there (ten minutes of hunting without one EXP line read). The bottom line and the corner are
+/// checked as for every window, so a gap alone makes no chat.
+fn run_down_gapped(img: &Rgba, x: u32, y: u32, c: [u8; 3]) -> u32 {
+    let first = run_down(img, x, y, c);
+    let end = y + first;
+    (1..=POINTER_H)
+        .map(|g| end + g)
+        .take_while(|&yy| yy < img.h)
+        .find(|&yy| near(img.px(x, yy), c))
+        .map_or(first, |yy| yy - y + run_down(img, x, yy, c))
+}
+
 /// Vertical runs `(x, top, len)` of the gray frame colour that are at least `MIN_H` long.
 fn gray_columns(img: &Rgba) -> Vec<(u32, u32, u32)> {
     let mut run = vec![0u32; img.w as usize];
@@ -125,10 +144,32 @@ fn bottom_edge(img: &Rgba, l: u32, r: u32, top: u32, left_end: u32, right_end: u
         .flatten()
 }
 
+/// The interior top of a message area whose right end another window covers, for the right line
+/// seen from `gray_top` down: the nearest row above it under a white top line that is to be seen
+/// up to the scrollbar. OnlyAutoHunt's inventory lay 5 px over the top right corner of his
+/// "Kampfmeldung" window on 20.10.2026 (the right line seen only below the inventory, the text
+/// whole): its EXP went uncounted for six hours. Only what lies right of the text (scrollbar and
+/// frame) may be covered; the left line, the bottom and the ends of the side lines are checked as
+/// for every window. Both lines are lines: the right one 1 px wide (the grey stones of the market
+/// beside a battle log made it 2 to 9 px too narrow or wide, 16.10.2026), the top one no white
+/// surface (the white inside of the inventory next to a grey line of its grid looked like a chat).
+fn covered_top(img: &Rgba, r: u32, gray_top: u32, gray_len: u32) -> Option<u32> {
+    let x1 = r.checked_sub(SCROLLBAR_W)?;
+    let x0 = x1.checked_sub(TOP_LINE)?;
+    let alone = (gray_top..gray_top + gray_len).filter(|&y| !is_at(img, r as i64 - 1, y as i64, GRAY) && !is_at(img, r as i64 + 1, y as i64, GRAY)).count();
+    if alone * 10 < gray_len as usize * 9 {
+        return None;
+    }
+    let line = |y: u32| (x0..=x1).all(|x| near(img.px(x, y), WHITE));
+    let open = |y: u32| (x0..=x1).filter(|&x| near(img.px(x, y), WHITE)).count() as u32 * 2 <= TOP_LINE;
+    (2..=gray_top).rev().find(|&t| line(t - 1) && open(t) && open(t - 2))
+}
+
 /// Finds the chat message area: `(x, y, w, h)` inside the frame lines, without the scrollbar.
 /// Every frame line, the corner and the bottom must be present at matching positions, so other
-/// windows and bright maps do not produce a box; a partly covered chat yields `None`. With several
-/// chat windows open, the largest one.
+/// windows and bright maps do not produce a box; a chat covered where its text is yields `None`
+/// (a window over the right end of its frame only does not, see `covered_top`). With several chat
+/// windows open, the largest one.
 pub fn find_chat_box(frame: &Rgba) -> Option<(i32, i32, u32, u32)> {
     find_chat_boxes(frame).into_iter().next()
 }
@@ -136,7 +177,8 @@ pub fn find_chat_box(frame: &Rgba) -> Option<(i32, i32, u32, u32)> {
 /// Every chat message area in the frame, largest first. The battle log can be a window of its
 /// own (a tab dragged out of the chat), often small, next to the big general chat.
 pub fn find_chat_boxes(frame: &Rgba) -> Vec<(i32, i32, u32, u32)> {
-    let mut all: Vec<(i32, i32, u32, u32)> = Vec::new();
+    // Each area with whether its corner was seen.
+    let mut all: Vec<((i32, i32, u32, u32), bool)> = Vec::new();
     for (r, gray_top, gray_len) in gray_columns(frame) {
         if r < MIN_W.max(TOP_LINE + 5) || gray_top < 2 {
             continue;
@@ -150,31 +192,124 @@ pub fn find_chat_boxes(frame: &Rgba) -> Vec<(i32, i32, u32, u32)> {
             // dim it most.
             corner && (r - 5 - TOP_LINE..=r - 5).all(|x| is_at(frame, x as i64, top as i64 - 1, WHITE))
         };
-        let Some(top) = (gray_top - 1..=gray_top + 1).filter(|t| t + MIN_H <= gray_top + gray_len).find(|&t| corner_at(t)) else { continue };
-        // Nearest long white column first; inner false borders fail the bottom check.
-        let found = (r.saturating_sub(MAX_W)..=r - MIN_W).rev().find_map(|l| {
-            let left_len = run_down(frame, l, top, WHITE);
-            if left_len < MIN_H {
-                return None;
-            }
-            let bottom = bottom_edge(frame, l, r, top, top + left_len, gray_top + gray_len)?;
-            Some((l as i32 + 1, top as i32, r - SCROLLBAR_W - l - 1, bottom - top))
-        });
+        let corner = (gray_top - 1..=gray_top + 1).filter(|t| t + MIN_H <= gray_top + gray_len).find(|&t| corner_at(t));
+        let Some(top) = corner.or_else(|| covered_top(frame, r, gray_top, gray_len)) else { continue };
+        // Nearest long white column first; inner false borders fail the bottom check. Only when
+        // no column gives a window with its lines as they are, the lines across a piece the mouse
+        // pointer hides (`run_down_gapped`): every window found without that stays as it was.
+        let search = |gapped: bool| {
+            (r.saturating_sub(MAX_W)..=r - MIN_W).rev().find_map(|l| {
+                let left_len = run_down(frame, l, top, WHITE);
+                if left_len < MIN_H {
+                    return None;
+                }
+                let (mut left_end, mut right_end) = (top + left_len, gray_top + gray_len);
+                if gapped {
+                    let ends = (top + run_down_gapped(frame, l, top, WHITE), gray_top + run_down_gapped(frame, r, gray_top, GRAY));
+                    if ends == (left_end, right_end) {
+                        return None;
+                    }
+                    (left_end, right_end) = ends;
+                }
+                let bottom = bottom_edge(frame, l, r, top, left_end, right_end)?;
+                // Without its corner the right line is only its own where the bottom line reaches
+                // it: the grey stones of the market 9 px right of a battle log's own line passed
+                // the bottom's share (16.10.2026), and made it that much wider.
+                if corner.is_none() && !(r - 5..=r - 3).all(|x| is_at(frame, x as i64, bottom as i64, GRAY)) {
+                    return None;
+                }
+                Some((l as i32 + 1, top as i32, r - SCROLLBAR_W - l - 1, bottom - top))
+            })
+        };
+        let found = search(false).or_else(|| search(true));
         if let Some(area) = found {
-            // One frame yields one area per right line; overlapping finds are the same window.
-            let overlaps = |b: &(i32, i32, u32, u32)| {
+            // One frame yields one area per right line; overlapping finds are the same window,
+            // the one with its corner seen before one without.
+            let seen = corner.is_some();
+            let overlaps = |(b, _): &((i32, i32, u32, u32), bool)| {
                 let (ax1, ay1, bx1, by1) = (area.0 + area.2 as i32, area.1 + area.3 as i32, b.0 + b.2 as i32, b.1 + b.3 as i32);
                 area.0 < bx1 && b.0 < ax1 && area.1 < by1 && b.1 < ay1
             };
             match all.iter().position(overlaps) {
-                Some(i) if all[i].2 * all[i].3 < area.2 * area.3 => all[i] = area,
+                Some(i) if (seen, area.2 * area.3) > (all[i].1, all[i].0 .2 * all[i].0 .3) => all[i] = (area, seen),
                 Some(_) => {}
-                None => all.push(area),
+                None => all.push((area, seen)),
             }
         }
     }
-    all.sort_by_key(|a| std::cmp::Reverse(a.2 * a.3));
-    all
+    all.sort_by_key(|a| std::cmp::Reverse(a.0 .2 * a.0 .3));
+    all.into_iter().map(|a| a.0).collect()
+}
+
+/// Columns right of a covered window's left line where its EXP lines must show yellow (see
+/// `find_covered_logs`): the start of each line ("2184 Base EXP …"), to be seen when the rest of
+/// it is covered.
+const COVERED_LOOK: u32 = 40;
+
+/// Horizontal runs `(y, x, len)` of the gray frame colour that are at least `MIN_W` long.
+fn gray_rows(img: &Rgba) -> Vec<(u32, u32, u32)> {
+    let mut out = Vec::new();
+    for y in 0..img.h {
+        let mut run = 0u32;
+        for x in 0..=img.w {
+            if x < img.w && near(img.px(x, y), GRAY) {
+                run += 1;
+            } else {
+                if run >= MIN_W {
+                    out.push((y, x - run, run));
+                }
+                run = 0;
+            }
+        }
+    }
+    out
+}
+
+/// Number of consecutive pixels of colour `c` starting at (x, y) going up.
+fn run_up(img: &Rgba, x: u32, y: u32, c: [u8; 3]) -> u32 {
+    (0..=y).rev().take_while(|&yy| near(img.px(x, yy), c)).count() as u32
+}
+
+/// Battle logs whose right end lies under another game window, which `find_chat_boxes` cannot
+/// take (it starts from the right line): seen by the bottom left of their frame (the white left
+/// line, its rounded corner, the gray bottom line), with the yellow of EXP lines right beside the
+/// left line, and the right line not to be seen as long as the left one. `(x, y, w, h)` from the
+/// left line to where the bottom line ends, the areas `find_chat_boxes` found (`found`) left out.
+/// OnlyAutoHunt on 3.11.2026 from about 16:27: his Skill Tree window lay over all of his
+/// "Kampfmeldung" window but its first 58 px and its bottom rows; for hours no EXP was counted,
+/// and the tracker told only that no chat window showed EXP lines.
+pub fn find_covered_logs(frame: &Rgba, found: &[(i32, i32, u32, u32)]) -> Vec<(i32, i32, u32, u32)> {
+    let mut out: Vec<(i32, i32, u32, u32)> = Vec::new();
+    for (y, x0, len) in gray_rows(frame) {
+        // The rounded corner: the left line two columns left of the bottom line ends two rows
+        // above it, one gray pixel between.
+        let (Some(l), true) = (x0.checked_sub(2), y >= MIN_H + 2) else { continue };
+        let (li, yi) = (l as i64, y as i64);
+        if !is_at(frame, li + 1, yi - 1, GRAY) || is_at(frame, li, yi - 1, WHITE) || !is_at(frame, li, yi - 2, WHITE) {
+            continue;
+        }
+        let left_len = run_up(frame, l, y - 2, WHITE);
+        if left_len < MIN_H {
+            continue;
+        }
+        let top = y - 1 - left_len;
+        // The right line rises from the other rounded corner as far as the left one; else the bottom
+        // line ends at another window, or something lies over the right line.
+        let end = x0 + len;
+        let right_len = if is_at(frame, end as i64, yi - 1, GRAY) && end + 1 < frame.w { run_up(frame, end + 1, y - 2, GRAY) } else { 0 };
+        if right_len + 2 >= left_len {
+            continue;
+        }
+        let area = (l as i32 + 1, top as i32, end - l - 1, y - top);
+        let taken = |b: &(i32, i32, u32, u32)| area.0 < b.0 + b.2 as i32 && b.0 < area.0 + area.2 as i32 && area.1 < b.1 + b.3 as i32 && b.1 < area.1 + area.3 as i32;
+        if found.iter().any(taken) || out.iter().any(taken) {
+            continue;
+        }
+        if has_exp_lines(&frame.crop(area.0, area.1, COVERED_LOOK.min(area.2), area.3)) {
+            out.push(area);
+        }
+    }
+    out
 }
 
 /// Cheap check whether the message area shows any of the yellow (255,255,0) EXP lines.
@@ -442,6 +577,69 @@ mod tests {
         }
     }
 
+    /// OnlyAutoHunt's "Kampfmeldung" window on 20.10.2026 (a crop of the 1920x1440 frame from
+    /// y 740), his inventory 5 px over its top right corner: the right line to be seen only below
+    /// the inventory, the text whole. Its EXP went unread for six hours.
+    #[test]
+    fn a_window_over_the_corner_of_the_frame_hides_no_text() {
+        crate::skip_without_fixtures!();
+        let img = fixture("chat_corner_covered.png");
+        assert_eq!(find_chat_boxes(&img), vec![(23, 132, 330, 152)]);
+        assert!(has_exp_lines(&img.crop(23, 132, 330, 152)));
+        // The inventory (I-Farm-Everything's at 02:06:11 on 20.10.2026, a crop of the frame from
+        // 700, 850): white inside, grey lines in its grid, no top line of a chat.
+        assert_eq!(find_chat_boxes(&fixture("chat_not_inventory.png")), vec![]);
+        // A battle log beside the grey stones of the market (16.10.2026 16:08:03, a crop of the
+        // frame from y 990), its corner to be seen: its own right line, not a stone beside it.
+        assert_eq!(find_chat_boxes(&fixture("chat_beside_grey_stones.png")), vec![(25, 53, 286, 77)]);
+    }
+
+    /// Milkshake's chat on 16.11.2026 (classic look, 1680x1050, a crop from y 850): the game's
+    /// lilac mouse pointer rests on its left line from row 170 to 190, right across the bottom
+    /// line at 176 (1026 in the frame). Found across that gap, its EXP lines shown; with the
+    /// line painted whole again the same area.
+    #[test]
+    fn the_mouse_pointer_on_a_frame_line_hides_no_chat() {
+        crate::skip_without_fixtures!();
+        let img = fixture("chat_pointer_on_line.png");
+        let boxes = find_chat_boxes(&img);
+        let Some(&(x, y, w, h)) = boxes.first() else { panic!("kein Chat gefunden") };
+        assert_eq!((x, w, y + h as i32), (4, 580, 176), "{boxes:?}");
+        assert!(h >= 60, "{boxes:?}");
+        assert!(has_exp_lines(&img.crop(x, y, w, h)));
+        let mut whole = img.clone();
+        for yy in 170..=190u32 {
+            let i = ((yy * whole.w + 3) * 4) as usize;
+            whole.data[i..i + 4].copy_from_slice(&[255, 255, 255, 255]);
+            let j = ((yy * whole.w + 4) * 4) as usize;
+            whole.data[j..j + 4].copy_from_slice(&[0, 0, 0, 255]);
+        }
+        assert_eq!(find_chat_boxes(&whole).first(), boxes.first());
+    }
+
+    /// OnlyAutoHunt on 3.11.2026 at 22:01 and 21:33 (crops of the 1920x1440 frames from y 980):
+    /// his Skill Tree over all of his "Kampfmeldung" window but its first 58 px and its bottom
+    /// rows, the general chat below it with buffs only. The battle log cannot be read, but is to
+    /// be told as covered; a window that `find_chat_boxes` takes is not, also when something lies
+    /// over its corner.
+    #[test]
+    fn a_battle_log_under_another_window_is_seen_as_covered() {
+        crate::skip_without_fixtures!();
+        for name in ["chat_log_under_skilltree.png", "chat_log_under_skilltree_items.png"] {
+            let img = fixture(name);
+            let found = find_chat_boxes(&img);
+            assert_eq!(found, vec![(4, 255, 580, 181)], "{name}: nur der allgemeine Chat");
+            assert_eq!(find_covered_logs(&img, &found), vec![(50, 45, 297, 92)], "{name}");
+        }
+        for name in ["chat_corner_covered.png", "chat_beside_grey_stones.png", "chat_not_inventory.png", "chat_exp_map.png", "chat_typing.png", "chat_input_buttons_de.png"] {
+            let img = fixture(name);
+            assert_eq!(find_covered_logs(&img, &find_chat_boxes(&img)), vec![], "{name}");
+        }
+        for frame in [noise(1920, 1440), fill(800, 600, WHITE), fill(800, 600, GRAY), fill(800, 600, [0, 0, 0])] {
+            assert_eq!(find_covered_logs(&frame, &[]), vec![]);
+        }
+    }
+
     #[test]
     fn found_anywhere_on_bright_maps() {
         crate::skip_without_fixtures!();
@@ -475,11 +673,15 @@ mod tests {
             find_chat_box(&img)
         };
         let black = [0, 0, 0];
-        // Right line interrupted (another window on top), no corner, no top line, no left line.
-        assert_eq!(damaged(&|i| (40..60).for_each(|y| set(i, 596, y, black))), None);
-        assert_eq!(damaged(&|i| set(i, 595, 19, black)), None);
+        // No top line, no left line.
         assert_eq!(damaged(&|i| set(i, 575, 18, black)), None);
         assert_eq!(damaged(&|i| (19..290).for_each(|y| set(i, 3, y, black))), None);
+        // Another window over the top right of the text, top line and corner with it: not found.
+        assert_eq!(damaged(&|i| (10..60).for_each(|y| (560..=600).for_each(|x| set(i, x, y, black)))), None);
+        // Only the right line or its corner hidden (another window over the end of the frame, the
+        // text whole): still the chat (see `covered_top`).
+        assert_eq!(damaged(&|i| (40..60).for_each(|y| set(i, 596, y, black))), Some((4, 19, 580, 251)));
+        assert_eq!(damaged(&|i| set(i, 595, 19, black)), Some((4, 19, 580, 251)));
         // No bottom line and no input bar.
         assert_eq!(damaged(&|i| (0..610).for_each(|x| set(i, x, 270, black))), None);
         // A chat made as small as it goes (two lines) is still the chat; less than a line is not.

@@ -1,6 +1,7 @@
 # Maps of the Ragnarok Zero client (tools/map_names.py): code, English name, kind
 1@ant01	Ant Hell	dungeon
 1@begi	Poring Village	dungeon
+1@gat	Inside the Suspicious Portal	dungeon
 1@nraid	Nordfeld Defense Battle	village
 1@orcs	Orc Underground Cave	dungeon
 1@pbs	Baby Shark's Playground	dungeon
@@ -10,6 +11,30 @@ alb_ship	Inside Alberta Ship
 alberta	Alberta, the Port City	village
 alberta_in	Inside Alberta	
 alde_alche	Alchemist Job Change	
+alde_d01_a	Clock Tower B1F	dungeon
+alde_d01_b	Clock Tower B1F	dungeon
+alde_d01_c	Clock Tower B1F	dungeon
+alde_d01_d	Clock Tower B1F	dungeon
+alde_d01_y	Clock Tower B1F	dungeon
+alde_d01_z	Clock Tower B1F	dungeon
+alde_d02_a	Clock Tower B2F	dungeon
+alde_d02_b	Clock Tower B2F	dungeon
+alde_d02_c	Clock Tower B2F	dungeon
+alde_d02_d	Clock Tower B2F	dungeon
+alde_d02_y	Clock Tower B2F	dungeon
+alde_d02_z	Clock Tower B2F	dungeon
+alde_d03_a	Clock Tower B3F	dungeon
+alde_d03_b	Clock Tower B3F	dungeon
+alde_d03_c	Clock Tower B3F	dungeon
+alde_d03_d	Clock Tower B3F	dungeon
+alde_d03_y	Clock Tower B3F	dungeon
+alde_d03_z	Clock Tower B3F	dungeon
+alde_d04_a	Clock Tower B4F	dungeon
+alde_d04_b	Clock Tower B4F	dungeon
+alde_d04_c	Clock Tower B4F	dungeon
+alde_d04_d	Clock Tower B4F	dungeon
+alde_d04_y	Clock Tower B4F	dungeon
+alde_d04_z	Clock Tower B4F	dungeon
 alde_dun01	Clock Tower B1F	dungeon
 alde_dun02	Clock Tower B2F	dungeon
 alde_dun03	Clock Tower B3F	dungeon
@@ -57,6 +82,9 @@ b_pry_d06	Pyramid B2F	dungeon
 b_pry_d06_z	Pyramid B2F	dungeon
 bea_d01_a	West Cave Karu	dungeon
 bea_d01_b	West Cave Karu	dungeon
+bea_d01_c	West Cave Karu	dungeon
+bea_d01_d	West Cave Karu	dungeon
+bea_d01_y	West Cave Karu	dungeon
 bea_d01_z	West Cave Karu	dungeon
 bea_d02_a	Northern Cave Luanda	dungeon
 bea_d02_b	Northern Cave Luanda	dungeon
@@ -329,9 +357,15 @@ iz_d02_y	Undersea Cave 3F	dungeon
 iz_d02_z	Undersea Cave 3F	dungeon
 iz_d03_a	Undersea Cave 4F	dungeon
 iz_d03_b	Undersea Cave 4F	dungeon
+iz_d03_c	Undersea Cave 4F	dungeon
+iz_d03_d	Undersea Cave 4F	dungeon
+iz_d03_y	Undersea Cave 4F	dungeon
 iz_d03_z	Undersea Cave 4F	dungeon
 iz_d04_a	Undersea Cave 5F	dungeon
 iz_d04_b	Undersea Cave 5F	dungeon
+iz_d04_c	Undersea Cave 5F	dungeon
+iz_d04_d	Undersea Cave 5F	dungeon
+iz_d04_y	Undersea Cave 5F	dungeon
 iz_d04_z	Undersea Cave 5F	dungeon
 iz_dun00	Undersea Cave 1F	dungeon
 iz_dun01	Undersea Cave 2F	dungeon
@@ -909,6 +943,30 @@ sp_d05_c	Sphinx B5F	dungeon
 sp_d05_d	Sphinx B5F	dungeon
 sp_d05_y	Sphinx B5F	dungeon
 sp_d05_z	Sphinx B5F	dungeon
+tow_d01_a	Clock Tower 1F	dungeon
+tow_d01_b	Clock Tower 1F	dungeon
+tow_d01_c	Clock Tower 1F	dungeon
+tow_d01_d	Clock Tower 1F	dungeon
+tow_d01_y	Clock Tower 1F	dungeon
+tow_d01_z	Clock Tower 1F	dungeon
+tow_d02_a	Clock Tower 2F	dungeon
+tow_d02_b	Clock Tower 2F	dungeon
+tow_d02_c	Clock Tower 2F	dungeon
+tow_d02_d	Clock Tower 2F	dungeon
+tow_d02_y	Clock Tower 2F	dungeon
+tow_d02_z	Clock Tower 2F	dungeon
+tow_d03_a	Clock Tower 3F	dungeon
+tow_d03_b	Clock Tower 3F	dungeon
+tow_d03_c	Clock Tower 3F	dungeon
+tow_d03_d	Clock Tower 3F	dungeon
+tow_d03_y	Clock Tower 3F	dungeon
+tow_d03_z	Clock Tower 3F	dungeon
+tow_d04_a	Clock Tower 4F	dungeon
+tow_d04_b	Clock Tower 4F	dungeon
+tow_d04_c	Clock Tower 4F	dungeon
+tow_d04_d	Clock Tower 4F	dungeon
+tow_d04_y	Clock Tower 4F	dungeon
+tow_d04_z	Clock Tower 4F	dungeon
 tra_fild	Prontera Training Ground	field
 tre_d01_a	Sunken Ship 1F	dungeon
 tre_d01_b	Sunken Ship 1F	dungeon

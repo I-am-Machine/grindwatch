@@ -62,6 +62,16 @@ en: no loot
 fr: ne loote pas
 es: no lootea
 
+de: lootet selten
+en: rare loot
+fr: loote rarement
+es: lootea poco
+
+de: ⚠️ HP/SP-Regeneration ist aus (ab {} % Gewicht)
+en: ⚠️ HP/SP regeneration is off (from {}% weight)
+fr: ⚠️ régénération PV/PM coupée (dès {} % de poids)
+es: ⚠️ regeneración de PV/PM desactivada (desde el {} % de peso)
+
 de: Inventar voll in etwa {} (gegen {})
 en: inventory full in about {} (around {})
 fr: inventaire plein dans environ {} (vers {})
@@ -162,6 +172,11 @@ en: 🎒 {}: weight is not read. Please keep the Basic Information window open a
 fr: 🎒 {} : le poids n'est pas lu. Laisse la fenêtre Basic Information ouverte en grand (Alt+V), la ligne du poids bien visible{} · {}
 es: 🎒 {}: no se lee el peso. Deja la ventana Basic Information abierta y ampliada (Alt+V), con la línea del peso a la vista{} · {}
 
+de: 🎒 {}: Gewicht wird nicht gelesen, über der Gewichtszahl im Basic-Information-Fenster liegt etwas, meist der Mauszeiger des Spiels (er bleibt stehen, wo die Maus zuletzt im Spielfenster war). Bitte die Maus im Spielfenster kurz zur Seite bewegen{} · {}
+en: 🎒 {}: weight is not read, something lies over the weight's numbers in the Basic Information window, mostly the game's mouse cursor (it stays where the mouse last was in the game window). Please move the mouse aside in the game window for a moment{} · {}
+fr: 🎒 {} : le poids n'est pas lu, quelque chose recouvre les chiffres du poids dans la fenêtre Basic Information, le plus souvent le curseur de la souris du jeu (il reste là où la souris était en dernier dans la fenêtre du jeu). Déplace un instant la souris sur le côté dans la fenêtre du jeu{} · {}
+es: 🎒 {}: no se lee el peso, algo tapa las cifras del peso en la ventana Basic Information, casi siempre el cursor del ratón del juego (se queda donde estuvo el ratón por última vez en la ventana del juego). Mueve un momento el ratón a un lado en la ventana del juego{} · {}
+
 de: 🧪 {}: SP leer und seit {} keine EXP mehr, obwohl Autohunt an ist. Die SP-Pots sind vermutlich alle (Inventar war zu, darum nicht gezählt){} · {}
 en: 🧪 {}: SP empty and no EXP since {}, although Autohunt is on. The SP pots are probably used up (the inventory was closed, so they were not counted){} · {}
 fr: 🧪 {} : SP à zéro et plus d'EXP depuis {}, alors que l'Autohunt est actif. Les potions SP sont sans doute épuisées (l'inventaire était fermé, donc elles n'ont pas été comptées){} · {}
@@ -187,20 +202,20 @@ en: 🧪 {}: {} SP pots left{} · {}
 fr: 🧪 {} : encore {} potions SP{} · {}
 es: 🧪 {}: quedan {} pociones SP{} · {}
 
-de: ☠️ {} ist vermutlich gestorben: jetzt in {} (vorher {}) · {}
-en: ☠️ {} probably died: now in {} (before: {}) · {}
-fr: ☠️ Mort probable de {} : maintenant à {} (avant : {}) · {}
-es: ☠️ {} probablemente ha muerto: ahora en {} (antes: {}) · {}
+de: ☠️ {} ist gestorben: jetzt in {} (vorher {}) · {}
+en: ☠️ {} died: now in {} (before: {}) · {}
+fr: ☠️ {} est mort : maintenant à {} (avant : {}) · {}
+es: ☠️ {} ha muerto: ahora en {} (antes: {}) · {}
 
 de: 🏠 {} ist in die Stadt gewechselt: jetzt in {} (vorher {}), das Inventar war voll ({:.0} %) · {}
 en: 🏠 {} went to town: now in {} (before: {}), the inventory was full ({:.0}%) · {}
 fr: 🏠 {} a rejoint la ville : maintenant à {} (avant : {}), l'inventaire était plein ({:.0} %) · {}
 es: 🏠 {} se fue a la ciudad: ahora en {} (antes: {}), el inventario estaba lleno ({:.0} %) · {}
 
-de: ☠️ {} ist vermutlich gestorben: Map gewechselt nach {} (vorher {}), Autohunt aus · {}
-en: ☠️ {} probably died: map changed to {} (before: {}), Autohunt off · {}
-fr: ☠️ Mort probable de {} : changement de map vers {} (avant : {}), Autohunt désactivé · {}
-es: ☠️ {} probablemente ha muerto: cambio de mapa a {} (antes: {}), Autohunt desactivado · {}
+de: ☠️ {} ist gestorben: Map gewechselt nach {} (vorher {}), Autohunt aus · {}
+en: ☠️ {} died: map changed to {} (before: {}), Autohunt off · {}
+fr: ☠️ {} est mort : changement de map vers {} (avant : {}), Autohunt désactivé · {}
+es: ☠️ {} ha muerto: cambio de mapa a {} (antes: {}), Autohunt desactivado · {}
 
 de: ☠️ {} ist tot{} · {}
 en: ☠️ {} is dead{} · {}
@@ -236,6 +251,11 @@ de: ⏳ {}: seit {} keine EXP und kein Zeny mehr{} (vorher lange gleichmäßig).
 en: ⏳ {}: no EXP and no Zeny since {}{} (steady for a long time before). Disconnected, dead, or is Autohunt stuck?
 fr: ⏳ {} : plus d'EXP ni de Zeny depuis {}{} (régulier pendant longtemps avant). Déconnexion, mort ou Autohunt bloqué ?
 es: ⏳ {}: sin EXP ni Zeny desde las {}{} (antes, mucho tiempo constante). ¿Desconexión, muerte o el Autohunt se ha atascado?
+
+de: ⏳ {}: seit {} keine Beute und keine Bewegung mehr gesehen{} (Höchststufe ohne EXP, vorher lange gleichmäßig). Disconnect, Tod oder hängt der Autohunt?
+en: ⏳ {}: no loot and no movement seen since {}{} (max level, no EXP; steady for a long time before). Disconnected, dead, or is Autohunt stuck?
+fr: ⏳ {} : plus de butin ni de mouvement depuis {}{} (niveau maximum sans EXP, régulier pendant longtemps avant). Déconnexion, mort ou Autohunt bloqué ?
+es: ⏳ {}: sin botín ni movimiento desde las {}{} (nivel máximo sin EXP; antes, mucho tiempo constante). ¿Desconexión, muerte o el Autohunt se ha atascado?
 
 de: {} hat eine Karte gefunden: {}
 en: {} found a card: {}
@@ -317,20 +337,25 @@ en: {}: weight is not read
 fr: {} : le poids n'est pas lu
 es: {}: no se lee el peso
 
-de: {} ist vermutlich gestorben: jetzt in {} (vorher {})
-en: {} probably died: now in {} (before: {})
-fr: Mort probable de {} : maintenant à {} (avant : {})
-es: {} probablemente ha muerto: ahora en {} (antes: {})
+de: {}: Gewicht verdeckt (meist der Mauszeiger)
+en: {}: weight covered (mostly the mouse cursor)
+fr: {} : poids masqué (le plus souvent le curseur)
+es: {}: peso tapado (casi siempre el cursor)
+
+de: {} ist gestorben: jetzt in {} (vorher {})
+en: {} died: now in {} (before: {})
+fr: {} est mort : maintenant à {} (avant : {})
+es: {} ha muerto: ahora en {} (antes: {})
 
 de: {} ist in die Stadt gewechselt ({}), das Inventar war voll
 en: {} went to town ({}), the inventory was full
 fr: {} a rejoint la ville ({}), l'inventaire était plein
 es: {} se fue a la ciudad ({}), el inventario estaba lleno
 
-de: {} ist vermutlich gestorben: jetzt auf {} (vorher {}), Autohunt aus
-en: {} probably died: now on {} (before: {}), Autohunt off
-fr: Mort probable de {} : maintenant sur {} (avant : {}), Autohunt désactivé
-es: {} probablemente ha muerto: ahora en {} (antes: {}), Autohunt desactivado
+de: {} ist gestorben: jetzt auf {} (vorher {}), Autohunt aus
+en: {} died: now on {} (before: {}), Autohunt off
+fr: {} est mort : maintenant sur {} (avant : {}), Autohunt désactivé
+es: {} ha muerto: ahora en {} (antes: {}), Autohunt desactivado
 
 de: {} ist tot
 en: {} is dead
@@ -352,6 +377,11 @@ en: {}: no more EXP and no Zeny
 fr: {} : plus d'EXP ni de Zeny
 es: {}: ya no entra EXP ni Zeny
 
+de: {}: keine Beute und keine Bewegung mehr
+en: {}: no more loot and no movement
+fr: {} : plus de butin ni de mouvement
+es: {}: ya no hay botín ni movimiento
+
 de: {}: {}
 en: {}: {}
 fr: {} : {}
@@ -366,6 +396,11 @@ de: EXP-Balken gefallen
 en: EXP bar dropped
 fr: barre d'EXP en baisse
 es: la barra de EXP bajó
+
+de: Todes-Fenster des Spiels „The player has died.“
+en: the game's death box "The player has died."
+fr: fenêtre de mort du jeu « The player has died. »
+es: ventana de muerte del juego «The player has died.»
 
 de: HP fast auf einen Schlag von {:.0} % auf 0 ({} s)
 en: HP fell from {:.0}% to 0 almost in one hit ({} s)
@@ -402,6 +437,56 @@ en: weight over 90%: no more skills
 fr: poids au-dessus de 90 % : plus de compétences
 es: peso por encima del 90 %: sin habilidades
 
+de: {} HP verloren, {} pro Sekunde
+en: {} HP lost, {} per second
+fr: {} HP perdus, {} par seconde
+es: {} HP perdidos, {} por segundo
+
+de: größter Einbruch {} HP in {} s
+en: biggest drop {} HP in {} s
+fr: plus forte chute {} HP en {} s
+es: mayor caída {} HP en {} s
+
+de: {} bis zum Tod ({} s lang gesehen)
+en: {} until death (seen for {} s)
+fr: {} jusqu'à la mort (vu pendant {} s)
+es: {} hasta la muerte (visto durante {} s)
+
+de: {} bis {} s vor dem Tod ({} s lang gesehen)
+en: {} until {} s before death (seen for {} s)
+fr: {} jusqu'à {} s avant la mort (vu pendant {} s)
+es: {} hasta {} s antes de la muerte (visto durante {} s)
+
+de: kein Stun, Frozen oder Sleep gesehen
+en: no Stun, Frozen or Sleep seen
+fr: ni Stun, ni Frozen, ni Sleep vu
+es: sin Stun, Frozen ni Sleep a la vista
+
+de: Kampflog der letzten {} s: {} Treffer erhalten, {} Schaden: {}
+en: battle log of the last {} s: {} hits taken, {} damage: {}
+fr: journal de combat des {} dernières s : {} coups reçus, {} dégâts : {}
+es: registro de combate de los últimos {} s: {} golpes recibidos, {} de daño: {}
+
+de: selbst angegriffen: {}
+en: attacked itself: {}
+fr: a attaqué lui-même : {}
+es: atacó él mismo: {}
+
+de: {} {}× zusammen {} (größter {})
+en: {} {}× together {} (biggest {})
+fr: {} {}× au total {} (le plus fort {})
+es: {} {}× en total {} (el mayor {})
+
+de: {} 1× {}
+en: {} 1× {}
+fr: {} 1× {}
+es: {} 1× {}
+
+de: {} weitere Monster
+en: {} more monsters
+fr: {} autres monstres
+es: {} monstruos más
+
 de: Tot
 en: Dead
 fr: Mort
@@ -422,10 +507,10 @@ en: In town · {} (inventory was full)
 fr: En ville · {} (l'inventaire était plein)
 es: En la ciudad · {} (el inventario estaba lleno)
 
-de: Vermutlich tot · jetzt auf {}
-en: Probably dead · now on {}
-fr: Mort probable · maintenant sur {}
-es: Posible muerte · ahora en {}
+de: Tot · jetzt auf {}
+en: Dead · now on {}
+fr: Mort · maintenant sur {}
+es: Ha muerto · ahora en {}
 
 de: Autohunt gestoppt seit {}
 en: Autohunt stopped since {}
@@ -436,6 +521,11 @@ de: Keine EXP/Zeny seit {}
 en: No EXP/Zeny since {}
 fr: Pas d'EXP/Zeny depuis {}
 es: Sin EXP/Zeny desde las {}
+
+de: Keine Beute/Bewegung seit {}
+en: No loot/movement since {}
+fr: Pas de butin/mouvement depuis {}
+es: Sin botín/movimiento desde las {}
 
 de: Übersicht {}:
 en: Overview at {}:
@@ -755,3 +845,8 @@ de: Schick dem Bot „Status“ oder /status, dann kommt ein Bild der kompakten 
 en: Send the bot “Status” or /status and you get back a picture of the compact overview of all chars with every value, as the tracker's window shows it under “All chars”. This also works while the tracker's window is minimized. Only messages from your own chat with the bot count.
 fr: Envoie « Status » ou /status au bot et tu reçois une image de la vue d'ensemble compacte de tous les persos avec toutes les valeurs, comme la fenêtre du tracker la montre sous « Tous les persos ». Ça marche aussi quand la fenêtre du tracker est réduite. Seuls les messages de ton propre chat avec le bot comptent.
 es: Envía «Status» o /status al bot y recibirás una imagen de la vista general compacta de todos los pj con todos los valores, tal como la muestra la ventana del tracker en «Todos los pj». También funciona con la ventana del tracker minimizada. Solo cuentan los mensajes de tu propio chat con el bot.
+
+de: der Verkaufsstand war offen
+en: the vending shop was open
+fr: la boutique était ouverte
+es: la tienda estaba abierta

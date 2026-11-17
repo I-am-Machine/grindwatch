@@ -1,0 +1,7 @@
+[Unit]
+Description=Grindwatch: Wache des öffentlichen Wegs (Tailscale Funnel)
+After=tailscaled.service grindwatch-server.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/funnel-watch.sh

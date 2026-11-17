@@ -293,6 +293,10 @@ mod tests {
             base_frac: Some(266.0 / 421.0),
             eta_calc: Some((883_200.0, 2_400_000.0, 1_200_000.0)),
             eta_secs: Some(44.16 * 60.0),
+            job_frac: Some(180.0 / 421.0),
+            job_pct_per_h: Some(12.4),
+            job_fill_px: Some((180, 421)),
+            job_eta: Some((16_618.0, 16_549.0, 16_687.0)),
             active_secs: 2700.0,
             kills: Some(310),
             kills_per_h: Some(492.0),
@@ -313,7 +317,7 @@ mod tests {
             pot_items: vec![PotItem { sig: "b1".into(), name: Some("Blue Potion"), icon: None, count: Some(649), uses: 0, removed: false }],
             heal_on: true,
             heal: Some((88, Some(40.0), 0.0)),
-            stay: Some(StayView { map: "Payon Cave 1F".into(), since: "14:05".into(), kills: 1234, kill_secs: 7800.0, zeny: 1_234_567, zeny_secs: 7600.0, away: None }),
+            stay: Some(StayView { map: "Payon Cave 1F".into(), since: "14:05".into(), kills: 1234, kill_secs: 7800.0, zeny: 1_234_567, zeny_secs: 7600.0, items: vec![], away: None }),
             ..Default::default()
         };
         let off = CharView { id: 2, name: "Bandito".into(), state: ClientState::Live, level: Some(80), autohunt: Some(false), hunt: (Tone::Bad, "Autohunt aus".into()), ..Default::default() };
@@ -367,6 +371,8 @@ mod tests {
             "Lv 66",
             "EXP/h",
             "Level-Up in",
+            "Job-Level-Up in",
+            "4:37 h",
             "Kills",
             "492/h",
             "Zeny/h",

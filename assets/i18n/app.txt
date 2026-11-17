@@ -4,3 +4,38 @@ de: Automatisch
 en: Automatic
 fr: Automatique
 es: Automático
+
+de: Spiel-Prio
+en: Game priority
+fr: Priorité jeu
+es: Prioridad juego
+
+de: Alle Ragnarok-Clients laufen mit hoher Priorität, auch die im Hintergrund, die sich sonst selbst auf Leerlauf stellen. Ragnarok läuft als Administrator, darum ändert das ein kleiner Helfer mit Administratorrechten: Beim ersten Einschalten fragt Windows einmal, danach startet er bei jeder Anmeldung von selbst.
+en: All Ragnarok clients run at high priority, also the ones in the background, which otherwise set themselves to idle. Ragnarok runs as administrator, so a small helper with administrator rights does it: the first time you turn it on, Windows asks once; after that it starts by itself whenever you sign in.
+fr: Tous les clients Ragnarok tournent en priorité haute, y compris ceux en arrière-plan, qui sinon se mettent d'eux-mêmes en priorité basse. Ragnarok tourne en administrateur, c'est donc un petit assistant avec les droits d'administrateur qui s'en charge : à la première activation, Windows demande une fois, ensuite il démarre tout seul à chaque connexion.
+es: Todos los clientes de Ragnarok funcionan con prioridad alta, también los que están en segundo plano, que si no se ponen solos en inactivo. Ragnarok se ejecuta como administrador, así que lo hace un pequeño ayudante con derechos de administrador: la primera vez que lo activas, Windows pregunta una vez; después se inicia solo en cada inicio de sesión.
+
+de: Spiel-Prio fehlt
+en: Game priority missing
+fr: Priorité jeu absente
+es: Falta prioridad juego
+
+de: Der Helfer startet nicht: {}
+en: The helper does not start: {}
+fr: L'assistant ne démarre pas : {}
+es: El ayudante no se inicia: {}
+
+de: Der Helfer mit Administratorrechten ist nicht eingerichtet. Zum Einrichten den Schalter aus- und wieder einschalten.
+en: The helper with administrator rights is not set up. To set it up, turn the switch off and on again.
+fr: L'assistant avec les droits d'administrateur n'est pas installé. Pour l'installer, désactive puis réactive l'interrupteur.
+es: El ayudante con derechos de administrador no está configurado. Para configurarlo, desactiva y vuelve a activar el interruptor.
+
+de: Windows hat keine Administratorrechte gegeben, ohne sie kann Grindwatch die Priorität von Ragnarok nicht ändern. Zum neuen Versuch den Schalter einschalten.
+en: Windows gave no administrator rights; without them Grindwatch cannot change Ragnarok's priority. To try again, turn the switch on.
+fr: Windows n'a pas donné les droits d'administrateur ; sans eux, Grindwatch ne peut pas changer la priorité de Ragnarok. Pour réessayer, active l'interrupteur.
+es: Windows no dio derechos de administrador; sin ellos Grindwatch no puede cambiar la prioridad de Ragnarok. Para intentarlo de nuevo, activa el interruptor.
+
+de: Einrichten ging nicht: {}. Zum neuen Versuch den Schalter einschalten.
+en: Setup failed: {}. To try again, turn the switch on.
+fr: L'installation a échoué : {}. Pour réessayer, active l'interrupteur.
+es: La configuración falló: {}. Para intentarlo de nuevo, activa el interruptor.

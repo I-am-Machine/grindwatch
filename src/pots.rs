@@ -21,6 +21,14 @@ const ROWS: i32 = 4;
 const COUNT_DX: i32 = 19;
 const COUNT_DY: i32 = 20;
 const CELL: i32 = 7;
+/// Counts from 1000 on the client starts further left, over the icon ("2890" and "11033" in
+/// 3e45a7ee's inventory on 19.10.2026), up to 5 digits; smaller ones at `COUNT_DX`, up to 3.
+const COUNT_DX_WIDE: i32 = 5;
+/// Where the item icon of a slot may have pixels: 24 x 24 px from (bx + 5, by + 4), down into
+/// the count's rows (measured over the players' inventories).
+const ICON_DX: i32 = 5;
+const ICON_DY: i32 = 4;
+const ICON: i32 = 24;
 /// Dark pixels of an icon may touch a digit; more than this many in its box spoil the read.
 /// Pixels of a digit that the next slot's icon may hide on its right side.
 const MAX_COVERED: u32 = 4;
@@ -61,16 +69,114 @@ fn px(f: &Rgba, x: i32, y: i32) -> Option<[u8; 4]> {
     (x >= 0 && y >= 0 && (x as u32) < f.w && (y as u32) < f.h).then(|| f.px(x as u32, y as u32))
 }
 
-/// The count shown in the slot whose top-left corner is (bx, by), if there is one.
+/// The count shown in the slot whose top-left corner is (bx, by), if there is one. `None` also
+/// where it cannot be read for sure: a count cut short reads as another number ("288" as "28").
 fn read_count(f: &Rgba, bx: i32, by: i32) -> Option<u32> {
-    read_digits(f, bx + COUNT_DX, by + COUNT_DY, bx + PITCH, 9)
+    let y0 = by + COUNT_DY;
+    // The next slot's icon from here, drawn after this count, and its count from 1000 on with
+    // the light rim around its digits one pixel before ("2890" next to "130" took a pixel of the
+    // 0); this slot's own icon left of and above `own`, drawn before it.
+    let cover_x = bx + PITCH + ICON_DX - 1;
+    let own = (bx + ICON_DX + ICON, by + ICON_DY + ICON);
+    let (wide, unclear) = count_digits(f, bx + COUNT_DX_WIDE, y0, cover_x, own, 5);
+    if wide.len() >= 4 {
+        return if unclear { None } else { wide.parse().ok() };
+    }
+    // Every digit has ink in its bottom row, which lies below the icon: ink there left of the
+    // usual place is a count of 1000 or more whose digits over the icon did not read, and the
+    // usual place holds only its last ones ("2890" read "90", "21376" read "376").
+    if (0..6).any(|x| px(f, bx + COUNT_DX - CELL + x, own.1).is_some_and(ink)) {
+        return None;
+    }
+    let (text, unclear) = count_digits(f, bx + COUNT_DX, y0, cover_x, own, 3);
+    if unclear {
+        return None;
+    }
+    text.parse().ok().filter(|n| *n > 0)
+}
+
+/// What a digit box of an inventory count shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum DigitBox {
+    Digit(char),
+    /// Nothing but what the slot's own icon may put there: the count ended.
+    Empty,
+    /// Ink that is no digit (the mouse pointer over it, say): the count cannot be read.
+    Unclear,
+}
+
+/// The digits of an inventory count from the box at (x0, y0) on, at most `max`, and whether the
+/// box after them showed ink that is no digit (see `inventory_digit`).
+fn count_digits(f: &Rgba, x0: i32, y0: i32, cover_x: i32, own: (i32, i32), max: i32) -> (String, bool) {
+    let mut text = String::new();
+    for k in 0..max {
+        match inventory_digit(f, x0 + CELL * k, y0, cover_x, own) {
+            DigitBox::Digit(ch) => text.push(ch),
+            DigitBox::Empty => break,
+            DigitBox::Unclear => return (text, true),
+        }
+    }
+    (text, false)
+}
+
+/// The digit box at (x0, y0) of an inventory count (the digits of `GLYPHS`, 6 px wide, 9 rows
+/// high). Pixels from `cover_x` on may lie under the next slot's icon, which the client draws
+/// after this count: the third digit of "288" reaches under it, and with an icon there the 8
+/// lost its right side and the count read "28" (as did "130", until 1.3.249). A digit reaching
+/// there is told by its pixels left of `cover_x` alone, each as the glyph has it: those 3
+/// columns tell every digit apart (0 and 8 differ in 3 pixels, the others in more). Left of and
+/// above `own` lies the slot's own icon, whose dark outline may touch a digit.
+fn inventory_digit(f: &Rgba, x0: i32, y0: i32, cover_x: i32, own: (i32, i32)) -> DigitBox {
+    let ink_at = |x: i32, y: i32| px(f, x0 + x, y0 + y).is_some_and(ink);
+    let covered = x0 + 6 > cover_x;
+    // (score, digit) of every glyph that fits.
+    let mut fits: Vec<(i32, char)> = Vec::new();
+    for (ch, rows_of) in GLYPHS.iter().filter(|(c, _)| c.is_ascii_digit()) {
+        // The glyph rows 3..12 of the weight font; "1" is 5 wide and sits at the right.
+        let rows_of = &rows_of[3..12];
+        let pad = 6 - rows_of[0].len();
+        let (mut n, mut extra, mut missing) = (0, 0, 0);
+        for (y, row) in rows_of.iter().enumerate() {
+            let row = row.as_bytes();
+            for x in 0..6 {
+                if x0 + x as i32 >= cover_x {
+                    continue;
+                }
+                let want = x >= pad && row[x - pad] == b'#';
+                match (want, ink_at(x as i32, y as i32)) {
+                    (true, true) => n += 1,
+                    (true, false) => missing += 1,
+                    (false, true) => extra += 1,
+                    _ => {}
+                }
+            }
+        }
+        let fit = missing == 0 && n > 0 && if covered { extra == 0 } else { extra <= MAX_EXTRA };
+        if fit {
+            fits.push((n - 2 * extra as i32, *ch));
+        }
+    }
+    match (covered, fits.len()) {
+        (true, 1) => return DigitBox::Digit(fits[0].1),
+        (false, 1..) => return DigitBox::Digit(fits.iter().max_by_key(|(score, _)| *score).unwrap().1),
+        _ => {}
+    }
+    let stray = (0..9)
+        .flat_map(|y| (0..6).map(move |x| (x, y)))
+        .filter(|&(x, y)| x0 + x < cover_x && !(x0 + x < own.0 && y0 + y < own.1) && ink_at(x, y))
+        .count();
+    if stray >= 2 {
+        DigitBox::Unclear
+    } else {
+        DigitBox::Empty
+    }
 }
 
 /// A count in the client's small digit font (the digits of `GLYPHS`, 6 px wide in 7 px cells, 9
-/// rows high) whose first digit's box starts at (x0, y0): `rows` of the 9 glyph rows are looked
-/// at (8 where the bottom row is cut off, as the quick slots of the shortcut bar do). A digit
-/// from `next_x` on lies under the next slot, whose icon may cover its right side ("119" with an
-/// item next to it): a few missing pixels there are fine.
+/// rows high) whose first digit's box starts at (x0, y0), as the quick slots of the shortcut bar
+/// show it: `rows` of the 9 glyph rows are looked at (8 where the bottom row is cut off). A digit
+/// from `next_x` on lies under the next slot, whose icon may cover its right side: a few missing
+/// pixels there are fine.
 pub(crate) fn read_digits(f: &Rgba, x0: i32, y0: i32, next_x: i32, rows: usize) -> Option<u32> {
     let rows = rows.clamp(8, 9);
     let mut text = String::new();
@@ -1459,6 +1565,72 @@ mod tests {
         let herbs: Vec<u32> = read_slots(&fixture("inventory_items_herbs.png")).iter().map(|s| s.count).collect();
         assert_eq!(herbs, vec![1, 300, 16, 20, 14, 57, 2, 6, 5, 3, 1, 119, 1, 1, 1]);
         assert!(read_slots(&Rgba::new(800, 600)).is_empty());
+    }
+
+    /// A count's third digit reaches under the next slot's icon, which the client draws after
+    /// it. The real "119" with its 9 swapped for every digit, the next icon over the right two
+    /// columns down to its bottom row (its outline dark): each reads whole. Until 1.3.249 a digit
+    /// that lost pixels there was no digit and the count ended before it ("288" read "28").
+    #[test]
+    fn reads_the_third_digit_under_the_next_icon() {
+        crate::skip_without_fixtures!();
+        let f = fixture("inventory_items_herbs.png");
+        let (zx, zy) = find_zeny_label(&f).unwrap();
+        // Slot 11: row 1, column 4.
+        let (bx, by) = (zx as i32 + GRID_DX + 4 * PITCH, zy as i32 + GRID_DY + PITCH);
+        assert_eq!(read_count(&f, bx, by), Some(119));
+        let (x0, y0) = (bx + COUNT_DX + 2 * CELL, by + COUNT_DY);
+        for (d, rows) in GLYPHS.iter().filter(|(c, _)| c.is_ascii_digit()) {
+            let rows = &rows[3..12];
+            let pad = 6 - rows[0].len();
+            let mut g = f.clone();
+            for y in 0..9 {
+                for x in 0..6 {
+                    let p = match (x, y) {
+                        (4, 0..=7) => [40, 30, 20, 255],
+                        (5, 0..=7) => [181, 115, 66, 255],
+                        _ if x >= pad && rows[y].as_bytes()[x - pad] == b'#' => [0, 0, 0, 255],
+                        _ => [255, 255, 255, 255],
+                    };
+                    let i = (((y0 + y as i32) as u32 * g.w + (x0 + x as i32) as u32) * 4) as usize;
+                    g.data[i..i + 4].copy_from_slice(&p);
+                }
+            }
+            assert_eq!(read_count(&g, bx, by), Some(110 + d.to_digit(10).unwrap()), "{d}");
+        }
+    }
+
+    /// The counts of the inventory in a picture, the game's own look or the classic one.
+    fn counts_of(f: &Rgba) -> Vec<(usize, u32)> {
+        let slots = match find_zeny_label(f) {
+            Some(_) => read_slots(f),
+            None => {
+                let at = crate::basicinfo::windows(f).into_iter().find(|&at| classic_inventory(f, at)).unwrap();
+                read_grid(f, (at.0 + CLASSIC_FIRST.0, at.1 + CLASSIC_FIRST.1), CLASSIC_ROWS)
+            }
+        };
+        slots.iter().map(|s| (s.index, s.count)).collect()
+    }
+
+    /// Players' inventories of 19.10.2026: "130" with the next slot's "2890" over the right of
+    /// its 0 (3e45a7ee, read "13" and "90" until 1.3.249); counts from 1000 on, which the client
+    /// starts over the icon ("21376" of 3e6f8a44 read "376", the four stacks "1026" … of
+    /// 169eec6f read "26" …); and the mouse pointer right of a "1" (47da25ab, under the tooltip
+    /// "First Aid Box"): that count is not read rather than maybe cut short, its icon stays.
+    #[test]
+    fn reads_long_counts_whole_or_not_at_all() {
+        crate::skip_without_fixtures!();
+        let values = |name: &str| counts_of(&fixture(name)).into_iter().map(|(_, n)| n).collect::<Vec<u32>>();
+        assert_eq!(values("inventory_counts_130_2890.png"), vec![1, 28, 95, 130, 2890, 5, 25, 1, 25, 25, 1, 26, 51, 7, 3]);
+        assert_eq!(values("inventory_counts_21376.png"), vec![7, 49, 3, 4, 9, 14, 14, 5, 25, 1, 21376, 2, 7, 1, 40, 5, 5, 5, 20, 20, 2]);
+        assert_eq!(values("inventory_counts_1026_classic.png"), vec![4, 13, 1026, 1025, 1021, 1050, 43, 20]);
+        let f = fixture("inventory_counts_pointer_classic.png");
+        let read = counts_of(&f);
+        assert_eq!(read.len(), 19, "{read:?}");
+        assert!(read.iter().all(|&(i, _)| i != 5), "{read:?}");
+        assert_eq!(read[..6], [(0, 10), (1, 66), (2, 6), (3, 29), (4, 15), (6, 71)]);
+        let at = crate::basicinfo::windows(&f).into_iter().find(|&at| classic_inventory(&f, at)).unwrap();
+        assert_eq!(grid_icons(&f, (at.0 + CLASSIC_FIRST.0, at.1 + CLASSIC_FIRST.1), CLASSIC_ROWS).len(), 20);
     }
 
     #[test]

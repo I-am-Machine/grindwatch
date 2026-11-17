@@ -1,15 +1,17 @@
 //! The tracker's own logs to the market server: the end of the market log
 //! (`debug/markt-protokoll.txt`) and of the logs that tell what the tracker made of each client
-//! meanwhile (weight and map every minute, names, lobby screens, autohunt, updates, level-ups). They go
-//! whenever the market log changed since they last went, at most once an hour and first two
-//! minutes after the start.
+//! meanwhile (weight and map every minute, names, lobby screens, autohunt, updates, level-ups).
+//! They go only while the market server asks this tracker for its debug data (`debugreq`): at
+//! once when that begins, as they are, then whenever one of them changed, at most every
+//! [`EVERY`].
 //!
 //! On 17.10.2026 a player opened more than 200 stores; his tracker sent the first 14 (11:10 to
 //! 11:11), then no price, no record of the market and no report, while it kept sending map values.
 //! Whether it stopped reading his window or read nothing in it is only in the logs on his PC, and
-//! the players will not walk the market again to find out. The players are beta testers: the
-//! logs go without asking. They hold what the game showed (characters, maps, merchants, items,
-//! prices) and nothing of the PC.
+//! the players will not walk the market again to find out. Until 1.3.225 the logs went from every
+//! tracker without asking; with the pictures and records that was gigabytes a day through the
+//! server PC's line (20.10.2026), so now they wait for the operator's question. They hold what the
+//! game showed (characters, maps, merchants, items, prices) and nothing of the PC.
 //!
 //! The server keeps them in `protokoll-meldungen/<installation>/<day>/<time>_<log>` next to its
 //! database, at most [`CAP`] bytes and [`DAYS`] days; nothing of it goes to other players.
@@ -37,11 +39,11 @@ pub const FILES: &[(&str, usize)] = &[
     // log lost kills was only on her PC).
     ("levelup-protokoll.csv", 32 * 1024),
 ];
-/// The market log's time of change when the logs last went (Unix seconds), in the data folder.
+/// The newest time of change of the logs when they last went (Unix seconds), in the data folder.
 pub const MARKER: &str = "debug/protokolle-gesendet.txt";
-/// The first look after the start, and then how often.
+/// The first look after the start, and then how often while the server asks for them.
 pub const FIRST_AFTER: Duration = Duration::from_secs(120);
-pub const EVERY: Duration = Duration::from_secs(3600);
+pub const EVERY: Duration = Duration::from_secs(900);
 /// A market log older than this when no logs went yet is not sent (a tracker updated long after
 /// its last market).
 pub const FRESH_SECS: i64 = 2 * 86_400;
@@ -81,19 +83,24 @@ fn tail(path: &Path, max: usize) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes[from..]).replace('\0', ""))
 }
 
-/// The market log's time of change, Unix seconds.
+/// The newest time of change of the logs, Unix seconds (the market log alone until 1.3.225: a
+/// tracker hunting without a store sent no EXP or weight log).
 fn changed(data: &Path) -> Option<i64> {
-    let m = std::fs::metadata(data.join(FILES[0].0)).ok()?.modified().ok()?;
-    Some(m.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64)
+    FILES
+        .iter()
+        .filter_map(|(p, _)| std::fs::metadata(data.join(p)).ok()?.modified().ok())
+        .filter_map(|m| Some(m.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64))
+        .max()
 }
 
-/// The logs of the tracker whose data folder is `data`, when its market log changed since they
-/// last went (a market log of the last [`FRESH_SECS`] when none went yet), with that log's time
-/// of change for [`sent`].
-pub fn collect(data: &Path, install: &str, now: i64) -> Option<(LogReport, i64)> {
+/// The logs of the tracker whose data folder is `data`, when one of them changed since they last
+/// went (logs of the last [`FRESH_SECS`] when none went yet), or `all` the same as they are, with
+/// their newest time of change for [`sent`].
+pub fn collect(data: &Path, install: &str, now: i64, all: bool) -> Option<(LogReport, i64)> {
     let at = changed(data)?;
     let last = std::fs::read_to_string(data.join(MARKER)).ok().and_then(|s| s.trim().parse::<i64>().ok());
     match last {
+        _ if all => {}
         Some(t) if at <= t => return None,
         None if now - at > FRESH_SECS => return None,
         _ => {}
@@ -111,25 +118,24 @@ pub fn sent(data: &Path, at: i64) {
     let _ = std::fs::write(p, at.to_string());
 }
 
-/// Counts the market log as it is now as sent: with the diagnostic reports switched on again,
-/// the logs go once the market reading writes something new, not at once for the time they
-/// were off.
+/// Counts the logs as they are now as sent: with the diagnostic reports switched on again, the
+/// logs go once something new is written, not for the time they were off.
 pub fn skip(data: &Path) {
     if let Some(at) = changed(data) {
         sent(data, at);
     }
 }
 
-/// Sends the logs when they changed (see [`collect`]); whether the server took them (also when
-/// nothing was to go).
-pub fn send(data: &Path, url: &str, install: &str, key: &str) -> bool {
-    let Some((r, at)) = collect(data, install, chrono::Utc::now().timestamp()) else { return true };
+/// Sends the logs when they changed, or `all` as they are (see [`collect`]); whether the server
+/// took them (also when nothing was to go).
+pub fn send(data: &Path, url: &str, install: &str, key: &str, all: bool) -> bool {
+    let Some((r, at)) = collect(data, install, chrono::Utc::now().timestamp(), all) else { return true };
     let body = serde_json::to_vec(&r).unwrap_or_default();
     let mut headers = Vec::new();
     if !key.is_empty() {
         headers.push((crate::market::KEY_HEADER, key));
     }
-    let reply = crate::market_net::post_json(&format!("{url}{PATH}"), &headers, &body, TIMEOUT);
+    let reply = crate::market_net::post_debug(&format!("{url}{PATH}"), &headers, &body, TIMEOUT, true);
     // Taken, or refused as wrong (sending it again would not make it right).
     let done = matches!(&reply, Ok(r) if r.status == 200 || r.status == 400 || r.status == 413);
     if done {
@@ -192,27 +198,34 @@ mod tests {
         d
     }
 
-    /// The logs go once the market log changed, cut at a line start, and not again until it
-    /// changes; the server keeps them per installation and day and refuses other files.
+    /// The logs go once one of them changed, cut at a line start, and not again until one
+    /// changes, unless the server's question just began (`all`); the server keeps them per
+    /// installation and day and refuses other files.
     #[test]
     fn logs_go_when_the_market_log_changed() {
         let data = folder("data");
         let now = chrono::Utc::now().timestamp();
-        assert!(collect(&data, "b382af6668ba9c4b", now).is_none(), "no market log, nothing to send");
+        assert!(collect(&data, "b382af6668ba9c4b", now, true).is_none(), "no log, nothing to send");
         let long: String = (0..40_000).map(|i| format!("17.10. 11:{:02}:{:02}  Kasuu (Prontera Market Street)  Verkaufsstand {i}\r\n", i / 60 % 60, i % 60)).collect();
         std::fs::write(data.join("debug/markt-protokoll.txt"), &long).unwrap();
         std::fs::write(data.join("gewicht-protokoll.csv"), "17.10.2026;11:12:00;Kasuu;Prontera Market Street;aus;100;5800;1,7\r\n").unwrap();
-        let (r, at) = collect(&data, "b382af6668ba9c4b", now).expect("a fresh market log goes");
+        let (r, at) = collect(&data, "b382af6668ba9c4b", now, false).expect("a fresh market log goes");
         assert_eq!(r.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["markt-protokoll.txt", "gewicht-protokoll.csv"]);
         let market = &r.files[0].text;
         assert!(market.len() <= 320 * 1024 && market.starts_with("17.10. ") && market.ends_with("Verkaufsstand 39999\r\n"), "{}", &market[..80]);
         assert_eq!(r.check(), Ok(()));
         sent(&data, at);
-        assert!(collect(&data, "b382af6668ba9c4b", now).is_none(), "unchanged since it went");
+        assert!(collect(&data, "b382af6668ba9c4b", now, false).is_none(), "unchanged since it went");
+        assert!(collect(&data, "b382af6668ba9c4b", now, true).is_some(), "asked anew: as they are");
         std::fs::write(data.join(MARKER), (at - 1).to_string()).unwrap();
-        assert!(collect(&data, "b382af6668ba9c4b", now).is_some(), "changed since");
+        assert!(collect(&data, "b382af6668ba9c4b", now, false).is_some(), "changed since");
         let _ = std::fs::remove_file(data.join(MARKER));
-        assert!(collect(&data, "b382af6668ba9c4b", now + FRESH_SECS + 60).is_none(), "an old market log when none went yet");
+        assert!(collect(&data, "b382af6668ba9c4b", now + FRESH_SECS + 60, false).is_none(), "old logs when none went yet");
+        // Hunting without a store: the weight log alone changed.
+        let hunt = folder("hunt");
+        std::fs::write(hunt.join("gewicht-protokoll.csv"), "20.10.2026;01:12:00;Kasuu;Nordfeld Cave 2F;an;100;5800;1,7\r\n").unwrap();
+        assert!(collect(&hunt, "b382af6668ba9c4b", now, false).is_some(), "another log than the market's changed");
+        let _ = std::fs::remove_dir_all(&hunt);
 
         let mut bad = r.clone();
         bad.files.push(LogFile { name: "config.json".into(), text: "{}".into() });
@@ -242,9 +255,9 @@ mod tests {
         let data = folder("skip");
         std::fs::write(data.join(FILES[0].0), "13:00 Verkaufsstand: Laden\n").unwrap();
         let now = chrono::Utc::now().timestamp();
-        assert!(collect(&data, "abcdefgh", now).is_some(), "a fresh market log goes");
+        assert!(collect(&data, "abcdefgh", now, false).is_some(), "a fresh market log goes");
         skip(&data);
-        assert!(collect(&data, "abcdefgh", now).is_none(), "nothing new since switching on");
+        assert!(collect(&data, "abcdefgh", now, false).is_none(), "nothing new since switching on");
         let _ = std::fs::remove_dir_all(&data);
     }
 }

@@ -1,7 +1,7 @@
 use grindwatch::telegram::SendResult;
 use crate::engine::{prices_path, CharView, ClientState, InvView, Notice, PotWeightGap, Shared, StayView, Tone, WeightSource, UNNAMED};
 use grindwatch::pricebook::PriceBook;
-use grindwatch::config::TelegramConfig;
+use grindwatch::config::{MapTotalShow, TelegramConfig};
 use grindwatch::telegram::{Cmd, Notifier, Status};
 use grindwatch::vitals::Vital;
 use crate::platform;
@@ -243,7 +243,7 @@ fn inv_hint(c: &CharView) -> Option<&'static str> {
         } else if c.basic_bar_over {
             tr!("Gewicht verdeckt: die Skill-Leiste liegt über dem Basic-Information-Fenster. Bitte die Leiste oder das Fenster zur Seite schieben, so dass die Zeile mit dem Gewicht frei ist.")
         } else if c.basic_open {
-            tr!("Gewicht verdeckt: das Basic-Information-Fenster ist offen, aber über der Zeile mit dem Gewicht liegt etwas (ein anderes Fenster, ein Chatfenster). Bitte die Zeile frei lassen.")
+            tr!("Gewicht verdeckt: das Basic-Information-Fenster ist offen, aber über den Zahlen des Gewichts liegt etwas, meist der Mauszeiger des Spiels (er bleibt stehen, wo die Maus zuletzt im Spielfenster war). Bitte die Maus im Spielfenster kurz zur Seite bewegen.")
         } else {
             tr!("Gewicht nicht lesbar: bitte das Basic-Information-Fenster groß offen lassen (Alt+V).")
         });
@@ -525,6 +525,7 @@ fn price_rule() -> &'static str {
 /// What EXP/h means and how it is calculated, with the character's own numbers.
 fn exp_tip(c: &CharView) -> String {
     let mut t = match (c.base_per_h, c.exp_window, c.bar_window) {
+        _ if c.max_level => tr!("Höchststufe erreicht: Das Spiel zeichnet im Charakterfenster keinen Base-Balken mehr und gibt keine Base-EXP mehr (die Kampfmeldung zeigt keine EXP-Zeilen). Darum gibt es hier kein EXP pro Stunde und kein „Level-Up in“; Kills, Beute und Zeny pro Stunde zählen weiter.").to_string(),
         (Some(r), Some((sum, span)), _) => trf!(
             "Base EXP pro Stunde, aus der Kampfmeldung gezählt.\nRechnung: {}.\nJede Zeile „You gained … Base EXP“ der Kampfmeldung wird gelesen und addiert, nichts vom Balken hochgerechnet. Teilt der Char EXP mit einem anderen Char hier, kommen dessen Zeilen dazu, die das eigene Fenster verpasst hat.\nImmer die letzten 15 Minuten, bei allen Chars gleich: so zeigt die Zahl das Tempo von jetzt, eine Pause oder ein Mapwechsel schlägt nach wenigen Minuten durch. In den ersten 15 Minuten zählt die Zeit seit Beginn der Messung. „Level-Up in“ rechnet ruhiger, mit der letzten Stunde Jagd.",
             per_hour_calc(&format!("{} EXP", fmt_int(sum)), span, true, &fmt_int(r.round() as u64))
@@ -641,6 +642,24 @@ fn no_loot_tip() -> &'static str {
     tr!("Hebt beim Farmen nichts auf: das Gewicht steigt nicht. Darum wird das Inventar nicht voll.")
 }
 
+/// "lootet selten" (it picked something up while hunting, within the last day) or "lootet
+/// nicht", for a character whose inventory does not fill (`no_loot`).
+fn no_loot_word(c: &CharView) -> &'static str {
+    if c.looted_ago.is_some() {
+        tr!("lootet selten")
+    } else {
+        tr!("lootet nicht")
+    }
+}
+
+/// What "lootet selten" means: when it last picked something up.
+fn rare_loot_tip(ago: f64) -> String {
+    trf!(
+        "Hebt beim Farmen nur selten etwas auf, zuletzt vor {}: etwa ein Autohunt, der nur Karten aufhebt. Das Gewicht steigt kaum, darum wird das Inventar so bald nicht voll.",
+        duration_text(ago.max(60.0))
+    )
+}
+
 fn loot_off_full_tip() -> &'static str {
     tr!("Loot ist für diesen Char ausgeschaltet (Schalter „Loot“ in der Übersicht): er hebt nichts auf, das Inventar wird nicht voll.")
 }
@@ -697,7 +716,7 @@ fn full_tip_plain(c: &CharView) -> String {
         return loot_off_full_tip().into();
     }
     if c.no_loot {
-        return no_loot_tip().into();
+        return c.looted_ago.map_or_else(|| no_loot_tip().into(), rare_loot_tip);
     }
     if let (Some(free_in), Some((cur, max, _))) = (c.pots_over, c.weight) {
         let max_f = max.max(1) as f64;
@@ -908,45 +927,134 @@ fn session_tip(c: &CharView) -> String {
     t
 }
 
-/// The "Map gesamt" line of a character's row in the overview: its kills and Zeny on the map it
-/// farms, since it came there (a short visit elsewhere keeps them, a longer map change starts
-/// them over, see `grindwatch::mapstay`), the amount in semibold with its average per hour beside
-/// it; how long it was counted shows in the tooltip.
-fn stay_line(ui: &mut egui::Ui, c: &CharView) {
-    let Some(s) = &c.stay else { return };
-    let kills_total = c.kills.is_some().then(|| {
-        let rate = (s.kill_secs >= 300.0).then(|| format!("{}/h", fmt_int((s.kills as f64 / s.kill_secs * 3600.0).round() as u64)));
-        (format!("{} Kills", fmt_int(s.kills)), rate)
-    });
-    let zeny_total = (s.zeny > 0 || s.zeny_secs > 0.0).then(|| {
-        let rate = (s.zeny_secs >= 300.0).then(|| format!("{}/h", zeny_tiny(s.zeny as f64 / s.zeny_secs * 3600.0)));
-        (zeny_short(s.zeny as f64), rate)
-    });
-    if kills_total.is_some() || zeny_total.is_some() {
-        let tip = stay_tip(c, s);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            ui.label(RichText::new(tr!("Map gesamt")).font(reg(10.0)).color(MUTED)).on_hover_text(&tip);
-            for (k, part) in [kills_total, zeny_total].into_iter().flatten().enumerate() {
-                if k > 0 {
-                    ui.add_space(8.0);
-                }
-                ui.label(RichText::new(&part.0).font(semi(11.0)).color(TEXT)).on_hover_text(&tip);
-                if let Some(r) = &part.1 {
-                    ui.label(RichText::new(r).font(reg(10.0)).color(MUTED)).on_hover_text(&tip);
-                }
+/// The "Map gesamt" line of a character's row in the overview: what it got on the map it farms,
+/// since it came there (a short visit elsewhere keeps it, a longer map change starts it over, see
+/// `grindwatch::mapstay`). What shows is the player's choice (`show`): its kills, the loot's
+/// Zeny, and how many of chosen items it picked up there ("1.234 Witch Starsand"), each amount in
+/// semibold with its average per hour beside it; how long it was counted shows in the tooltip.
+/// A click on "Map gesamt" opens the choice; the new one comes back once the player changed it.
+fn stay_line(ui: &mut egui::Ui, c: &CharView, show: &MapTotalShow) -> Option<MapTotalShow> {
+    let s = c.stay.as_ref()?;
+    let parts = stay_parts(c, s, show);
+    // Nothing counted yet and nothing chosen: no line, as before the choice. A choice of the
+    // player's always shows the line, so the menu stays in reach.
+    if parts.is_empty() && *show == MapTotalShow::default() {
+        return None;
+    }
+    let tip = stay_tip(c, s, show);
+    let mut changed = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        // "Map gesamt" with a small arrow: a click opens the choice (only for a named character,
+        // the choice is kept by name).
+        let choosable = c.name != UNNAMED;
+        let sense = if choosable { Sense::click() } else { Sense::hover() };
+        let label = ui.add(egui::Label::new(RichText::new(tr!("Map gesamt")).font(reg(10.0)).color(MUTED)).sense(sense));
+        let resp = if choosable {
+            let (r, arrow) = ui.allocate_exact_size(Vec2::new(8.0, 10.0), Sense::click());
+            let hot = label.hovered() || arrow.hovered();
+            let col = if hot { TEXT } else { MUTED };
+            let m = Pos2::new(r.center().x, r.center().y + 1.5);
+            ui.painter().line_segment([m + Vec2::new(-3.0, -2.5), m], Stroke::new(1.3, col));
+            ui.painter().line_segment([m + Vec2::new(3.0, -2.5), m], Stroke::new(1.3, col));
+            let both = label.union(arrow);
+            if both.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
-            // On a short visit elsewhere: which map the totals belong to.
-            if s.away.is_some() {
+            both.on_hover_text(format!("{}\n\n{}", tr!("Klicken: auswählen, was in dieser Zeile steht (Kills, Zeny, Items wie Witch Starsand)."), tip))
+        } else {
+            label.on_hover_text(&tip)
+        };
+        if choosable {
+            // Kept by the character's name: the rows of the overview move with the weight.
+            let id = egui::Id::new(("map-gesamt-wahl", &c.name));
+            egui::Popup::menu(&resp).id(id).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                changed = map_total_menu(ui, s, show);
+            });
+        }
+        for (k, part) in parts.iter().enumerate() {
+            if k > 0 {
                 ui.add_space(8.0);
-                ui.add(egui::Label::new(RichText::new(trf!("auf {}", s.map)).font(reg(10.0)).color(MUTED)).truncate()).on_hover_text(&tip);
             }
-        });
+            ui.label(RichText::new(&part.0).font(semi(11.0)).color(TEXT)).on_hover_text(&tip);
+            if let Some(r) = &part.1 {
+                ui.label(RichText::new(r).font(reg(10.0)).color(MUTED)).on_hover_text(&tip);
+            }
+        }
+        // On a short visit elsewhere: which map the totals belong to.
+        if s.away.is_some() {
+            ui.add_space(8.0);
+            ui.add(egui::Label::new(RichText::new(trf!("auf {}", s.map)).font(reg(10.0)).color(MUTED)).truncate()).on_hover_text(&tip);
+        }
+    });
+    changed
+}
+
+/// The amounts of the "Map gesamt" line in the order shown, each with its average per hour once
+/// 5 minutes are behind it: the kills ("1.234 Kills", "317/h"), the loot's Zeny ("1,23 Mio z",
+/// "317k/h") and the chosen items ("57 Witch Starsand", "14/h"; 0 while none was picked up).
+fn stay_parts(c: &CharView, s: &StayView, show: &MapTotalShow) -> Vec<(String, Option<String>)> {
+    let mut parts = Vec::new();
+    if show.kills && c.kills.is_some() {
+        let rate = (s.kill_secs >= 300.0).then(|| format!("{}/h", fmt_int((s.kills as f64 / s.kill_secs * 3600.0).round() as u64)));
+        parts.push((format!("{} Kills", fmt_int(s.kills)), rate));
+    }
+    if show.zeny && (s.zeny > 0 || s.zeny_secs > 0.0) {
+        let rate = (s.zeny_secs >= 300.0).then(|| format!("{}/h", zeny_tiny(s.zeny as f64 / s.zeny_secs * 3600.0)));
+        parts.push((zeny_short(s.zeny as f64), rate));
+    }
+    for item in &show.items {
+        let n = stay_item(s, item);
+        parts.push((format!("{} {}", fmt_int(n), item), (s.zeny_secs >= 300.0).then(|| format!("{}/h", items_per_hour(n, s.zeny_secs)))));
+    }
+    parts
+}
+
+/// The choice of the "Map gesamt" line: kills, Zeny, and every item picked up on the map (most
+/// first, with the amount), ticked on and off. Items chosen earlier that were not picked up here
+/// stay in the list (with 0) so they can be ticked off. Returns the new choice once it changed.
+fn map_total_menu(ui: &mut egui::Ui, s: &StayView, show: &MapTotalShow) -> Option<MapTotalShow> {
+    let mut next = show.clone();
+    ui.set_min_width(220.0);
+    ui.label(RichText::new(tr!("In der Zeile „Map gesamt“ zeigen:")).font(semi(12.0)).color(TEXT));
+    ui.add_space(2.0);
+    ui.checkbox(&mut next.kills, RichText::new(tr!("Kills auf der Map")).font(reg(12.0)));
+    ui.checkbox(&mut next.zeny, RichText::new(tr!("Zeny (Wert des Loots)")).font(reg(12.0)));
+    ui.separator();
+    ui.label(RichText::new(trf!("Aufgehoben auf {}:", s.map)).font(reg(11.0)).color(MUTED));
+    let gone: Vec<&String> = show.items.iter().filter(|i| !s.items.iter().any(|(k, _)| k == *i)).collect();
+    if s.items.is_empty() && gone.is_empty() {
+        ui.label(RichText::new(tr!("noch nichts")).font(reg(11.5)).color(MUTED));
+    }
+    egui::ScrollArea::vertical().id_salt("map_total_items").max_height(260.0).show(ui, |ui| {
+        let rows = s.items.iter().map(|(k, n)| (k, *n)).chain(gone.into_iter().map(|k| (k, 0)));
+        for (item, n) in rows {
+            let mut on = next.items.contains(item);
+            if ui.checkbox(&mut on, RichText::new(format!("{} ({})", item, fmt_int(n))).font(reg(12.0))).changed() {
+                next.toggle_item(item);
+            }
+        }
+    });
+    (next != *show).then_some(next)
+}
+
+/// How many of the item the character picked up during the stay.
+fn stay_item(s: &StayView, item: &str) -> u64 {
+    s.items.iter().find(|(k, _)| k == item).map_or(0, |(_, n)| *n)
+}
+
+/// Items per hour: whole numbers, one decimal under 10 ("2,5"), so a rare drop does not read 0.
+fn items_per_hour(n: u64, secs: f64) -> String {
+    let r = n as f64 / secs * 3600.0;
+    if n > 0 && r < 10.0 {
+        decimal(&format!("{:.1}", r))
+    } else {
+        fmt_int(r.round() as u64)
     }
 }
 
 /// What the "Map gesamt" line of the overview counts (see `grindwatch::mapstay`).
-fn stay_tip(c: &CharView, s: &StayView) -> String {
+fn stay_tip(c: &CharView, s: &StayView, show: &MapTotalShow) -> String {
     let away_min = (grindwatch::mapstay::AWAY_SECS / 60.0).round();
     // The averages beside the totals, spelled out once there are 5 minutes behind them.
     let kills = if s.kill_secs >= 300.0 {
@@ -969,6 +1077,17 @@ fn stay_tip(c: &CharView, s: &StayView) -> String {
         away_min,
         s.map
     );
+    // The chosen items, counted like the Zeny in the farm time.
+    for item in &show.items {
+        let n = stay_item(s, item);
+        let amount = format!("{} {}", fmt_int(n), item);
+        let calc = if s.zeny_secs >= 300.0 {
+            per_hour_calc(&amount, s.zeny_secs, false, &items_per_hour(n, s.zeny_secs))
+        } else {
+            trf!("{} in {} Farmzeit (pro Stunde ab 5 Minuten)", amount, duration_text(s.zeny_secs))
+        };
+        t.push_str(&format!("\n{}: {}.", item, calc));
+    }
     if let Some(away) = s.away {
         let now_on = c.map.as_ref().map_or(tr!("auf einer anderen Map").to_string(), |m| trf!("auf {}", m));
         t.push_str(&trf!(
@@ -1188,6 +1307,9 @@ fn level_up_sub(c: &CharView) -> String {
 
 /// Time to the next base level at the current pace, for the overview and the game overlay.
 fn level_up_cell(c: &CharView) -> (String, Color32) {
+    if c.max_level {
+        return (tr!("Höchststufe").to_string(), MUTED);
+    }
     match (level_up_text(c, true), c.base_per_h) {
         (Some(t), _) => (t, TEXT),
         (None, None) => (tr!("misst…").to_string(), MUTED),
@@ -1195,11 +1317,59 @@ fn level_up_cell(c: &CharView) -> (String, Color32) {
     }
 }
 
+/// "Job-Level-Up in" as text, like `level_up_text`: in the character's view the range how early
+/// and late the job level may come, one time in the overview and the game overlay ("short"),
+/// only the upper end where it may come any moment ("< 7 min").
+fn job_up_text(c: &CharView, short: bool) -> Option<String> {
+    let (e, lo, hi) = c.job_eta?;
+    let d = |s: f64| if short { duration_short(s) } else { duration_text(s) };
+    Some(match range_text(lo, hi) {
+        _ if lo < 60.0 => format!("< {}", d((hi / 60.0).ceil() * 60.0)),
+        Some(r) if !short => r,
+        _ => d(e),
+    })
+}
+
+/// Time to the next job level, for the overview and the game overlay: "misst…" while there is no
+/// Job progress per hour yet, "–" while the bar does not move or its fill is not read.
+fn job_up_cell(c: &CharView) -> (String, Color32) {
+    match (job_up_text(c, true), c.job_pct_per_h) {
+        _ if c.max_level => ("–".to_string(), MUTED),
+        (Some(t), _) => (t, TEXT),
+        (None, None) => (tr!("misst…").to_string(), MUTED),
+        (None, Some(_)) => ("–".to_string(), MUTED),
+    }
+}
+
+/// What "Job-Level-Up in" means and how it is calculated.
+fn job_up_tip(c: &CharView) -> String {
+    let mut lines: Vec<String> = vec![tr!("Zeit bis zum nächsten Job-Level.").to_string()];
+    match (c.job_eta, c.job_fill_px, c.job_pct_per_h) {
+        (Some((e, lo, hi)), Some((filled, len)), Some(r)) => {
+            let left = 1.0 - filled as f64 / len.max(1) as f64;
+            lines.push(trf!("Rechnung: {} fehlen am Job-Balken ÷ {} Job pro Stunde = {}.", pct(left), format!("+{}", pct(r / 100.0)), duration_text(e)));
+            lines.push(trf!(
+                "Gefüllt sind {} von {} Pixeln des Job-Balkens. Das Spiel zeigt ihn nur auf einen Pixel genau, darum irgendwann zwischen {} und {}.",
+                filled,
+                len,
+                duration_text(lo),
+                duration_text(hi)
+            ));
+            lines.push(tr!("Das Tempo ist „Job pro Stunde“ dieser Messung. Ein höheres Job-Level braucht mehr Job-EXP: Liegt in der Messung schon ein Job-Level-Up, zählt das schnellere alte Level mit, und die Zeit kann etwas zu kurz sein.").to_string());
+        }
+        _ if c.job_frac.is_some_and(|f| f >= 1.0) => lines.push(tr!("Der Job-Balken ist voll: das höchste Job-Level, das Spiel gibt dort keine Job-EXP mehr.").to_string()),
+        (_, Some(_), Some(_)) => lines.push(tr!("Der Job-Balken wächst gerade nicht, darum keine Zeit.").to_string()),
+        (_, None, Some(_)) => lines.push(tr!("Die Füllung des Job-Balkens ist nicht zu sehen (Fenster darüber oder Ende verdeckt), darum keine Zeit.").to_string()),
+        _ => lines.push(tr!("Rechnung: was am Job-Balken noch fehlt ÷ Job pro Stunde. Kommt nach 90 Sekunden Jagd, sobald der Job-Balken ein paar Pixel gewachsen ist.").to_string()),
+    }
+    lines.join("\n")
+}
+
 /// Time until the inventory is full for the autohunt, coloured by how soon.
 fn full_cell(c: &CharView) -> (String, Color32) {
     match (c.weight_full_secs, c.weight, c.weight_steady) {
         _ if c.autohunt == Some(false) => ("–".to_string(), MUTED),
-        _ if c.no_loot => (tr!("lootet nicht").to_string(), MUTED),
+        _ if c.no_loot => (no_loot_word(c).to_string(), MUTED),
         // Full by its potions: nothing picked up now, but the autopot frees it by itself.
         _ if c.pots_over.is_some() => (tr!("voll").to_string(), WARN),
         (Some(s), _, _) if s <= 0.0 => (tr!("voll").to_string(), BAD),
@@ -1313,11 +1483,12 @@ pub struct App {
 
 /// Fonts of Windows for what Inter and egui's own fonts lack: the scripts that names in the game
 /// may have (the game writes them with Tahoma and a second font, see `uifont`), Segoe UI for
-/// Armenian, Georgian, Hebrew and Arabic, Leelawadee UI for Thai, Malgun Gothic for Hangul; and
+/// Armenian, Georgian, Hebrew and Arabic, Leelawadee UI for Thai, Malgun Gothic for Hangul, MS
+/// Gothic for the Han ideographs (a merchant "恨无涯", read from the pixels since `uifont::HAN`); and
 /// Segoe UI Emoji for the emoji of the Telegram messages in "Verlauf" (🔌, 🎒, 🏠). Without them
 /// a Korean merchant or character showed as a row of empty boxes. Mapped from the file once for
 /// the whole run, not read: only the pages egui reads are loaded, shared with the file cache of
-/// Windows (the four together are 28 MB), and egui copies the bytes of a font that is not
+/// Windows (the five together are 37 MB), and egui copies the bytes of a font that is not
 /// `'static` for every window.
 fn system_fallbacks() -> &'static [(&'static str, &'static [u8])] {
     static FONTS: std::sync::OnceLock<Vec<(&'static str, &'static [u8])>> = std::sync::OnceLock::new();
@@ -1330,7 +1501,7 @@ fn system_fallbacks() -> &'static [(&'static str, &'static [u8])] {
             let m = unsafe { memmap2::Mmap::map(&f) }.ok()?;
             Some(&**Box::leak(Box::new(m)))
         };
-        [("segoe-ui", "segoeui.ttf"), ("leelawadee-ui", "LeelawUI.ttf"), ("malgun-gothic", "malgun.ttf"), ("segoe-ui-emoji", "seguiemj.ttf")]
+        [("segoe-ui", "segoeui.ttf"), ("leelawadee-ui", "LeelawUI.ttf"), ("malgun-gothic", "malgun.ttf"), ("ms-gothic", "msgothic.ttc"), ("segoe-ui-emoji", "seguiemj.ttf")]
             .into_iter()
             .filter_map(|(name, file)| Some((name, map(file)?)))
             .collect()
@@ -2524,7 +2695,7 @@ impl App {
                     tr!("Tod oder Autohunt gestoppt"),
                     tr!("Tod: Wechsel von der Farm-Map in eine Stadt, Map-Wechsel mit Autohunt aus danach, oder HP 0 (auch wenn er gleich an Ort und Stelle wiederbelebt wird), mit der Ursache. Autohunt gestoppt: über eine Minute aus, ohne dass du ihn selbst im Spielfenster ausgeklickt hast. Verbindung getrennt (die Box steht im Bild), Client hängt (Windows meldet 20 Sekunden keine Rückmeldung), aus dem Spiel geworfen (der Client steht beim Login oder in der Char-Auswahl, ohne dass du selbst umgeloggt hast), Client geschlossen. Das alles nur bei laufendem Autohunt; im Leech darf das Bild stillstehen. Läuft der Char danach wieder, kommt eine Nachricht, dass alles wieder grün ist."),
                 ),
-                (&mut cfg.no_progress, tr!("Keine EXP und kein Zeny mehr"), tr!("Nach mindestens 15 Minuten Farmen 5 Minuten nichts mehr: Disconnect, Tod oder hängender Autohunt. Kommen EXP und Beute bei einem Char nur selten (Kampflog nicht lesbar, nur ab und zu Beute), wartet die Meldung das Sechsfache seiner üblichen Pause.")),
+                (&mut cfg.no_progress, tr!("Keine EXP und kein Zeny mehr"), tr!("Nach mindestens 15 Minuten Farmen 5 Minuten nichts mehr: Disconnect, Tod oder hängender Autohunt. Kommen EXP und Beute bei einem Char nur selten (Kampflog nicht lesbar, nur ab und zu Beute), wartet die Meldung das Sechsfache seiner üblichen Pause. Auf der Höchststufe (dort gibt es keine EXP) zählen Beute und Bewegung: die Meldung kommt erst, wenn er 5 Minuten nichts aufhebt und still steht.")),
                 (&mut cfg.card, tr!("Karte gefunden"), tr!("Sobald die Kampfmeldung eine Karte zeigt.")),
                 (
                     &mut cfg.pots_msg,
@@ -2541,7 +2712,7 @@ impl App {
                 changed |= Self::tg_setting(ui, label, tip, value, None);
             }
             ui.add_space(8.0);
-            ui.add(egui::Label::new(RichText::new(tr!("Hält ein Problem an, kommt nach 10 und 30 Minuten und dann stündlich eine Erinnerung.")).font(reg(11.5)).color(MUTED)).wrap());
+            ui.add(egui::Label::new(RichText::new(tr!("Hält ein Problem an, kommt nach 10 und 30 Minuten und dann stündlich eine Erinnerung. An einen Tod nicht mehr, sobald der Char wiederbelebt ist.")).font(reg(11.5)).color(MUTED)).wrap());
         });
         ui.add_space(12.0);
 
@@ -3134,6 +3305,7 @@ impl App {
         let exp_tip = exp_tip(c);
         ui.horizontal(|ui| {
             match c.base_per_h {
+                _ if c.max_level => ui.label(RichText::new(tr!("Höchststufe")).font(semi(30.0)).color(MUTED)),
                 Some(v) if c.rate_estimated => ui.label(RichText::new(format!("≈ {}", fmt_compact(v))).font(semi(46.0)).color(MUTED)),
                 Some(v) => ui.label(RichText::new(fmt_compact(v)).font(semi(46.0)).color(TEXT)),
                 None => ui.label(RichText::new(tr!("Messung läuft")).font(semi(30.0)).color(MUTED)),
@@ -3143,6 +3315,7 @@ impl App {
                 ui.add_space(16.0);
                 ui.label(RichText::new(tr!("Base EXP pro Stunde")).font(reg(14.0)).color(MUTED)).on_hover_text(&exp_tip);
                 match c.base_per_h {
+                    _ if c.max_level => ui.label(RichText::new(tr!("keine Base-EXP mehr: das Spiel gibt auf der höchsten Stufe keine")).font(reg(12.0)).color(MUTED)),
                     Some(v) => ui.label(RichText::new(fmt_int(v.round() as u64)).font(reg(12.0)).color(MUTED)),
                     None => ui.label(RichText::new(tr!("erste Zahl nach etwa 2 Minuten Hunten")).font(reg(12.0)).color(MUTED)),
                 }
@@ -3175,7 +3348,7 @@ impl App {
                 .on_hover_text(full_tip(c));
             let full = match (c.weight_full_secs, c.weight_steady) {
                 _ if c.autohunt == Some(false) => tr!("– (Autohunt aus)").into(),
-                _ if c.no_loot => tr!("lootet nicht").into(),
+                _ if c.no_loot => no_loot_word(c).into(),
                 _ if c.pots_over.is_some() => tr!("voll (durch Pots)").into(),
                 (Some(s), _) if s <= 0.0 => tr!("voll").into(),
                 (Some(s), _) => estimated(c, duration_text(s)),
@@ -3190,6 +3363,17 @@ impl App {
             cols[2].label(RichText::new(tr!("Job pro Stunde")).font(reg(12.5)).color(MUTED)).on_hover_text(&job_tip);
             cols[2].label(RichText::new(c.job_pct_per_h.map_or("–".into(), |v| format!("+{}", pct(v / 100.0)))).font(semi(17.0)).color(TEXT)).on_hover_text(&job_tip);
         });
+        // The job level under the Job progress, in the column of the Job bar.
+        ui.add_space(8.0);
+        let job_up_tip = job_up_tip(c);
+        ui.columns(3, |cols| {
+            cols[2].label(RichText::new(tr!("Job-Level-Up in")).font(reg(12.5)).color(MUTED)).on_hover_text(&job_up_tip);
+            let (value, color) = match job_up_text(c, false) {
+                Some(t) => (t, TEXT),
+                None => job_up_cell(c),
+            };
+            cols[2].label(RichText::new(value).font(semi(17.0)).color(color)).on_hover_text(&job_up_tip);
+        });
         ui.add_space(18.0);
         let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
         ui.painter().line_segment([r.left_center(), r.right_center()], Stroke::new(1.0, LINE));
@@ -3201,23 +3385,20 @@ impl App {
             Self::status_row(ui, tr!("Messung"), &(Tone::Good, trf!("seit {} ({}){}", since, duration_text(secs), zeny))).on_hover_text(session_tip(c));
         }
         ui.add_space(2.0);
+        // Why the weight of the classic look is not to be seen.
+        let hidden = if c.basic_short {
+            tr!("Basic Information groß machen (runder Knopf oben rechts)")
+        } else if c.basic_bar_over {
+            tr!("die Skill-Leiste liegt über dem Basic-Information-Fenster, bitte zur Seite schieben")
+        } else if c.basic_open {
+            tr!("über der Gewichtszahl liegt etwas, meist der Mauszeiger des Spiels: Maus im Spielfenster kurz zur Seite bewegen")
+        } else {
+            tr!("Basic Information groß offen lassen (Alt+V)")
+        };
         let weight = match c.weight {
-            Some(w) if c.weight_hidden => (
-                Tone::Warn,
-                trf!(
-                    "zuletzt {}, jetzt nicht lesbar: {}",
-                    weight_text(w),
-                    if c.basic_short {
-                        tr!("Basic Information groß machen (runder Knopf oben rechts)")
-                    } else if c.basic_bar_over {
-                        tr!("die Skill-Leiste liegt über dem Basic-Information-Fenster, bitte zur Seite schieben")
-                    } else if c.basic_open {
-                        tr!("über der Gewichtszeile im Basic-Information-Fenster liegt etwas")
-                    } else {
-                        tr!("Basic Information groß offen lassen (Alt+V)")
-                    }
-                ),
-            ),
+            Some(w) if c.weight_hidden => (Tone::Warn, trf!("zuletzt {}, jetzt nicht lesbar: {}", weight_text(w), hidden)),
+            // Not read since the start: the reason, not the inventory of the other look.
+            None if c.weight_hidden && !c.basic_short => (Tone::Warn, trf!("nicht lesbar: {}", hidden)),
             Some(w) => {
                 let tone = match weight_share(w, c).1 {
                     BAD => Tone::Bad,
@@ -3772,7 +3953,18 @@ impl App {
                 ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 15.0), Layout::right_to_left(Align::Center), |ui| {
                     let lv = c.level.map_or(String::new(), |l| format!("Lv {}", l));
                     let p = base_pct(c).map_or(String::new(), |t| format!(" · {}", t));
-                    ui.label(RichText::new(format!("{}{}", lv, p)).font(reg(10.5)).color(MUTED)).on_hover_text(base_tip(c));
+                    // After the base level's fill the time to the next job level, once there is one;
+                    // a space's width apart, like the parts of the level.
+                    ui.scope(|ui| {
+                        ui.spacing_mut().item_spacing.x = 3.0;
+                        if let Some(t) = job_up_text(c, true) {
+                            let tip = job_up_tip(c);
+                            ui.label(RichText::new(t).font(semi(10.5)).color(TEXT)).on_hover_text(&tip);
+                            let dot = if lv.is_empty() && p.is_empty() { "" } else { "· " };
+                            ui.label(RichText::new(format!("{dot}{}", tr!("Job-Level-Up in"))).font(reg(10.5)).color(MUTED)).on_hover_text(&tip);
+                        }
+                        ui.label(RichText::new(format!("{}{}", lv, p)).font(reg(10.5)).color(MUTED)).on_hover_text(base_tip(c));
+                    });
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         Self::autohunt_tag(ui, c.autohunt);
                         if let Some(m) = &c.map {
@@ -3784,6 +3976,7 @@ impl App {
                 // Two rows in fixed columns: progress (EXP/h, level-up, kills) above, loot and
                 // inventory (Zeny/h, inventory full, weight) below.
                 let exp = match c.base_per_h {
+                    _ if c.max_level => (tr!("Höchststufe").to_string(), MUTED, exp_tip(c)),
                     Some(v) if c.rate_estimated => (format!("≈ {}", fmt_compact(v)), MUTED, exp_tip(c)),
                     Some(v) => (fmt_compact(v), TEXT, exp_tip(c)),
                     None if !c.rate_from_chat && c.bar_steps.0 > 0 => (trf!("misst… {}/{}", c.bar_steps.0, c.bar_steps.1), MUTED, exp_tip(c)),
@@ -3947,7 +4140,12 @@ impl App {
                         }
                     });
                 }
-                stay_line(ui, c);
+                // What the player chose for the line; a change is saved at once.
+                let show = if c.name == UNNAMED { MapTotalShow::default() } else { self.notifier.state().cfg.map_total(&c.name) };
+                if let Some(next) = stay_line(ui, c, &show) {
+                    self.notifier.state().cfg.set_map_total(&c.name, next);
+                    self.notifier.send(Cmd::Save);
+                }
                 ui.add_space(2.0);
                 // Autohunt status, HP and SP
                 ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 14.0), Layout::right_to_left(Align::Center), |ui| {
@@ -4300,6 +4498,36 @@ mod tests {
         assert_eq!((count.as_str(), sub.as_str()), ("49", "reicht ~16 h"));
         assert!(tip.contains("20 Minuten") && !tip.contains("Gelernt"), "{tip}");
         assert!(tip.contains("Rechnung: 49 Stück ÷ 3 pro Stunde = reicht 16 h 20 min."), "{tip}");
+    }
+
+    /// "Job-Level-Up in": the Job bar left over Job per hour, as the character's view, the
+    /// overview and the overlay show it, and its explanation with the numbers.
+    #[test]
+    fn job_level_up_from_the_job_bar() {
+        let mut c = farmer();
+        assert_eq!(job_up_text(&c, false), None);
+        assert_eq!(job_up_cell(&c), ("misst…".to_string(), MUTED));
+        assert!(job_up_tip(&c).contains("Kommt nach 90 Sekunden Jagd"));
+        // 180 of 421 px at +12,4 % per hour: 57,2 % left, 4:37 h, a pixel (69 s) either way.
+        c.job_frac = Some(180.0 / 421.0);
+        c.job_pct_per_h = Some(12.4);
+        c.job_fill_px = Some((180, 421));
+        c.job_eta = Some((16_618.0, 16_549.0, 16_687.0));
+        assert_eq!(job_up_text(&c, false).as_deref(), Some("4:36–4:38 h"));
+        assert_eq!(job_up_cell(&c), ("4:37 h".to_string(), TEXT));
+        let tip = job_up_tip(&c);
+        assert!(tip.contains("Rechnung: 57,2 % fehlen am Job-Balken ÷ +12,4 % Job pro Stunde = 4 h 37 min.") && tip.contains("Gefüllt sind 180 von 421 Pixeln"), "{tip}");
+        // On the last pixel the job level may come any moment.
+        c.job_eta = Some((60.0, 0.0, 130.0));
+        assert_eq!(job_up_text(&c, false).as_deref(), Some("< 3 min"));
+        assert_eq!(job_up_cell(&c).0, "< 3 min");
+        // A full bar: the highest job level, no Job EXP any more.
+        c.job_eta = None;
+        c.job_frac = Some(1.0);
+        c.job_fill_px = Some((421, 421));
+        c.job_pct_per_h = Some(0.0);
+        assert_eq!(job_up_cell(&c), ("–".to_string(), MUTED));
+        assert!(job_up_tip(&c).contains("das höchste Job-Level"), "{}", job_up_tip(&c));
     }
 
     /// Every value explains its calculation with the character's own numbers.

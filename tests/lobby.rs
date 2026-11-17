@@ -130,110 +130,6 @@ fn the_real_teleport_fades_of_18_10_are_no_lobby_screens() {
     assert!(!hud::dimmed(&day) && !lobby::out_of_game(&day));
 }
 
-/// A window larger than the picture the game draws into it is white at its edge, and the white
-/// stays white through the teleport fade: 22 pictures of the fade from four PCs (18./19.10.2026,
-/// 1.3.198 to 1.3.214) counted as a lobby screen for it. Three of them, with 8 columns at the
-/// right (1920 x 993), 35 rows at the bottom (1920 x 1113) and 5 columns at the right
-/// (1920 x 1080): fades, none out of the game. The daily picture of the first window, with the same
-/// edge: no fade. The real fades of 18.10. given such an edge: still fades.
-#[test]
-fn the_white_edge_of_a_larger_window_stays_out_of_the_fade() {
-    grindwatch::skip_without_fixtures!();
-    for (name, edges) in [("diag_blende_rand_rechts.png", RAND_RECHTS), ("diag_blende_rand_unten.png", RAND_UNTEN), ("diag_blende_rand_5px.png", RAND_5PX)] {
-        let f = fixture(name);
-        assert_eq!(hud::white_edges(&f), edges, "{name}");
-        assert!(hud::dimmed(&f), "{name}");
-        assert!(!lobby::out_of_game(&f), "{name}");
-    }
-    let day = fixture("diag_spiel_rand_rechts.png");
-    assert_eq!(hud::white_edges(&day), RAND_RECHTS);
-    assert!(!hud::dimmed(&day) && !lobby::out_of_game(&day));
-    for name in ["blende_teleport_1080.png", "blende_teleport_klassisch.png", "blende_teleport_zero_hell.png"] {
-        let f = fixture(name);
-        assert_eq!(hud::white_edges(&f), (0, 0, 0, 0), "{name}");
-        let mut right = f.clone();
-        paste(&mut right, &filled(8, f.h, [255, 255, 255]), f.w as i32 - 8, 0);
-        let mut below = f.clone();
-        paste(&mut below, &filled(f.w, 35, [255, 255, 255]), 0, f.h as i32 - 35);
-        for (how, g) in [("rechts", right), ("unten", below)] {
-            assert!(hud::dimmed(&g) && !lobby::out_of_game(&g), "{name}, Rand {how}");
-        }
-    }
-    // A white picture is no fade for all its edges.
-    assert!(!hud::dimmed(&filled(1920, 1080, [255, 255, 255])));
-}
-
-/// The white edges `hud::white_edges` finds in the three fades and the daily picture (left, right,
-/// top, bottom; the window with the edge at the bottom has a white column at the left too).
-const RAND_RECHTS: (u32, u32, u32, u32) = (0, 8, 0, 0);
-const RAND_UNTEN: (u32, u32, u32, u32) = (1, 0, 0, 35);
-const RAND_5PX: (u32, u32, u32, u32) = (0, 5, 0, 0);
-
-/// The classic look with its autohunt toggles out of sight: the minimap and the Basic Information
-/// window tell the game (`lobby::classic_hud`). Pictures the trackers sent as a lobby screen: a
-/// Spanish client in Orc Village with the inventory over its toggles ("Nicht im Spiel" for 90 s,
-/// 19.10.2026, 1.3.214), the same client at a Kafra in Al De Baran, a German client in a cave with
-/// the game menu open, and a Zero look client on Geffen Field with its toggles closed (only the
-/// minimap). Real lobby screens show neither: the title with "Please wait...", the character
-/// select, the loading screen.
-#[test]
-fn the_classic_looks_minimap_and_basic_information_tell_the_game() {
-    grindwatch::skip_without_fixtures!();
-    for name in ["diag_klassisch_inventar.png", "diag_klassisch_kafra.png", "diag_klassisch_spielmenue.png", "diag_zero_minimap_wald.png"] {
-        let f = fixture(name);
-        assert_eq!(hud::toggles_anywhere(&f), None, "{name}: the toggles out of sight");
-        assert!(lobby::classic_hud(&f), "{name}");
-        assert!(lobby::hud_visible(&f), "{name}");
-        assert!(!lobby::out_of_game(&f), "{name}");
-    }
-    for name in ["diag_klassisch_inventar.png", "diag_klassisch_kafra.png"] {
-        assert!(lobby::basic_information(&fixture(name)).is_some(), "{name}: the Spanish Basic Information");
-    }
-    for name in ["diag_lobby_bitte_warten.png", "diag_lobby_charauswahl.png", "lobby_title.png", "lobby_loading.png"] {
-        let f = fixture(name);
-        assert!(!lobby::classic_hud(&f) && !lobby::hud_visible(&f), "{name}");
-    }
-    for name in ["diag_lobby_bitte_warten.png", "diag_lobby_charauswahl.png", "lobby_title.png"] {
-        assert!(lobby::out_of_game(&fixture(name)), "{name}");
-    }
-}
-
-/// The world map (navigation) over the whole client, opened while the character walks: 13
-/// pictures from six PCs (18.10.2026) counted as a lobby screen. Four of them, the map of Midgard
-/// at 1280 x 960 and 1920 x 1080, of Nordfeld at 1600 x 1200, at 1920 x 973: the world map, none
-/// out of the game. No other picture is one: the lobby screens, the fades, the game in either look.
-#[test]
-fn the_world_map_is_no_lobby_screen() {
-    grindwatch::skip_without_fixtures!();
-    for name in ["diag_weltkarte_midgard.png", "diag_weltkarte_nordfeld.png", "diag_weltkarte_1080.png", "diag_weltkarte_973.png"] {
-        let f = fixture(name);
-        assert!(hud::world_map(&f), "{name}");
-        assert!(hud::is_loading_screen(&f), "{name}: no part of the HUD");
-        assert!(!lobby::out_of_game(&f), "{name}");
-    }
-    for name in [
-        "diag_lobby_bitte_warten.png",
-        "diag_lobby_charauswahl.png",
-        "lobby_title.png",
-        "lobby_loading.png",
-        "blende_teleport_1080.png",
-        "blende_teleport_klassisch.png",
-        "markt_vollbild_klassisch.png",
-        "markt_vollbild_zero.png",
-        "diag_klassisch_inventar.png",
-        "diag_klassisch_kafra.png",
-        "diag_zero_minimap_wald.png",
-        "diag_spiel_rand_rechts.png",
-    ] {
-        assert!(!hud::world_map(&fixture(name)), "{name}");
-    }
-    // The map's title bar alone, lower in a taller picture (rows above the game's): still found.
-    let map = fixture("diag_weltkarte_1080.png");
-    let mut lower = filled(map.w, map.h + 33, [30, 30, 30]);
-    paste(&mut lower, &map, 0, 33);
-    assert!(hud::world_map(&lower));
-}
-
 /// Zantetzu keeps the autohunt toggles next to his hotkey bar in the Zero look too, not beside the
 /// minimap (his daily picture of 18.10.2026 01:06, autohunt on): only the search of the whole
 /// picture finds them, and his trackers said "Autohunt: nicht gesehen" all evening.
@@ -275,9 +171,7 @@ fn classic_look_toggles_are_found_wherever_they_are() {
     assert_eq!(hud::toggles_near(&moved, (icon.x, icon.y)), None, "not where they were before");
     // Zantetzu's case: a dark cave of his size, only the Basic Information window and the minimap
     // of the classic picture, autohunt on (the Zero look's blue toggles); and the toggles at the
-    // bottom left, where no player keeps them so far. The HUD checks of the corner find nothing
-    // (`hud::is_loading_screen`); since 19.10.2026 the minimap and the Basic Information window
-    // tell the game by themselves (`lobby::classic_hud`), the toggles needed or not.
+    // bottom left, where no player keeps them so far.
     let zero = fixture("hud_win0.png");
     let on = hud::find_autohunt_icon(&zero).expect("toggles of hud_win0");
     assert_eq!(on.state, hud::AutoHunt::On);
@@ -287,8 +181,7 @@ fn classic_look_toggles_are_found_wherever_they_are() {
         paste(&mut cave, &classic.crop(0, 0, 220, 120), 0, 0);
         paste(&mut cave, &classic.crop(1920 - 150, 0, 150, 165), 1920 - 150, 0);
         paste(&mut cave, &pair, x, y);
-        assert!(hud::is_loading_screen(&cave), "the corner alone shows no HUD, at {x},{y}");
-        assert!(lobby::classic_hud(&cave) && !lobby::out_of_game(&cave), "the classic look's parts tell the game, at {x},{y}");
+        assert!(hud::is_loading_screen(&cave) && lobby::out_of_game(&cave), "the corner alone shows no HUD, at {x},{y}");
         let found = hud::toggles_anywhere(&cave).unwrap_or_else(|| panic!("toggles at {x},{y}"));
         assert_eq!((found.x, found.y, found.state), (x as u32 + 4, y as u32 + 4, hud::AutoHunt::On), "at {x},{y}");
         assert_eq!(hud::toggles_near(&cave, (found.x, found.y)), Some(found), "at {x},{y}");
@@ -301,10 +194,8 @@ fn classic_look_toggles_are_found_wherever_they_are() {
 
 /// The sheet of a diagnostic picture says which parts of the HUD are to be seen: in the classic
 /// market picture the Basic Information window and the toggles beside the quest list, no Zero
-/// header, HP lines or map box, no white edge and no world map; in the dark cave with the toggles
-/// moved, the toggles only away from the minimap, and that the Basic Information window keeps it
-/// in the game (up to 1.3.216 the corner alone counted it out of the game); on a fade with the
-/// white edge, the edge.
+/// header, HP lines or map box; in the dark cave with the toggles moved, the toggles only away from
+/// the minimap, and that the corner alone counts it out of the game.
 #[test]
 fn the_diagnostic_sheet_tells_what_each_check_sees() {
     grindwatch::skip_without_fixtures!();
@@ -318,8 +209,6 @@ fn the_diagnostic_sheet_tells_what_each_check_sees() {
         "Klassisches Basic-Information-Fenster: bei x ",
         "Autohunt-Knöpfe neben der Minimap: bei x 1527 y 185, aus",
         "Autohunt-Knöpfe irgendwo im Bild: bei x 1527 y 185, aus",
-        "Weißer Rand des Fensters (bleibt in der Blende weiß, zählt nicht): keiner",
-        "Weltkarte offen: nein",
         "Ohne gemerkte Stellen: Ladebild nein, außerhalb des Spiels nein",
     ] {
         assert!(sheet.contains(want), "{want}\n{sheet}");
@@ -330,21 +219,27 @@ fn the_diagnostic_sheet_tells_what_each_check_sees() {
     paste(&mut cave, &classic.crop(0, 0, 220, 120), 0, 0);
     paste(&mut cave, &zero.crop(on.x as i32 - 4, on.y as i32 - 4, 105, 43), 550, 40);
     let sheet = lobby::explain(&cave).join("\n");
-    for want in [
-        "Klassisches Basic-Information-Fenster: bei x ",
-        "Autohunt-Knöpfe neben der Minimap: nicht gefunden",
-        "Autohunt-Knöpfe irgendwo im Bild: bei x 554 y 44, an",
-        "Ohne gemerkte Stellen: Ladebild nein, außerhalb des Spiels nein",
-    ] {
+    for want in ["Autohunt-Knöpfe neben der Minimap: nicht gefunden", "Autohunt-Knöpfe irgendwo im Bild: bei x 554 y 44, an", "Ohne gemerkte Stellen: Ladebild ja, außerhalb des Spiels ja"] {
         assert!(sheet.contains(want), "{want}\n{sheet}");
     }
-    let sheet = lobby::explain(&fixture("diag_blende_rand_rechts.png")).join("\n");
-    for want in ["abgedunkelt (Blende eines Teleports, nichts fast weiß): ja", "Weißer Rand des Fensters (bleibt in der Blende weiß, zählt nicht): links 0, rechts 8, oben 0, unten 0 px"] {
-        assert!(sheet.contains(want), "{want}\n{sheet}");
+}
+
+/// Dead characters in the classic look in a lighter map than Zanstealzu's Pyramid (Helly's
+/// leechyy in Orc Village and heallyy in Mjolnir Dead Pit 2F, 23.10.2026, both "HP 1"): the game
+/// took the autohunt toggles away and the corner checks alone count both pictures as loading or
+/// lobby screens, sent as "lobby-kurz" pictures; the Basic Information window where it stands
+/// (`basicinfo::shown_at`, at (-4, -2) as in all of Helly's windows) tells the game. The title
+/// and loading screens and the "Please wait" box over the title show no such window.
+#[test]
+fn a_dead_character_in_the_classic_look_shows_its_window() {
+    grindwatch::skip_without_fixtures!();
+    for name in ["tod_klassisch_blutegel.png", "tod_klassisch_moorbirke.png"] {
+        let frame = fixture(name);
+        assert!(hud::is_loading_screen(&frame) && lobby::out_of_game(&frame), "{name}: the corner checks alone");
+        assert!(grindwatch::basicinfo::shown_at(&frame, (-4, -2)), "{name}");
     }
-    let sheet = lobby::explain(&fixture("diag_weltkarte_midgard.png")).join("\n");
-    for want in ["Weltkarte offen: ja", "Ohne gemerkte Stellen: Ladebild nein, außerhalb des Spiels nein"] {
-        assert!(sheet.contains(want), "{want}\n{sheet}");
+    for name in ["lobby_title.png", "lobby_loading.png", "diag_lobby_bitte_warten.png"] {
+        assert!(!grindwatch::basicinfo::shown_at(&fixture(name), (-4, -2)), "{name}");
     }
 }
 

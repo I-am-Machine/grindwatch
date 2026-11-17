@@ -279,6 +279,12 @@ impl Stretch {
     /// pixels, counted from the picture's top left) with the shift each tile shows: taken from
     /// `known` where it has the tile, measured on the part where not.
     pub fn undo(&self, part: &Rgba, ox: u32, oy: u32, known: Option<&Shifts>) -> Option<(Rgba, u32, u32, Shifts)> {
+        self.undo_with(part, ox, oy, known, true)
+    }
+
+    /// [`Stretch::undo`]; without `measure` none is measured: a tile `known` has no shift for
+    /// takes the one most of the others have (0 without any).
+    fn undo_with(&self, part: &Rgba, ox: u32, oy: u32, known: Option<&Shifts>, measure: bool) -> Option<(Rgba, u32, u32, Shifts)> {
         let (mut tx, mut ty) = (Taps::new(self.inner.0, self.outer.0, self.steps.0), Taps::new(self.inner.1, self.outer.1, self.steps.1));
         let (ox1, oy1) = (ox + part.w, oy + part.h);
         let whole_x = Axis::new(tx.get(0.0), ox, ox1)?;
@@ -316,6 +322,9 @@ impl Stretch {
                         found.measured.insert(at);
                         continue;
                     }
+                }
+                if !measure {
+                    continue;
                 }
                 let Some((rx0, rx1)) = tx.outer_for(0.0, xs[i], xs[i + 1], ox, ox1) else {
                     continue;
@@ -542,6 +551,25 @@ impl Stretch {
         (x1 > x0 && y1 > y0).then(|| (inner.crop(x0 as i32 - ix as i32, y0 as i32 - iy as i32, x1 - x0, y1 - y0), shifts))
     }
 
+    /// [`Stretch::grab`] measuring no shift: the shifts `known` has, of any age (the engine
+    /// measures the whole picture again and again), and where it has none the one most of its
+    /// tiles in the part have. For the kill counter, which looks for monster bars several times a
+    /// second: measuring costs three to seven times the undoing. Thargod's clients (03.11.2026,
+    /// 3840 x 2048 at 145 %): the kill counter's 1280 x 960 around the character took 400 to
+    /// 575 ms measured and 70 to 75 ms not (on the 4 cores of the server VM), while a monster's
+    /// bar may show for 0.3 s only; with three such clients each was looked at about every
+    /// 1.5 s, and the bars of Thargod's kills (Knight, level 70: no EXP lines, the bars are all
+    /// there is) were missed. The world has a shift of its own too (Helly's rogue at 130 %: his
+    /// monster's bar is lost undone at 0), so the known ones count.
+    pub fn grab_unmeasured(&self, x: i32, y: i32, w: u32, h: u32, known: Option<&Shifts>, capture: impl FnOnce(u32, u32, u32, u32) -> Option<Rgba>) -> Option<Rgba> {
+        let (ox, oy, ow, oh) = self.outer_part(x, y, w, h)?;
+        let part = capture(ox, oy, ow, oh)?;
+        let (inner, ix, iy, _) = self.undo_with(&part, ox, oy, known, false)?;
+        let (x0, y0) = (x.max(0) as u32, y.max(0) as u32);
+        let (x1, y1) = (((x + w as i32).max(0) as u32).min(self.inner.0), ((y + h as i32).max(0) as u32).min(self.inner.1));
+        (x1 > x0 && y1 > y0).then(|| inner.crop(x0 as i32 - ix as i32, y0 as i32 - iy as i32, x1 - x0, y1 - y0))
+    }
+
     /// An inner position in outer pixels (for questions to Windows about the screen there).
     pub fn to_outer(&self, x: i32, y: i32) -> (i32, i32) {
         ((x as f64 * self.outer.0 as f64 / self.inner.0 as f64).round() as i32, (y as f64 * self.outer.1 as f64 / self.inner.1 as f64).round() as i32)
@@ -617,25 +645,60 @@ const SEGMENT_DETAIL: f64 = 8.0;
 /// much for the next (at most 1.1 times).
 const MAX_MISFIT: f64 = 2.0;
 const APART: f64 = 1.4;
-/// Settings of the option looked for, in percent.
-const PERCENTS: std::ops::RangeInclusive<u32> = 101..=200;
+/// Settings of the option looked for, in percent. Up to 200 % until 1.3.276: a player with three
+/// clients of 4096 x 1961 (install 20209f8c, 10.11.2026) plays at about 250 % (the rows of the
+/// Basic Information window 35 pixels apart for 14), nothing was undone, no name, no map and no
+/// store row was read in five hours, and the windows counted as "Lobby-Bild" most of the time.
+const PERCENTS: std::ops::RangeInclusive<u32> = 101..=300;
+/// The smallest inner size tried, as a part of the outer one (300 % draws a third).
+const SMALLEST: u32 = 3;
+/// Beyond 200 % only inner widths of at least this many pixels are tried: every width tried
+/// costs time on each window every minute, and a window up to 2048 wide (1920 x 1080 and the
+/// like, nearly every player) is looked at as before 1.3.277 (detect over 366 real pictures:
+/// the same verdicts, twice the time with the whole range at every size).
+const MIN_INNER: u32 = 1024;
 
-/// The misfit of a stretch from `n_src` inner pixels along `lines` (rows when `along_x`): per
-/// segment with detail, the miss per pixel the stretch cannot choose freely there (a size close
-/// to the whole has nearly as many unknowns as pixels and would fit anything), and of those the
-/// median, so a window of the interface with a shift of its own (or the mouse pointer, drawn over
-/// the stretched picture) does not hide the fit of the rest. Rounding alone gives about 0.3.
-fn median_misfit(img: &Rgba, along_x: bool, lines: &[u32], n_src: u32, steps: u32) -> f64 {
+/// A part of a frame in outer pixels: the columns `x` and the rows `y`.
+#[derive(Clone, Debug, PartialEq)]
+struct Part {
+    x: std::ops::Range<u32>,
+    y: std::ops::Range<u32>,
+}
+
+impl Part {
+    fn whole(img: &Rgba) -> Part {
+        Part { x: 0..img.w, y: 0..img.h }
+    }
+
+    /// The lines across (rows when `along_x`) and the pixels of each line in the part.
+    fn along(&self, along_x: bool) -> (std::ops::Range<u32>, std::ops::Range<u32>) {
+        if along_x {
+            (self.y.clone(), self.x.clone())
+        } else {
+            (self.x.clone(), self.y.clone())
+        }
+    }
+}
+
+/// The misfit of a stretch from `n_src` inner pixels along `lines` (rows when `along_x`) within
+/// the outer pixels `within` of each line: per segment with detail, the miss per pixel the
+/// stretch cannot choose freely there (a size close to the whole has nearly as many unknowns as
+/// pixels and would fit anything), and of those the median, so a window of the interface with a
+/// shift of its own (or the mouse pointer, drawn over the stretched picture) does not hide the
+/// fit of the rest. Rounding alone gives about 0.3.
+fn median_misfit(img: &Rgba, along_x: bool, lines: &[u32], n_src: u32, steps: u32, within: std::ops::Range<u32>) -> f64 {
     let n_dst = if along_x { img.w } else { img.h };
     let all = taps(n_src, n_dst, 0.0, steps);
-    let Some(axis) = Axis::new(&all, 0, n_dst) else {
+    let (o0, o1) = (within.start, within.end.min(n_dst));
+    let Some(axis) = Axis::new(&all, o0, o1) else {
         return f64::INFINITY;
     };
     let get = |line: u32, i: usize| {
+        let k = o0 + i as u32;
         if along_x {
-            rgb(img, i as u32, line)
+            rgb(img, k, line)
         } else {
-            rgb(img, line, i as u32)
+            rgb(img, line, k)
         }
     };
     // Long enough that the stretch is bound at about six pixels in each.
@@ -645,11 +708,11 @@ fn median_misfit(img: &Rgba, along_x: bool, lines: &[u32], n_src: u32, steps: u3
     for &line in lines {
         axis.solve(|i| get(line, i), &mut x);
         let misses = axis.misses(|i| get(line, i), &x);
-        for s in (0..n_dst).step_by(len as usize) {
-            let e = (s + len).min(n_dst);
+        for s in (o0..o1).step_by(len as usize) {
+            let e = (s + len).min(o1);
             let bound = (e - s) as i64 - (all[e as usize - 1].1 as i64 - all[s as usize].0 as i64 + 1);
-            if bound >= 2 && detail(e - s, |k| get(line, (s + k) as usize)) >= SEGMENT_DETAIL {
-                segments.push((misses[s as usize..e as usize].iter().sum::<f64>() / (bound * 3) as f64).sqrt());
+            if bound >= 2 && detail(e - s, |k| get(line, (s - o0 + k) as usize)) >= SEGMENT_DETAIL {
+                segments.push((misses[(s - o0) as usize..(e - o0) as usize].iter().sum::<f64>() / (bound * 3) as f64).sqrt());
             }
         }
     }
@@ -660,19 +723,20 @@ fn median_misfit(img: &Rgba, along_x: bool, lines: &[u32], n_src: u32, steps: u3
     segments[segments.len() / 2]
 }
 
-/// The lines (rows when `along_x`) a stretch is told by: those with the most detail among evenly
-/// spaced ones; empty when too few have any.
-fn detailed(img: &Rgba, along_x: bool) -> Vec<u32> {
-    let (len, count) = if along_x { (img.w, img.h) } else { (img.h, img.w) };
+/// The lines (rows when `along_x`) of `part` a stretch is told by: those with the most detail
+/// within the part among evenly spaced ones; empty when too few have any.
+fn detailed(img: &Rgba, along_x: bool, part: &Part) -> Vec<u32> {
+    let (across, within) = part.along(along_x);
+    let (len, count) = (within.end - within.start, across.end - across.start);
     let get = |line: u32, i: u32| {
         if along_x {
-            rgb(img, i, line)
+            rgb(img, within.start + i, line)
         } else {
-            rgb(img, line, i)
+            rgb(img, line, within.start + i)
         }
     };
     let step = (count / 64).max(1);
-    let mut scored: Vec<(u32, f64)> = (step / 2..count).step_by(step as usize).map(|l| (l, detail(len, |i| get(l, i)))).collect();
+    let mut scored: Vec<(u32, f64)> = (across.start + step / 2..across.end).step_by(step as usize).map(|l| (l, detail(len, |i| get(l, i)))).collect();
     scored.sort_by(|a, b| b.1.total_cmp(&a.1));
     let lines: Vec<u32> = scored.iter().take(LINES).filter(|l| l.1 >= SEGMENT_DETAIL / 4.0).map(|l| l.0).collect();
     if lines.len() < LINES / 2 {
@@ -684,23 +748,45 @@ fn detailed(img: &Rgba, along_x: bool) -> Vec<u32> {
 /// Each of `candidates` with its misfit along one axis in the user's graphics card's steps, best
 /// first (for `examples/uiscaleprobe`).
 pub fn fits(img: &Rgba, along_x: bool, candidates: &[u32]) -> Vec<(u32, f64)> {
-    let lines = detailed(img, along_x);
-    if lines.is_empty() {
-        return Vec::new();
-    }
-    let mut fits: Vec<(u32, f64)> = candidates.iter().map(|&n| (n, median_misfit(img, along_x, &lines, n, WEIGHT_STEPS[0]))).collect();
+    fits_in(img, along_x, candidates, |_| Part::whole(img))
+}
+
+/// [`fits`] within the part of the frame `part_for` gives for each candidate.
+fn fits_in(img: &Rgba, along_x: bool, candidates: &[u32], part_for: impl Fn(u32) -> Part) -> Vec<(u32, f64)> {
+    let mut lines_of: Vec<(Part, Vec<u32>)> = Vec::new();
+    let mut fits: Vec<(u32, f64)> = candidates
+        .iter()
+        .map(|&n| {
+            let part = part_for(n);
+            let at = match lines_of.iter().position(|(p, _)| *p == part) {
+                Some(i) => i,
+                None => {
+                    let lines = detailed(img, along_x, &part);
+                    lines_of.push((part.clone(), lines));
+                    lines_of.len() - 1
+                }
+            };
+            let lines = &lines_of[at].1;
+            if lines.is_empty() {
+                return (n, f64::INFINITY);
+            }
+            (n, median_misfit(img, along_x, lines, n, WEIGHT_STEPS[0], part.along(along_x).1))
+        })
+        .collect();
     fits.sort_by(|a, b| a.1.total_cmp(&b.1));
     fits
 }
 
-/// The inner widths tried for a frame `w` wide.
+/// The inner widths tried for a frame `w` wide: down to half of it, and beyond that down to a
+/// third while at least `MIN_INNER`.
 pub fn widths(w: u32) -> Vec<u32> {
+    let least = (w / 2).min((w / SMALLEST).max(MIN_INNER));
     let mut v: Vec<u32> = PERCENTS
         .flat_map(|p| {
             let c = w * 100 / p;
             [c.saturating_sub(1), c, c + 1]
         })
-        .filter(|&n| n >= w / 2 && n < w)
+        .filter(|&n| n >= least && n < w)
         .collect();
     v.sort_unstable();
     v.dedup();
@@ -710,8 +796,8 @@ pub fn widths(w: u32) -> Vec<u32> {
 /// The best inner size along one axis among `candidates`: (size, misfit in the weight steps that
 /// fit it best, misfit of the best size more than one pixel away, those steps). `None` without
 /// enough detail.
-fn best_along(img: &Rgba, along_x: bool, candidates: &[u32]) -> Option<(u32, f64, f64, u32)> {
-    let fits = fits(img, along_x, candidates);
+fn best_along(img: &Rgba, along_x: bool, candidates: &[u32], part_for: impl Fn(u32) -> Part) -> Option<(u32, f64, f64, u32)> {
+    let fits = fits_in(img, along_x, candidates, &part_for);
     let (n, m) = *fits.first()?;
     if !m.is_finite() {
         return None;
@@ -719,16 +805,73 @@ fn best_along(img: &Rgba, along_x: bool, candidates: &[u32]) -> Option<(u32, f64
     let next = fits.iter().find(|(k, _)| k.abs_diff(n) > 1).map_or(f64::INFINITY, |s| s.1);
     // The graphics card's steps for that size: Helly's 1476 x 830 at 130 % left 1.25 to 1.5 in
     // the user's card's 32 and 0.15 in 64 (18.10.2026).
-    let lines = detailed(img, along_x);
+    let part = part_for(n);
+    let lines = detailed(img, along_x, &part);
     let (steps, m) = WEIGHT_STEPS.iter().skip(1).fold((WEIGHT_STEPS[0], m), |best, &q| {
-        let mq = median_misfit(img, along_x, &lines, n, q);
+        let mq = median_misfit(img, along_x, &lines, n, q, part.along(along_x).1);
         if mq < best.1 { (q, mq) } else { best }
     });
     Some((n, m, next, steps))
 }
 
+/// The band at the top left where the character's window is in every look, in inner pixels: the
+/// Zero look's top line with level, name and HP bar, or the classic Basic Information window's
+/// title, name and class.
+const CHAR_BAND: (u32, u32) = (300, 48);
+/// A stretch of the windows alone is taken when the band fits its width at most `BAND_MISFIT`
+/// badly and every other width more than one pixel away at least `BAND_APART` times as badly.
+/// The player's six pictures at 250 %: four told 1638 with 1.24 to 2.91, the next 2.3 to 4.1
+/// times as bad (the other two not: one is enough, the engine looks again within seconds and
+/// the other windows of the same size take it over); -Sandra-'s dark cave at 130 % 0.49 and
+/// 0.76. Of 334 real pictures (fixtures and players' diagnostic pictures) at 100 % none passes:
+/// the band of a game picture leaves 5 or more at its best width (its windows pixel for pixel),
+/// two lobby screens and a world map window 3.66 to 3.80 at 150 %.
+const BAND_MISFIT: f64 = 3.2;
+const BAND_APART: f64 = 1.8;
+/// A stretch held stays while its width fits the band best and at most this badly: the
+/// player's picture whose Zero look line fits 1638 with 3.70 keeps it, a picture at 100 %
+/// (5 or more at any width) does not.
+const BAND_HOLDS: f64 = 4.5;
+/// The least setting looked for in the band, in percent: closer to the full size a width has
+/// nearly as many unknowns as the small band has pixels and fits anything (four of the 334 at
+/// 100 % were told 101 to 107 % by the band, among them a picture of a fade).
+const BAND_LEAST_PERCENT: u32 = 120;
+
+/// The outer pixels of the band `CHAR_BAND` when the game draws `n` wide; in whole steps of 16
+/// outer pixels, so near widths share the band and its lines.
+fn char_band(img: &Rgba, n: u32) -> Part {
+    let s = img.w as f64 / n.max(1) as f64;
+    let outer = |inner: u32, most: u32| (((inner as f64 * s / 16.0).ceil() as u32) * 16).min(most);
+    Part { x: 0..outer(CHAR_BAND.0, img.w), y: 0..outer(CHAR_BAND.1, img.h) }
+}
+
+/// A stretch of the game's own windows alone, over a world drawn 1:1, told by the band of the
+/// character's window (`CHAR_BAND`) when the whole picture tells none. A player's three clients
+/// of 4096 x 1961 at 250 % (install 20209f8c, 11.11.2026): the windows drawn at 1638 x 784 and
+/// stretched, the world at the full size of the window (leaves and edges in steps of one pixel).
+/// The whole picture fits widths close to its own best (the world's fine detail), 1638 left 1.9
+/// to 5.3; the Basic Information window alone 1.09 at 1638, 1.79 at 1637 and above 2.1 at any
+/// other. Nothing was read in four days, also by 1.3.277 and later, whose widths beyond 200 %
+/// were made for a stretch of the whole picture. A frame at 100 % shows its windows pixel for
+/// pixel, no width explains their sharp edges. Held, the band only has to fit the width best.
+fn windows_only(img: &Rgba, held: Option<Stretch>) -> Option<Verdict> {
+    let candidates: Vec<u32> = widths(img.w).into_iter().filter(|&n| n * BAND_LEAST_PERCENT <= img.w * 100).collect();
+    let (iw, mx, nx, sx) = best_along(img, true, &candidates, |n| char_band(img, n))?;
+    if let Some(stretch) = held.filter(|h| h.outer == (img.w, img.h) && h.inner.0.abs_diff(iw) <= 1 && mx <= BAND_HOLDS) {
+        return Some(Verdict::Stretched { stretch, misfit: mx, next: nx });
+    }
+    if mx > BAND_MISFIT || nx < mx * BAND_APART {
+        return None;
+    }
+    let guess = (img.h as f64 * iw as f64 / img.w as f64).round() as u32;
+    let heights: Vec<u32> = (guess.saturating_sub(4)..=guess + 4).filter(|&n| n >= img.h / SMALLEST && n < img.h).collect();
+    let band = char_band(img, iw);
+    let (ih, sy) = best_along(img, false, &heights, |_| band.clone()).map_or((guess, sx), |b| (b.0, b.3));
+    Some(Verdict::Stretched { stretch: Stretch { inner: (iw, ih), outer: (img.w, img.h), steps: (sx, sy) }, misfit: mx, next: nx })
+}
+
 /// Whether the full frame `img` (a window's client area) was drawn smaller and stretched, and
-/// how: inner widths for every setting from 101 to 200 % are tried along the rows with the most
+/// how: inner widths for every setting from 101 to 300 % are tried along the rows with the most
 /// detail, then inner heights near the same factor along the columns.
 pub fn detect(img: &Rgba) -> Verdict {
     detect_held(img, None)
@@ -751,18 +894,19 @@ pub fn detect_held(img: &Rgba, held: Option<Stretch>) -> Verdict {
     if img.w < 320 || img.h < 240 {
         return Verdict::Unknown;
     }
-    let Some((iw, mx, nx, sx)) = best_along(img, true, &widths(img.w)) else {
+    let whole = Part::whole(img);
+    let Some((iw, mx, nx, sx)) = best_along(img, true, &widths(img.w), |_| whole.clone()) else {
         return Verdict::Unknown;
     };
     if let Some(stretch) = held.filter(|s| s.outer == (img.w, img.h) && s.inner.0.abs_diff(iw) <= 1 && mx <= MAX_MISFIT) {
         return Verdict::Stretched { stretch, misfit: mx, next: nx };
     }
     if mx > MAX_MISFIT || nx < mx * APART {
-        return Verdict::Plain { best: mx };
+        return windows_only(img, held).unwrap_or(Verdict::Plain { best: mx });
     }
     let guess = (img.h as f64 * iw as f64 / img.w as f64).round() as u32;
-    let heights: Vec<u32> = (guess.saturating_sub(4)..=guess + 4).filter(|&n| n >= img.h / 2 && n < img.h).collect();
-    let Some((ih, _, _, sy)) = best_along(img, false, &heights) else {
+    let heights: Vec<u32> = (guess.saturating_sub(4)..=guess + 4).filter(|&n| n >= img.h / SMALLEST && n < img.h).collect();
+    let Some((ih, _, _, sy)) = best_along(img, false, &heights, |_| whole.clone()) else {
         return Verdict::Unknown;
     };
     // The height follows the width's factor; of the few tried the best is taken (Helly's 830
@@ -859,6 +1003,96 @@ mod tests {
         assert_eq!(detect(&blank), Verdict::Unknown);
     }
 
+    /// The widths tried: up to 200 % as before 1.3.277 for windows up to 2048 wide, beyond that
+    /// down to 300 % while the game draws at least 1024 wide.
+    #[test]
+    fn settings_beyond_200_percent_are_tried_on_big_windows() {
+        let range = |w: u32| {
+            let v = widths(w);
+            (*v.first().unwrap(), *v.last().unwrap())
+        };
+        assert_eq!(range(1920), (960, 1901));
+        assert_eq!(range(1600).0, 800);
+        assert_eq!(range(2560).0, 1024);
+        assert_eq!(range(4096).0, 1365);
+        assert!(widths(4096).contains(&1638) && widths(3840).contains(&1536));
+    }
+
+    /// A player's three clients of 4096 x 1961 at about 250 % (install 20209f8c, 10.11.2026): the
+    /// option went beyond the 200 % looked for, nothing was undone and nothing read. A market
+    /// picture in the classic look (Basic Information window, a Merchant Shop open, a Buying
+    /// Items window with a shift of its own) drawn at 1638 x 784 and stretched as the game does
+    /// to that window: told from the pixels alone, and once undone the Basic Information window
+    /// and the store's prices read as from the picture at 100 %.
+    #[test]
+    fn a_window_at_250_percent_is_found_and_read() {
+        crate::skip_without_fixtures!();
+        let one = fixture("markt_vollbild_klassisch.png").crop(0, 0, 1638, 784);
+        let corner = |img: &Rgba| {
+            let c = crate::basicinfo::undim(&img.crop(0, 0, 300, 180)).into_owned();
+            (crate::basicinfo::pixel_name(&c, false), crate::basicinfo::pixel_values(&c).map(|v| (v.hp.map(|h| (h.cur, h.max)), v.sp.map(|s| (s.cur, s.max)))))
+        };
+        let want = corner(&one);
+        assert!(want.0.clone().flatten().is_some() && want.1.is_some_and(|v| v.0.is_some()), "{want:?}");
+        let prices = |img: &Rgba| {
+            let panel = img.crop(0, 120, 280, 380);
+            crate::market_ocr::price_cells(&crate::market_ocr::panel_for_ocr(&panel, crate::market_ocr::picked_band(&panel)))
+        };
+        assert!(prices(&one).len() >= 10, "{:?}", prices(&one));
+        // The Buying Items window (inner x 280..560) a fifth of an inner pixel off.
+        let big = as_the_game(&one, 4096, 1961, 700..1400, -0.2);
+        let t = std::time::Instant::now();
+        let verdict = detect(&big);
+        let ms = t.elapsed().as_millis();
+        let Verdict::Stretched { stretch, misfit, next } = verdict else { panic!("{verdict:?}") };
+        assert_eq!((stretch.inner, stretch.outer, stretch.percent()), ((1638, 784), (4096, 1961), 250), "{misfit} {next} ({ms} ms)");
+        let cap = |x: u32, y: u32, w: u32, h: u32| Some(big.crop(x as i32, y as i32, w, h));
+        let (back, _) = stretch.grab(0, 0, stretch.inner.0, stretch.inner.1, None, cap).unwrap();
+        assert_eq!(corner(&back), want);
+        assert_eq!(prices(&back), prices(&one));
+        // As the readers ask for it: the corner alone.
+        let part = stretch.grab(0, 0, 300, 180, None, cap).unwrap().0;
+        assert_eq!(corner(&part), want);
+        // At 100 % the same picture is told plain.
+        assert!(matches!(detect(&fixture("markt_vollbild_klassisch.png")), Verdict::Plain { .. }));
+    }
+
+    /// The game's windows alone stretched over a world drawn 1:1: a player's clients of 4096 x
+    /// 1961 at 250 % (install 20209f8c, 11.11.2026, real captures; one in the Zero look, one with
+    /// the classic Basic Information window). The whole picture fits no width at 1638 (the world's
+    /// fine detail) and nothing was read in four days, also by the versions that looked beyond
+    /// 200 %. The band of the character's window tells 1638 x 784, and the name reads from the
+    /// undone picture: the Zero look's top line with level and name, the Basic Information
+    /// window's name. Held, the stretch stays; the pictures at 100 % are still told plain.
+    #[test]
+    fn the_windows_alone_stretched_at_250_percent_are_found_and_read() {
+        crate::skip_without_fixtures!();
+        for name in ["uiskalierung_250_fenster_zero.png", "uiskalierung_250_fenster_klassisch.png"] {
+            let frame = fixture(name);
+            let whole = Part::whole(&frame);
+            let alone = best_along(&frame, true, &widths(frame.w), |_| whole.clone()).unwrap();
+            assert!(alone.0.abs_diff(1638) > 1 || alone.1 > MAX_MISFIT || alone.2 < alone.1 * APART, "{name}: the whole picture alone {alone:?}");
+            let t = std::time::Instant::now();
+            let verdict = detect(&frame);
+            let ms = t.elapsed().as_millis();
+            let Verdict::Stretched { stretch, misfit, next } = verdict else { panic!("{name}: {verdict:?}") };
+            assert_eq!((stretch.inner.0, stretch.outer, stretch.percent()), (1638, (4096, 1961), 250), "{name}: {stretch:?} {misfit} {next} ({ms} ms)");
+            assert!(stretch.inner.1.abs_diff(784) <= 1, "{name}: {stretch:?}");
+            let cap = |x: u32, y: u32, w: u32, h: u32| Some(frame.crop(x as i32, y as i32, w, h));
+            if name.contains("zero") {
+                let top = stretch.grab(0, 0, 640, 48, None, cap).unwrap().0;
+                assert_eq!(crate::names::read_header_exact(&top), Some((39, crate::testdata::real("Sturmlaterne"))), "{name}");
+            } else {
+                let window = crate::basicinfo::undim(&stretch.grab(0, 0, 300, 180, None, cap).unwrap().0).into_owned();
+                assert_eq!(crate::basicinfo::pixel_name(&window, false), Some(Some(crate::testdata::real("Sturmlaterne"))), "{name}");
+            }
+            assert!(matches!(detect_held(&frame, Some(stretch)), Verdict::Stretched { stretch: s, .. } if s == stretch), "{name}: held");
+        }
+        for name in ["uiskalierung_100.png", "markt_vollbild_klassisch.png", "markt_vollbild_zero.png"] {
+            assert!(matches!(detect(&fixture(name)), Verdict::Plain { .. }), "{name}: {:?}", detect(&fixture(name)));
+        }
+    }
+
     /// Helly's clients at 130 % on a 1920 x 1080 window (18.10.2026 01:01 and 01:11), his graphics
     /// card mixing in finer steps than the user's: told as 1476 x 830 from the pixels alone, and
     /// both Basic Information windows read from the undone pictures as they show them.
@@ -888,18 +1122,22 @@ mod tests {
 
     /// -Sandra- at 130 % in Nordfeld Cave 2F (18.10.2026 11:48, captured while her tracker kept
     /// counting her "nicht im Spiel"): 1476 fits her dark cave best (1.11, 1.13), 1845 nearly as
-    /// well (1.45, 1.43), and the picture alone is told 100 %. Held, the stretch stays as it was,
-    /// height and graphics card's steps too, and her Basic Information window reads from it;
-    /// OnlySage at 117 % the same minute, told with steps of 64 along x after 32 before, keeps
-    /// the 32 held. Held for another window size or another width, a picture at 100 % or a
-    /// loading screen, nothing is kept.
+    /// well (1.45, 1.43), and the whole picture alone tells 100 %; since the band of her Basic
+    /// Information window is looked at too (`windows_only`), the picture alone tells 130 %. Held,
+    /// the stretch stays as it was, height and graphics card's steps too, and her Basic
+    /// Information window reads from it; OnlySage at 117 % the same minute, told with steps of 64
+    /// along x after 32 before, keeps the 32 held. Held for another window size or another width,
+    /// that one is not kept; a picture at 100 % or a loading screen keeps nothing.
     #[test]
     fn a_held_stretch_stays_while_its_width_fits_best() {
         crate::skip_without_fixtures!();
         let held = Stretch { inner: (1476, 1106), outer: (1920, 1440), steps: (32, 32) };
         for name in ["uiskalierung_130_sandra_hoehle.png", "uiskalierung_130_sandra_hoehle_2.png"] {
             let frame = fixture(name);
-            assert!(matches!(detect(&frame), Verdict::Plain { .. }), "{name}: the picture alone {:?}", detect(&frame));
+            let whole = Part::whole(&frame);
+            let alone = best_along(&frame, true, &widths(frame.w), |_| whole.clone()).unwrap();
+            assert!(alone.2 < alone.1 * APART, "{name}: the whole picture alone {alone:?}");
+            assert!(matches!(detect(&frame), Verdict::Stretched { stretch, .. } if stretch.inner.0 == 1476), "{name}: the band {:?}", detect(&frame));
             let Verdict::Stretched { stretch, misfit, .. } = detect_held(&frame, Some(held)) else { panic!("{name}: {:?}", detect_held(&frame, Some(held))) };
             assert!(stretch == held && misfit < 1.3, "{name}: {stretch:?} {misfit}");
             let wobbled = Stretch { inner: (1476, 1107), steps: (64, 32), ..held };
@@ -910,7 +1148,7 @@ mod tests {
             let other_size = Stretch { inner: (1476, 830), outer: (1920, 1080), ..held };
             let other_width = Stretch { inner: (1640, 1230), ..held };
             for other in [other_size, other_width] {
-                assert!(matches!(detect_held(&frame, Some(other)), Verdict::Plain { .. }), "{name}: {other:?}");
+                assert!(!matches!(detect_held(&frame, Some(other)), Verdict::Stretched { stretch, .. } if stretch == other), "{name}: {other:?}");
             }
         }
         let sage = fixture("uiskalierung_117_stufen.png");
@@ -923,6 +1161,86 @@ mod tests {
                 assert!(matches!(detect_held(&fixture(name), Some(h)), Verdict::Plain { .. }), "{name}: {h:?}");
             }
         }
+    }
+
+    /// Thargod's clients at 145 % (03.11.2026): the kill counter's part undone without measuring a
+    /// shift (`grab_unmeasured`), with the shifts the engine measured on the whole picture, shows
+    /// the monster bars as the measured undoing does: Helly's rogue at 130 % (18.10.2026) and the
+    /// bar of the monster he fights, in the 1280 x 960 around him. Undone with no shift known it
+    /// is lost (his world has a shift of its own); stretched from a picture at 100 % (two bars),
+    /// it comes back where and as full as it was.
+    #[test]
+    fn monster_bars_come_back_without_measuring_a_shift() {
+        crate::skip_without_fixtures!();
+        use crate::mobbars::{find_bars, Pixels};
+        let bars = |img: &Rgba| -> Vec<(u32, u32, u32)> {
+            find_bars(&Pixels::packed(&img.data, img.w, img.h, false)).iter().map(|b| (b.x as u32, b.y as u32, (b.fill * 100.0).round() as u32)).collect()
+        };
+        let frame = fixture("uiskalierung_130_helly_rogue.png");
+        let Verdict::Stretched { stretch: s, .. } = detect(&frame) else { panic!("{:?}", detect(&frame)) };
+        let cap = |x: u32, y: u32, w: u32, h: u32| Some(frame.crop(x as i32, y as i32, w, h));
+        let (_, whole) = s.grab(0, 0, s.inner.0, s.inner.1, None, cap).unwrap();
+        // As the kill counter takes it.
+        let (w, h) = (1280.min(s.inner.0), 960.min(s.inner.1));
+        let (x, y) = (((s.inner.0 - w) / 2) as i32, ((s.inner.1 - h) / 2) as i32);
+        let (measured, _) = s.grab(x, y, w, h, None, cap).unwrap();
+        let want = bars(&measured);
+        assert_eq!(want.len(), 1, "{want:?}");
+        let got = s.grab_unmeasured(x, y, w, h, Some(&whole), cap).unwrap();
+        assert_eq!((got.w, got.h), (w, h));
+        assert_eq!(bars(&got), want);
+        assert_eq!(bars(&s.grab_unmeasured(x, y, w, h, None, cap).unwrap()), vec![], "no shift known");
+
+        let frame = fixture("mobbars_brutalus.png");
+        let (x, y, w, h) = (100, 150, 640, 400);
+        let want = bars(&frame.crop(x, y, w, h));
+        assert_eq!(want.len(), 2, "{want:?}");
+        let (ow, oh) = ((frame.w * 145 + 50) / 100, (frame.h * 145 + 50) / 100);
+        let outer = as_the_game(&frame, ow, oh, 0..0, 0.0);
+        let s = Stretch { inner: (frame.w, frame.h), outer: (ow, oh), steps: (32, 32) };
+        let got = s.grab_unmeasured(x, y, w, h, None, |ox, oy, ow, oh| Some(outer.crop(ox as i32, oy as i32, ow, oh))).unwrap();
+        assert_eq!(bars(&got), want);
+        assert_ne!(bars(&outer.crop(x, y, w, h)), want, "read as it came");
+    }
+
+    /// Helly's real captures at 130 % (18.10.2026) show six monster bars once undone, and the
+    /// bar colours' exact buckets found one of them: the undoing leaves the frame at red 13 to 15
+    /// for 16. Looked for with slack (`Pixels::tolerant`, as the kill counter does on stretched
+    /// windows) all six are found, in the whole picture and in the kill counter's part undone
+    /// without measuring. Thargod (Knight 70, 3840 x 2048 at 145 %, 03.11.2026) counted 3 kills
+    /// a quarter hour while he fought.
+    #[test]
+    fn monster_bars_of_real_stretched_captures_are_found() {
+        crate::skip_without_fixtures!();
+        use crate::mobbars::{find_bars, Pixels};
+        let bars = |img: &Rgba, tolerant: bool| -> Vec<(u32, u32)> {
+            let p = Pixels::packed(&img.data, img.w, img.h, false);
+            find_bars(&if tolerant { p.tolerant() } else { p }).iter().map(|b| (b.x, b.y)).collect()
+        };
+        let (mut exact, mut slack) = (0, 0);
+        for (name, want) in [
+            ("uiskalierung_130_helly_assassin.png", vec![(675, 422)]),
+            ("uiskalierung_130_helly_assassin_2.png", vec![(662, 411)]),
+            ("uiskalierung_130_helly_rogue.png", vec![(494, 442), (428, 481), (489, 514)]),
+            ("uiskalierung_130_helly_rogue_2.png", vec![(675, 394)]),
+        ] {
+            let frame = fixture(name);
+            let Verdict::Stretched { stretch: s, .. } = detect(&frame) else { panic!("{name}: {:?}", detect(&frame)) };
+            let cap = |x: u32, y: u32, w: u32, h: u32| Some(frame.crop(x as i32, y as i32, w, h));
+            let (whole, shifts) = s.grab(0, 0, s.inner.0, s.inner.1, None, cap).unwrap();
+            let mut got = bars(&whole, true);
+            got.sort_by_key(|b| b.1);
+            assert_eq!(got, want, "{name}");
+            let (w, h) = (1280.min(s.inner.0), 960.min(s.inner.1));
+            let (x, y) = ((s.inner.0 - w) / 2, (s.inner.1 - h) / 2);
+            let part = s.grab_unmeasured(x as i32, y as i32, w, h, Some(&shifts), cap).unwrap();
+            let mut in_part: Vec<(u32, u32)> = bars(&part, true).iter().map(|b| (b.0 + x, b.1 + y)).collect();
+            in_part.sort_by_key(|b| b.1);
+            assert_eq!(in_part, want, "{name}: the kill counter's part");
+            exact += bars(&whole, false).len();
+            slack += got.len();
+        }
+        assert_eq!((exact, slack), (1, 6), "the exact buckets found one of the six");
     }
 
     /// The lobby screens are stretched too, with less fine detail: the user's client set to

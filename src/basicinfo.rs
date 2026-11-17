@@ -248,19 +248,40 @@ fn vital(row: &str) -> Option<Vital> {
 /// the "v" a quote and a slash ("Base L\"/. 61"), or the "Lv" a number ("Base 14/.64" for "Base
 /// Lv. 64", OnlyAutoHunt on the user's PC on 2026-10-16, taken for level 14 for an hour): then the
 /// last number after "Base" or "Job", the level being the last thing in the row.
+///
+/// In the short window's Arial 11 OCR reads the "0" as "C" and the thin slash after the level as
+/// "l" or "I" ("Lv.7Cl Priest Lv.7Cl Exp. 27.2 %" for "Lv.70 / Priest / Lv.70 / Exp. 27.2 %"):
+/// the level was 7 then, and 6 for "Lv.6Cl", on four PCs after the patch of 12.11.2026, so their
+/// characters on 60 and 70 counted the EXP bar with the EXP of level 6 or 7. Now the "C" is a 0,
+/// and a last "l" or "I" that makes the level higher than the game's highest is the slash. A
+/// small letter right after the digits ("Lv.6t:y") is a garbled level: none rather than its first
+/// digit.
 fn level(row: &str) -> Option<u32> {
     let s = row.replace(' ', "");
-    let like_digit = |c: char| c.is_ascii_digit() || "OoDlI".contains(c);
+    let like_digit = |c: char| c.is_ascii_digit() || "OoDlIC".contains(c);
     let read: String = match LEVEL_WORDS.iter().filter_map(|p| s.find(p).map(|at| (at, p.len()))).min() {
         // OCR garbles the dot now and then ("Lv¥.66").
-        Some((at, len)) => s[at + len..].trim_start_matches(|c: char| !c.is_ascii_alphanumeric()).chars().take_while(|c| like_digit(*c)).collect(),
+        Some((at, len)) => {
+            let rest = s[at + len..].trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
+            let read: String = rest.chars().take_while(|c| like_digit(*c)).collect();
+            if rest[read.len()..].starts_with(|c: char| c.is_ascii_lowercase()) {
+                return None;
+            }
+            read
+        }
         None => {
             let low = s.to_ascii_lowercase();
             let label = ["base", "job"].iter().find_map(|p| low.find(p).map(|at| at + p.len()))?;
             s[label..].split(|c: char| !like_digit(c)).filter(|w| w.chars().any(|c| c.is_ascii_digit())).last()?.to_string()
         }
     };
-    number(&read).filter(|l| (1..=999).contains(l))
+    let read = read.replace('C', "0");
+    let top = crate::exptable::TOP_LEVEL;
+    let slash = read.strip_suffix(['l', 'I']).and_then(number).filter(|l| (1..=top).contains(l));
+    match number(&read).filter(|l| (1..=999).contains(l)) {
+        Some(l) if l > top && slash.is_some() => slash,
+        read => read,
+    }
 }
 
 /// "2981 / 2981" (the short window's HP or SP): both numbers; nothing to check them against but
@@ -310,29 +331,49 @@ pub struct BarBox {
 }
 
 /// Every such box in the picture, top to bottom; one whose inside shows anything but fill and
-/// empty (the cursor over it) is none.
+/// empty (the cursor over it) is none. Two ways the game draws them: a grey frame (#adadad) with
+/// blue fill (#527bce) and white empty, in every window seen up to 2026-11-16, and a light frame
+/// (#f7ffff) with pale blue fill (#b5c6de) and empty #f7fff7 in the same places, in every window
+/// of Helly's clients (install c84894c6, 18. to 23.10.2026, at 100 % and 130 %): his level bars
+/// were never read, so no level-up had a bar, a dead character with HP 1 was never told by the
+/// bar's death penalty, and with the battle log out of view he was "Spiel nicht sichtbar" again
+/// and again.
 pub fn bar_boxes(img: &Rgba) -> Vec<BarBox> {
     let grey = |p: [u8; 4]| (100..=215).contains(&p[0]) && p[0].abs_diff(p[2]) < 25 && p[0].abs_diff(p[1]) < 25;
     let fill = |p: [u8; 4]| p[2] as u16 > p[0] as u16 + 50 && p[2] > 120;
     let empty = |p: [u8; 4]| p[0].min(p[1]).min(p[2]) > 225;
+    // Helly's style: colours within a few steps (pictures undone from the game's UI scaling move
+    // by up to 3); the frame and the empty inside differ by 8 in blue, the window's white
+    // (#ffffff) by 8 in red, the window's grey (#e7e7ef) by 16.
+    let near = |p: [u8; 4], c: [u8; 3]| p[0].abs_diff(c[0]) <= 4 && p[1].abs_diff(c[1]) <= 4 && p[2].abs_diff(c[2]) <= 4;
+    let light = |p: [u8; 4]| near(p, [0xf7, 0xff, 0xff]);
+    let pale_fill = |p: [u8; 4]| near(p, [0xb5, 0xc6, 0xde]);
+    let pale_empty = |p: [u8; 4]| near(p, [0xf7, 0xff, 0xf7]);
+    type Is<'a> = &'a dyn Fn([u8; 4]) -> bool;
+    let styles: [(Is, Is, Is); 2] = [(&grey, &fill, &empty), (&light, &pale_fill, &pale_empty)];
     let mut out = Vec::new();
     let mut y = 0;
     while y + 5 < img.h {
-        // A grey top edge at least 80 px long, the same below 5 rows further down.
+        // A frame's top edge at least 80 px long, the same below 5 rows further down.
         let mut found = None;
-        let mut x = 0;
-        while x < img.w {
-            let start = x;
-            while x < img.w && grey(img.px(x, y)) {
+        for &(frame, fill, empty) in &styles {
+            let mut x = 0;
+            while x < img.w {
+                let start = x;
+                while x < img.w && frame(img.px(x, y)) {
+                    x += 1;
+                }
+                if x - start >= 80 && (start..x).all(|xx| frame(img.px(xx, y + 5))) {
+                    found = Some((start, x, fill, empty));
+                    break;
+                }
                 x += 1;
             }
-            if x - start >= 80 && (start..x).all(|xx| grey(img.px(xx, y + 5))) {
-                found = Some((start, x));
+            if found.is_some() {
                 break;
             }
-            x += 1;
         }
-        let Some((x0, x1)) = found else {
+        let Some((x0, x1, fill, empty)) = found else {
             y += 1;
             continue;
         };
@@ -369,6 +410,23 @@ pub fn level_bars(img: &Rgba) -> Vec<(u32, u32)> {
     let Some(base) = boxes.iter().find(on_row) else { return Vec::new() };
     let job = boxes.iter().find(|j| (j.x0, j.x1) == (base.x0, base.x1) && j.top.abs_diff(base.top + JOB_BELOW) <= 1);
     std::iter::once(base).chain(job).map(|b| (b.filled, b.len)).collect()
+}
+
+/// Columns and rows of a level bar's box with its frame (`BarBox`: 110 px inside, 6 rows).
+const BOX_SIZE: (i32, i32) = (112, 6);
+
+/// Whether the full window leaves the base bar out: at the highest base level the game draws no
+/// box on the level row, and no EXP comes any more. Khabib_Normagomedov and -Sandra- at "Base
+/// Lv. 70 / Job Lv. 70" on 2026-10-20: both rows plain window colour where the boxes stand,
+/// their battle logs only "You got …" for hours of hunting. Only where the label is to be seen
+/// and the whole place of the box (a few pixels around it too) shows one light colour; the
+/// cursor, the hotkey bar or a box there is no such answer.
+pub fn base_bar_left_out(img: &Rgba) -> bool {
+    let Some((_, (pen, top))) = base_label(img) else { return false };
+    let (x0, y0) = (pen + BAR_FROM_LABEL.0, top + BAR_FROM_LABEL.1);
+    let at = |x: i32, y: i32| (x >= 0 && y >= 0 && x < img.w as i32 && y < img.h as i32).then(|| img.px(x as u32, y as u32));
+    let Some(plain) = at(x0, y0).filter(|p| p[..3].iter().all(|&c| c >= 200)) else { return false };
+    (y0 - 2..y0 + BOX_SIZE.1 + 2).all(|y| (x0 - 4..x0 + BOX_SIZE.0 + 4).all(|x| at(x, y) == Some(plain)))
 }
 
 /// The base label of the full window's level row (`BASE_LABELS`) where the pixels show it: the
@@ -467,6 +525,50 @@ pub fn pixel_name(img: &Rgba, short: bool) -> Option<Option<String>> {
     Some(crate::uifont::read_name_line(img, (rx + 12, w), (ry - 6, ry + 3), ink).map(|r| r.0))
 }
 
+/// Rows of the full window, from the cell top of its title, between its title bar (its lower edge
+/// at 16) and the class row (its ink from 35 on the clients that draw a row higher, 36 on the
+/// user's): where the name's ink stands (22 to 31 on the user's client, a row higher on others).
+const NAME_BAND: (i32, i32) = (18, 33);
+/// Columns of the name's place in the full window, from the pen of its title: the name starts 7
+/// left of it, the window's light inside ends some 200 right of it.
+const NAME_COLS: (i32, i32) = (-10, 195);
+/// The short window's title bar from the top left of the ring of its left button: the name's ink
+/// stands in rows 2 to 11 from x 16 (`basicinfo_short_exact.png`, the ring at 4, 4), the button at
+/// the bar's right end some 200 further.
+const SHORT_NAME_ROWS: (i32, i32) = (-3, 9);
+const SHORT_NAME_COLS: (i32, i32) = (12, 182);
+
+/// Whether the window shows the place of the character's name and the game drew nothing there:
+/// a name made of characters the game draws as nothing (see `names::blank_header`). In the full
+/// window the rows between the title bar and the class row, in the short one its title bar right
+/// of the button, each of their pixels light (the window's white, the bar's blue) and none of
+/// them ink. Anything over the place (the cursor, a tooltip, another window) or a name in it is
+/// no blank name. False where the window is not to be found in the pixels: the full one by its
+/// title, the short one by its level row with the class under its title bar (other windows of the
+/// classic look have an empty title bar too, the RODEX mail window for one).
+pub fn blank_name(img: &Rgba, short: bool) -> bool {
+    let (cols, rows, light): ((i32, i32), (i32, i32), u8) = if short {
+        if pixel_class(img, true).flatten().is_none() {
+            return false;
+        }
+        let Some((ox, oy)) = windows(img).into_iter().next() else { return false };
+        let (rx, ry) = (ox - FROM_BUTTON.0, oy - FROM_BUTTON.1);
+        ((rx + SHORT_NAME_COLS.0, rx + SHORT_NAME_COLS.1), (ry + SHORT_NAME_ROWS.0, ry + SHORT_NAME_ROWS.1), 0x90)
+    } else {
+        let Some((pen, top)) = title_at(img) else { return false };
+        ((pen + NAME_COLS.0, pen + NAME_COLS.1), (top + NAME_BAND.0, top + NAME_BAND.1), 200)
+    };
+    if cols.0 < 0 || rows.0 < 0 || cols.1 >= img.w as i32 || rows.1 >= img.h as i32 {
+        return false;
+    }
+    (rows.0..=rows.1).all(|y| {
+        (cols.0..=cols.1).all(|x| {
+            let p = img.px(x as u32, y as u32);
+            !crate::uifont::is_black(p) && p[..3].iter().all(|&c| c >= light)
+        })
+    })
+}
+
 /// The base level of the full window from its pixels: the digits after the label of its level
 /// row ([`BASE_LABELS`] in the window's small font, Arial 11, found with every column matching,
 /// `uifont::find_small`), read glyph by glyph (`uifont::read_small`) up to the bar beside them.
@@ -498,6 +600,44 @@ const CLASS_COLS: i32 = 190;
 const SHORT_ROW_X: i32 = -2;
 const SHORT_ROW_TOPS: (i32, i32) = (13, 20);
 
+/// The short window's level row from its pixels, in its parts ("Lv.70", "Priest", "Lv.70",
+/// "Exp. 27.2 %"): `None` when the window is not to be found in the pixels, `Some(None)` when it
+/// is but its row does not read as one.
+fn short_row(img: &Rgba) -> Option<Option<Vec<String>>> {
+    let (ox, oy) = windows(img).into_iter().next()?;
+    let (rx, ry) = (ox - FROM_BUTTON.0, oy - FROM_BUTTON.1);
+    let row = crate::uifont::read_small_line(img, (rx + SHORT_ROW_X, img.w as i32), (ry + SHORT_ROW_TOPS.0, ry + SHORT_ROW_TOPS.1), &crate::uifont::is_black);
+    Some(row.and_then(|(text, _, _)| {
+        let parts: Vec<String> = text.split(" / ").map(str::to_string).collect();
+        (level_row(&text) && parts.len() >= 3).then_some(parts)
+    }))
+}
+
+/// Whether the window stands at `at` in `frame` (its top left, as the engine remembers it and
+/// reads it from) and reads there in the pixels: the full window's title or the short one's
+/// level row. No lobby, loading screen or fade of the client shows it readable, so a picture
+/// with it is the game, whatever else it lacks: a character dead in a dark map of the classic
+/// look shows neither the autohunt toggles nor any part of the Zero HUD, and the death darkens
+/// the picture further (Zanstealzu in Pyramid 4F on 16.11.2026, "HP 1 / 3867" in this window,
+/// counted as out of the game twice on 15.11.2026 instead of dead).
+pub fn shown_at(frame: &Rgba, at: (i32, i32)) -> bool {
+    let crop = frame.crop(at.0, at.1, SIZE.0, SIZE.1);
+    let px = undim(&crop);
+    title_at(&px).is_some() || matches!(pixel_short_level(&px), Some(Some(_)))
+}
+
+/// The base level of the short window from its pixels: the first part of its level row
+/// ("Lv.70 / Priest / …", [`short_row`]), digits only after the level word. OCR reads that row's
+/// "0" as "C" (see [`level`]); the pixels give the level exactly. `None` when the window is not
+/// to be found in the pixels, `Some(None)` when it is but no level reads.
+pub fn pixel_short_level(img: &Rgba) -> Option<Option<u32>> {
+    Some(short_row(img)?.and_then(|parts| {
+        let word = LEVEL_WORDS.iter().find(|w| parts[0].starts_with(*w))?;
+        let digits = parts[0][word.len()..].strip_prefix('.')?;
+        (!digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())).then(|| digits.parse().ok()).flatten().filter(|l| (1..=999).contains(l))
+    }))
+}
+
 /// The character's class (`classes`, the English name of it) from the window's pixels: in the
 /// full window the row under the name (Tahoma 12 as the name, `uifont::read_name_line`), in the
 /// short one the second part of the level row ("Lv.66 / Priest / …", Arial 11). The full
@@ -510,13 +650,7 @@ const SHORT_ROW_TOPS: (i32, i32) = (13, 20);
 pub fn pixel_class(img: &Rgba, short: bool) -> Option<Option<&'static str>> {
     let ink = &crate::uifont::is_black;
     if short {
-        let (ox, oy) = windows(img).into_iter().next()?;
-        let (rx, ry) = (ox - FROM_BUTTON.0, oy - FROM_BUTTON.1);
-        let row = crate::uifont::read_small_line(img, (rx + SHORT_ROW_X, img.w as i32), (ry + SHORT_ROW_TOPS.0, ry + SHORT_ROW_TOPS.1), ink);
-        return Some(row.and_then(|(text, _, _)| {
-            let parts: Vec<&str> = text.split(" / ").collect();
-            (level_row(&text) && parts.len() >= 3).then(|| crate::classes::canonical(parts[1])).flatten()
-        }));
+        return Some(short_row(img)?.and_then(|parts| crate::classes::canonical(&parts[1])));
     }
     let (pen, top) = title_at(img)?;
     // The name wiped glyph by glyph where it reads: its descenders reach into the class row's
@@ -664,16 +798,26 @@ fn bar_vital(numbers: &str, percent: Option<&str>) -> Option<Vital> {
     }
 }
 
+/// The least maximum weight the game gives: 2,000 for the classes with the least (Novice, Mage),
+/// plus 30 for each point of STR. The players' logs up to 2026-10-21 hold maxima from 2,030 to
+/// 17,030.
+const LEAST_MAX_WEIGHT: u32 = 2000;
+
 /// "Weight: 894 / 5000 Zeny: 346,211" as the pixels give it (a word not read as [`UNREAD`]): the
-/// numbers right before and after the slash, whatever the label (the client's language), and a
-/// word read after them, so that the second number is not one cut short by something over it.
+/// numbers right before and after the slash, whatever the label (the client's language). The
+/// second one must not be cut short by something over its last digits: a maximum from 2,000 to
+/// 19,999 is whole whatever stands after it (cut short, any maximum under 20,000 is under 2,000),
+/// a smaller or larger one only with a word read after it. So the mouse cursor or a button's
+/// tooltip over the "Zeny" no longer hides a weight that is free to see: Khabib_Normagomedov's
+/// "Zeny:" lost the tail of its "y" to the tooltip "Inventory (I)" under the row on 2026-10-19
+/// 01:51, Fiese_Hexe's Zeny lay under the cursor on 2026-10-18 03:04.
 fn weight_row(text: &str) -> Option<(u32, u32)> {
     let (before, after) = text.split_once('/')?;
     let cur: u32 = before.split_whitespace().last()?.parse().ok()?;
     let mut after = after.split_whitespace();
     let max: u32 = after.next()?.parse().ok()?;
-    after.next().filter(|w| !w.contains(UNREAD))?;
-    (max > 0 && cur <= 2 * max).then_some((cur, max))
+    let whole = (LEAST_MAX_WEIGHT..10 * LEAST_MAX_WEIGHT).contains(&max) || after.next().is_some_and(|w| !w.contains(UNREAD));
+    (whole && max > 0 && cur <= 2 * max).then_some((cur, max))
 }
 
 /// Whether the game's hotkey bar (`hotbar`, the skill and item slots) lies over the full window:
@@ -688,7 +832,7 @@ pub fn bar_over(img: &Rgba) -> bool {
 /// window the first row under the title is the name and the second the job; the short one has
 /// the name in its title.
 pub fn parse(lines: &[TextLine]) -> Option<Basic> {
-    let t = title(lines)?;
+    let Some(t) = title(lines) else { return untitled_short(lines) };
     let rows = rows(lines, t);
     if !full_title(t) {
         let lv = rows.first().filter(|r| level_row(&r.1))?;
@@ -718,6 +862,66 @@ pub fn parse(lines: &[TextLine]) -> Option<Basic> {
         exp: None,
         short: false,
     })
+}
+
+/// The short window whose title bar shows no name (a name of characters the game draws as
+/// nothing, see `blank_name`): its level row with no line above it, which `title` needs. Read as
+/// the short window with an empty name; whether the bar is really empty only its pixels tell.
+fn untitled_short(lines: &[TextLine]) -> Option<Basic> {
+    let row = lines.iter().find(|l| level_row(&l.text))?;
+    // Where the title would stand: the rows below it start at the level row.
+    let above = TextLine { text: String::new(), x: row.x, y: row.y - 17.0, w: row.w, h: 12.0 };
+    let rows = rows(lines, &above);
+    let lv = rows.first().filter(|r| level_row(&r.1))?;
+    let (hp, sp) = rows.get(1).map_or((None, None), |r| short_vitals(&r.1));
+    let base = lv.1.split('/').next().and_then(level);
+    Some(Basic { name: String::new(), level: base, hp, sp, weight: None, exp: exp_share(&lv.1), short: true })
+}
+
+/// The full window read from its pixels alone: name, level, HP, SP and weight, each exactly, or
+/// `None` when any of them is not to be read (the short window, a tooltip or the hotkey bar over a
+/// row, the cursor over a number): then OCR reads the window as before. The picture as grabbed
+/// (the fade around a teleport is undone here). A name the game drew as nothing ([`blank_name`])
+/// is the empty name: the engine gives the character its stand-in.
+pub fn read_pixels(img: &Rgba) -> Option<Basic> {
+    let px = undim(img);
+    let values = pixel_values(&px)?;
+    let level = pixel_level(&px)??;
+    let name = match pixel_name(&px, false)? {
+        Some(name) if crate::names::plausible_exact(&name) => name,
+        None if blank_name(&px, false) => String::new(),
+        _ => return None,
+    };
+    Some(Basic { name, level: Some(level), hp: Some(values.hp?), sp: Some(values.sp?), weight: Some(values.weight?), exp: None, short: false })
+}
+
+#[cfg(test)]
+mod pixel_only_tests {
+    use super::*;
+
+    #[test]
+    fn the_full_window_alone_from_its_pixels() {
+        crate::skip_without_fixtures!();
+        let load = |n: &str| crate::imageops::load_png_rgba(&crate::testdata::path().join(n)).unwrap();
+        // The short window never: OCR tells it (it shows no weight).
+        for file in ["basicinfo_short_exact.png", "basicinfo_short.png"] {
+            assert_eq!(read_pixels(&load(file)), None, "{file}");
+        }
+        // Where it reads, exactly what each pixel reader gives on its own.
+        let mut read = 0;
+        for file in ["basicinfo_full.png", "basicinfo_full_exact.png", "basicinfo_full_german.png", "basicinfo_full_hotbar.png", "basicinfo_full_jaypee.png", "basicinfo_full_level64.png", "basicinfo_full_maxlevel.png", "basicinfo_full_maxlevel_scaled.png"] {
+            let img = load(file);
+            let Some(b) = read_pixels(&img) else { continue };
+            read += 1;
+            let px = undim(&img);
+            assert_eq!(Some(Some(b.name.clone())), pixel_name(&px, false), "{file}");
+            assert_eq!(Some(b.level), pixel_level(&px), "{file}");
+            let v = pixel_values(&px).unwrap();
+            assert_eq!((b.hp, b.sp, b.weight, b.short), (v.hp, v.sp, v.weight, false), "{file}");
+        }
+        assert!(read >= 3, "only {read} full windows read from their pixels alone");
+        assert_eq!(read_pixels(&load("basicinfo_full_level64.png")).map(|b| b.level), Some(Some(64)));
+    }
 }
 
 #[cfg(test)]
@@ -956,6 +1160,31 @@ mod tests {
         assert_eq!(pixel_name(&f, false), None);
     }
 
+    /// Zanstealzu dead in Pyramid 4F (classic look, 1920x993, 16.11.2026): nearly black, no
+    /// toggles, no Zero HUD, so the lobby checks took it for out of the game; the Basic
+    /// Information window at its place (-4, -2) reads, "HP 1 / 3867". At another place it does
+    /// not, nor on a title or loading screen, nor in the short windows' pictures at a place
+    /// beside their window.
+    #[test]
+    fn the_window_where_it_stands_tells_the_game_is_on() {
+        crate::skip_without_fixtures!();
+        let load = |n: &str| crate::imageops::load_png_rgba(&crate::testdata::path().join(n)).unwrap();
+        let dead = load("klassisch_tot_dunkel.png");
+        assert!(crate::lobby::out_of_game(&dead) && crate::hud::is_loading_screen(&dead), "the picture the lobby checks took for out of the game");
+        assert!(shown_at(&dead, (-4, -2)));
+        assert_eq!(pixel_values(&undim(&dead.crop(-4, -2, SIZE.0, SIZE.1))).map(|v| v.hp), Some(Some(Vital { cur: 1, max: 3867 })));
+        assert!(!shown_at(&dead, (600, 400)));
+        for name in ["lobby_title.png", "lobby_loading.png"] {
+            let f = load(name);
+            for at in [(-4, -2), (0, 0), (4, 4)] {
+                assert!(!shown_at(&f, at), "{name} {at:?}");
+            }
+        }
+        let short = load("basicinfo_short.png");
+        assert!(shown_at(&short, (-4, -2)));
+        assert!(!shown_at(&short, (300, 0)));
+    }
+
     /// The class from the window's pixels: under the name of the full window on the user's
     /// client, a friend's (Jaypee), the German one and the one with the hotkey bar over its lower
     /// half, and in the level row of the short one; "Sage" with the "y" of "OnlyAutoHunt" reaching
@@ -970,6 +1199,7 @@ mod tests {
         }
         for file in ["basicinfo_short_exact.png", "basicinfo_short.png"] {
             assert_eq!(pixel_class(&load(file), true), Some(Some("Priest")), "{file}");
+            assert_eq!(pixel_short_level(&load(file)), Some(Some(66)), "{file}");
         }
         let (full, short) = (load("basicinfo_full_exact.png"), load("basicinfo_short_exact.png"));
         let put = |img: &mut Rgba, x: u32, y: u32, p: [u8; 4]| {
@@ -1002,6 +1232,12 @@ mod tests {
         assert_eq!(pixel_class(&short_with("Lv.66 / Wizard / Lv.67 / Exp. 90.2 %"), true), Some(Some("Wizard")));
         assert_eq!(pixel_class(&short_with("Niv.66 / Sage / Niv.67 / Exp. 90.2 %"), true), Some(Some("Sage")));
         assert_eq!(pixel_class(&short_with("Lv.66 / Bauer / Lv.67 / Exp. 90.2 %"), true), Some(None));
+        // The level of the short window: what OCR read as "Lv.7Cl" and "Lv.6Cl" (see `level`).
+        assert_eq!(pixel_short_level(&short_with("Lv.70 / Priest / Lv.70 / Exp. 27.2 %")), Some(Some(70)));
+        assert_eq!(pixel_short_level(&short_with("Lv.60 / Hunter / Lv.50 / Exp. 0.3 %")), Some(Some(60)));
+        assert_eq!(pixel_short_level(&short_with("Niv.73 / Sage / Niv.70 / Exp. 1.0 %")), Some(Some(73)));
+        assert_eq!(pixel_short_level(&short_with("Lv.7 / Priest / Lv.70 / Exp. 27.2 %")), Some(Some(7)));
+        assert_eq!(pixel_short_level(&short_with("Lv. / Priest / Lv.70 / Exp. 27.2 %")), Some(None));
         // The title covered: the full window is not to be found in the pixels.
         let mut f = full.clone();
         for (x, y) in (15..40).flat_map(|x| (2..12).map(move |y| (x, y))) {
@@ -1020,6 +1256,11 @@ mod tests {
         let load = |n: &str| crate::imageops::load_png_rgba(&crate::testdata::path().join(n)).unwrap();
         assert_eq!(pixel_name(&load("basicinfo_full_jaypee.png"), false), Some(Some("Jaypee".to_string())));
         assert_eq!(pixel_name(&load("basicinfo_full.png"), false), Some(Some("Raging".to_string())));
+        // Swalley's ".Vaer" (name report of 2026-10-16 18:53, 1600 x 900): the dot in front, which
+        // OCR drops, is part of the name; on 16.10. the window gave no name at all.
+        let vaer = load("basicinfo_full_punkt_vorne.png");
+        assert_eq!(pixel_name(&vaer, false), Some(Some(crate::testdata::real(".Moorlicht"))));
+        assert_eq!(pixel_class(&vaer, false), Some(Some("Acolyte")));
         let full = load("basicinfo_full_exact.png");
         assert_eq!(pixel_name(&full, false), Some(Some(crate::testdata::real("ThatIsAFK!"))));
         for top in [19, 20, 21] {
@@ -1079,12 +1320,71 @@ mod tests {
         assert_eq!(parse(&w).unwrap().weight, Some((594, 2900)));
         assert_eq!(level("Base Lv. 99"), Some(99));
         assert_eq!(level("Ly¥.66 / Priest"), Some(66));
+        // The short window's rows as OCR read them on four PCs from 12.11.2026 on: the "0" a
+        // "C", the slash after it an "l" or "I".
+        assert_eq!(level("Lv.7Cl Priest Lv.7Cl Exp. 27.2 %"), Some(70));
+        assert_eq!(level("Lv.7CI Assassin Lv.7CI Exp. 0.2 %"), Some(70));
+        assert_eq!(level("Lv.6Cl Hunter ! Exp. 0.3 %"), Some(60));
+        assert_eq!(level("Lv.7ll Priest"), Some(71));
+        assert_eq!(level("Lv.7l Priest"), Some(71));
+        assert_eq!(level("Lv.6t:y Exp. 0.3 96"), None);
         assert_eq!(exp_share("Lv.66 Priest Lv.67 Exp. 79.4 %"), Some(0.794));
         assert_eq!(exp_share("Lv.66 / Priest / Lv.67 / Exp. 0.0 %"), Some(0.0));
     }
 
     fn load(n: &str) -> Rgba {
         crate::imageops::load_png_rgba(&crate::testdata::path().join(n)).unwrap()
+    }
+
+    /// A name the game draws as nothing (a Blacksmith on a player's screenshot of 2026-11-15:
+    /// party name and guild brackets under him, of the name not one pixel): the full window's
+    /// name row and the short window's title bar empty, the rest as ever
+    /// (`basicinfo_full_namenlos.png`, `basicinfo_short_namenlos.png`: the user's windows of
+    /// `basicinfo_full_exact.png` and `basicinfo_short_exact.png` with the name wiped as the game
+    /// leaves it). The pixels find the window, no name in it and its place empty; class and
+    /// level read. No window with a name is ever blank.
+    #[test]
+    fn a_window_without_a_name_to_be_seen() {
+        crate::skip_without_fixtures!();
+        let full = load("basicinfo_full_namenlos.png");
+        assert_eq!(pixel_name(&full, false), Some(None));
+        assert!(blank_name(&full, false));
+        assert!(!blank_name(&full, true), "the full window's title bar holds its title");
+        assert_eq!(pixel_class(&full, false), Some(Some("Priest")));
+        assert_eq!(pixel_level(&full), Some(Some(66)));
+        // Read from the pixels alone as ever, its name empty: no OCR for it every time.
+        let b = read_pixels(&full).expect("the window without OCR");
+        assert_eq!((b.name.as_str(), b.level, b.weight), ("", Some(66), Some((869, 5800))));
+        let short = load("basicinfo_short_namenlos.png");
+        assert_eq!(pixel_name(&short, true), Some(None));
+        assert!(blank_name(&short, true));
+        assert_eq!(pixel_class(&short, true), Some(Some("Priest")));
+        // The RODEX mail window: its title bar empty too, but no character window.
+        let mail = load("market/12513_panel.png");
+        assert!(!blank_name(&mail, true) && !blank_name(&mail.crop(-4, -2, 250, 150), true));
+        let mut seen = 0;
+        for entry in std::fs::read_dir(crate::testdata::path()).unwrap() {
+            let file = entry.unwrap().file_name().to_string_lossy().into_owned();
+            if !file.starts_with("basicinfo_") || !file.ends_with(".png") || file.contains("namenlos") {
+                continue;
+            }
+            let img = load(&file);
+            let px = undim(&img);
+            assert!(!blank_name(&px, false) && !blank_name(&px, true), "{file}");
+            seen += 1;
+        }
+        assert!(seen >= 20, "{seen} windows");
+        // The cursor over the empty row: something is there, no blank name.
+        let mut cursor = full.clone();
+        crate::uifont::paint(&mut cursor, 60, 20, "/", [0, 0, 0, 255]).unwrap();
+        assert!(!blank_name(&cursor, false));
+        // OCR of the short window without a title: its level row with nothing above it.
+        let line = |text: &str, y: f32| TextLine { text: text.into(), x: 7.0, y, w: 165.0, h: 12.0 };
+        let b = parse(&[line("Lv.66 / Priest / Lv.67 / Exp. 90.2 %", 21.0), line("HP. 2856 / 2981 | SP. 842 / 842", 37.0)]).unwrap();
+        assert!(b.short && b.name.is_empty(), "{b:?}");
+        assert_eq!((b.level, b.hp.map(|v| (v.cur, v.max)), b.sp.map(|v| (v.cur, v.max))), (Some(66), Some((2856, 2981)), Some((842, 842))));
+        // Any other text alone is no character window.
+        assert_eq!(parse(&[line("Inventory", 21.0)]), None);
     }
 
     /// The full window of the user's German client (I-Farm-Everything, 2026-10-16 23:59, the
@@ -1207,6 +1507,55 @@ mod tests {
         assert_eq!(level_bars(&no_label), vec![], "label covered");
     }
 
+    /// Helly's clients draw the level bars light: frame #f7ffff, fill #b5c6de, empty #f7fff7
+    /// (install c84894c6, every window from 18. to 23.10.2026, at 100 % and with 130 % undone),
+    /// and not one was read before. heIIyy alive (20.10. 00:07, 130 % undone), leechyy dead in
+    /// Orc Village and heallyy dead in Mjolnir Dead Pit 2F (23.10., HP 1, the base bar of the
+    /// latter empty): the bars as the pixels show them, the cursor in the base box still no
+    /// reading of the job bar as the base bar, and none of them is a window without bars.
+    #[test]
+    fn light_level_bars_are_read() {
+        crate::skip_without_fixtures!();
+        let dead = |n: &str| load(n).crop(-4, -2, SIZE.0, SIZE.1);
+        for (img, name, want, hp) in [
+            (load("basicinfo_full_heller_stil.png"), "heIIyy".to_string(), vec![(14, 110), (2, 110)], (5809, 6056)),
+            (dead("tod_klassisch_blutegel.png"), crate::testdata::real("Blutegel"), vec![(27, 110), (68, 110)], (1, 1356)),
+            (dead("tod_klassisch_moorbirke.png"), crate::testdata::real("Moorbirke"), vec![(0, 110), (1, 110)], (1, 2223)),
+        ] {
+            assert_eq!(pixel_name(&img, false), Some(Some(name.clone())));
+            assert_eq!(level_bars(&img), want, "{name}");
+            assert_eq!(pixel_values(&img).and_then(|v| v.hp).map(|h| (h.cur, h.max)), Some(hp), "{name}");
+            assert!(!base_bar_left_out(&img), "{name}");
+        }
+        let mut cursor = load("basicinfo_full_heller_stil.png");
+        // The base box's frame from row 89 (its middle row 91), columns 85 to 196.
+        let i = ((91 * cursor.w + 150) * 4) as usize;
+        cursor.data[i..i + 4].copy_from_slice(&[60, 60, 60, 255]);
+        assert_eq!(level_bars(&cursor), vec![], "base box covered");
+    }
+
+    /// At the highest base level the window draws no bars: Khabib_Normagomedov at 09:30:25 and
+    /// -Sandra- at 17:06:48 on 2026-10-20 (her client at 117 %, the picture with the scaling
+    /// undone), both "Base Lv. 70 / Job Lv. 70". Every window with its bars, the hotkey bar over
+    /// the rows and the cursor in the empty place are no such window.
+    #[test]
+    fn the_highest_level_draws_no_bars() {
+        crate::skip_without_fixtures!();
+        for n in ["basicinfo_full_maxlevel.png", "basicinfo_full_maxlevel_scaled.png"] {
+            let img = load(n);
+            assert!(base_bar_left_out(&img), "{n}");
+            assert_eq!(level_bars(&img), vec![], "{n}");
+            assert_eq!(pixel_level(&img), Some(Some(70)), "{n}");
+        }
+        for n in ["basicinfo_full_exact.png", "basicinfo_full_jaypee.png", "basicinfo_full_german.png", "basicinfo_full_level64.png", "basicinfo_full_hotbar.png"] {
+            assert!(!base_bar_left_out(&load(n)), "{n}");
+        }
+        let mut cursor = load("basicinfo_full_maxlevel.png");
+        let i = ((93 * cursor.w + 140) * 4) as usize;
+        cursor.data[i..i + 4].copy_from_slice(&[60, 60, 60, 255]);
+        assert!(!base_bar_left_out(&cursor), "cursor over the place of the box");
+    }
+
     /// HP, SP and weight of the full window from its pixels on every client seen: the user's in
     /// English and German, a friend's ("Raging") and Jaypee's at 1920x1080, whose rows stand a
     /// row higher. The numbers inside the bars stand two spaces from their slash.
@@ -1254,9 +1603,9 @@ mod tests {
         let plain = load("basicinfo_full_exact.png");
         assert!(matches!(undim(&plain), std::borrow::Cow::Borrowed(_)), "no fade, nothing changed");
         // Fiese_Hexe, 01:43: a hotkey bar seen through over the column of the percentages and the
-        // Zeny. The numbers in the bars are free and count; the weight's maximum is not followed
-        // by a word that reads, so it might be cut short: none.
-        assert_eq!(read("basicinfo_values_bar_right.png"), values(v(2597, 3079), v(1089, 1172), None));
+        // Zeny. The numbers in the bars are free and count; so does the weight: its maximum 5120
+        // is not followed by a word that reads, but cut short it would be under 2,000.
+        assert_eq!(read("basicinfo_values_bar_right.png"), values(v(2597, 3079), v(1089, 1172), Some((1646, 5120))));
     }
 
     /// The hotkey bar over the lower half of the window (the user's -Sandra- on 2026-10-16 23:24
@@ -1313,12 +1662,32 @@ mod tests {
         assert_eq!(painted("Weight: 4932 / 5500 Zeny: 0", [255, 0, 0, 255]), Some((4932, 5500)), "too heavy: red");
         assert_eq!(painted("Weight: 4932 / 5500 Zeny: 0", [0, 0, 255, 255]), None, "no colour the client paints it in");
         assert_eq!(weight("Poids : 12011 / 12500 Zeny : 1,234"), Some((12011, 12500)), "another label");
-        assert_eq!(weight("Weight: 594 / 2900"), None, "nothing after the maximum: it may be cut short");
+        // Nothing after the maximum (a window over the rest of the row): one from 2,000 to 19,999
+        // is whole, cut short it would be under 2,000; any other may be cut short.
+        assert_eq!(weight("Weight: 594 / 2900"), Some((594, 2900)), "2900 cut short would be 290 at most");
+        assert_eq!(weight("Weight: 194 / 290"), None, "290 may be 2900 cut short");
+        assert_eq!(weight("Weight: 194 / 290 Zeny: 0"), Some((194, 290)), "a word read after it");
+        assert_eq!(weight("Weight: 594 / 29000"), None, "29000 may be 290000 cut short");
+        assert_eq!(weight("Weight: 594 / 29000 Zeny: 0"), Some((594, 29000)), "a word read after it");
         assert_eq!(weight("Weight: 594 2900 Zeny: 29,855"), None, "no slash");
         let mut stray = img.clone();
         let (x, y) = (pen + 80, top + BAR_CELLS[0] + 6);
         let i = ((y as u32 * stray.w + x as u32) * 4) as usize;
         stray.data[i..i + 4].copy_from_slice(&[0, 0, 0, 255]);
         assert_eq!(pixel_values(&stray).unwrap().hp, None, "a stray pixel at the digits");
+    }
+
+    /// What lies over the weight row but not over its two numbers takes nothing from them: a
+    /// button's tooltip under the row ("Inventory (I)" took the tail of the "y" of "Zeny:" on
+    /// Khabib_Normagomedov's window, 2026-10-19 01:51), the mouse cursor over the Zeny (Fiese_Hexe,
+    /// 2026-10-18 03:04). The cursor over the digits leaves the weight unread: Holycashcow's arrow
+    /// over "3368" on 2026-10-21 10:23, no weight from 10:14 to 11:04.
+    #[test]
+    fn a_cover_beside_the_weights_numbers_takes_nothing_from_them() {
+        crate::skip_without_fixtures!();
+        let weight = |name: &str| pixel_values(&load(name)).unwrap_or_else(|| panic!("{name}: no title")).weight;
+        assert_eq!(weight("basicinfo_values_tooltip_under.png"), Some((3407, 5800)));
+        assert_eq!(weight("basicinfo_values_cursor_zeny.png"), Some((1227, 5120)));
+        assert_eq!(weight("basicinfo_values_cursor_digits.png"), None);
     }
 }

@@ -58,36 +58,7 @@ const DARK_MEAN: f64 = 24.0;
 
 /// Whether the frame shows any part of the in-game HUD.
 pub fn hud_visible(frame: &Rgba) -> bool {
-    vitals_or_strip(frame) || hud::map_label_box(frame).is_some() || hud::find_autohunt_icon(frame).is_some() || classic_hud(frame)
-}
-
-/// The classic look's own parts of the HUD: the minimap (its magnifier, or the coordinates under
-/// its usual place) or the Basic Information window. The classic look has neither the Zero look's
-/// HP lines nor its map box, and with the autohunt toggles hidden or covered (the inventory over
-/// them, an NPC's dialog, a player who keeps them closed) nothing else told the game: 31 pictures
-/// from eight PCs (18./19.10.2026, 1.3.204 to 1.3.217) counted as a lobby screen with one of them
-/// in plain sight, one character "Nicht im Spiel" for 90 s while it stood in Orc Village with its
-/// inventory open. None of 62 real title, waiting and character select screens shows either. The
-/// minimap first: it is cheap and found in most pictures of the game.
-pub fn classic_hud(frame: &Rgba) -> bool {
-    classic_hud_at(frame, None)
-}
-
-/// [`classic_hud`], the place the Basic Information window had (`basic_at`, its origin) looked at
-/// before the whole picture: the search of every classic window takes 3 ms (1600 x 900) to 46 ms
-/// (2560 x 1353) on the diagnostic pictures, the one place 0.5 ms.
-pub fn classic_hud_at(frame: &Rgba, basic_at: Option<(i32, i32)>) -> bool {
-    let (bw, bh) = crate::basicinfo::SIZE;
-    crate::minimap::locate(frame).is_some()
-        || basic_at.is_some_and(|(x, y)| crate::basicinfo::title_at(&frame.crop(x, y, bw, bh)).is_some())
-        || basic_information(frame).is_some()
-}
-
-/// Where the classic Basic Information window is (its origin, `basicinfo::FROM_BUTTON`): a window
-/// of the classic style whose title is the character window's in one of the client's languages.
-pub fn basic_information(frame: &Rgba) -> Option<(i32, i32)> {
-    let (bw, bh) = crate::basicinfo::SIZE;
-    crate::basicinfo::windows(frame).into_iter().find(|&(x, y)| crate::basicinfo::title_at(&frame.crop(x, y, bw, bh)).is_some())
+    vitals_or_strip(frame) || hud::map_label_box(frame).is_some() || hud::find_autohunt_icon(frame).is_some()
 }
 
 /// The cheap HUD checks: readable HP/SP lines or the EXP strip, which most frames of a running
@@ -116,15 +87,14 @@ pub fn mean_brightness(frame: &Rgba) -> f64 {
 }
 
 /// The picture of a client that is out of the game: no HUD at all, not the dark fade of a map
-/// change nor a picture on its way there (`hud::dimmed`), not a loading screen, and not the world
-/// map over the game (`hud::world_map`). One such frame proves little (a single odd frame); the
-/// engine waits [`START_SECS`] before it counts.
+/// change nor a picture on its way there (`hud::dimmed`), and not a loading screen. One such
+/// frame proves little (a single odd frame); the engine waits [`START_SECS`] before it counts.
 pub fn out_of_game(frame: &Rgba) -> bool {
     // Cheapest first: fades and loading screens come with every teleport.
     if frame.w < 400 || frame.h < 300 || vitals_or_strip(frame) || mean_brightness(frame) < DARK_MEAN || hud::dimmed(frame) || hud::loading_bar(frame).is_some() {
         return false;
     }
-    hud::map_label_box(frame).is_none() && hud::find_autohunt_icon(frame).is_none() && !hud::world_map(frame) && !classic_hud(frame)
+    hud::map_label_box(frame).is_none() && hud::find_autohunt_icon(frame).is_none()
 }
 
 /// What each check of the game's HUD sees in `frame`, one line each in German, for the
@@ -142,14 +112,9 @@ pub fn explain(frame: &Rgba) -> Vec<String> {
     let toggles = |t: Option<hud::AutoHuntIcon>| {
         t.map_or("nicht gefunden".to_string(), |t| format!("bei x {} y {}, {}", t.x, t.y, if t.state == hud::AutoHunt::On { "an" } else { "aus" }))
     };
+    let (bw, bh) = crate::basicinfo::SIZE;
     let windows = crate::basicinfo::windows(frame);
-    let basic = basic_information(frame);
-    let (left, right, top, bottom) = hud::white_edges(frame);
-    let edges = if (left, right, top, bottom) == (0, 0, 0, 0) {
-        "keiner".to_string()
-    } else {
-        format!("links {left}, rechts {right}, oben {top}, unten {bottom} px")
-    };
+    let basic = windows.iter().find(|&&(x, y)| crate::basicinfo::title_at(&frame.crop(x, y, bw, bh)).is_some());
     vec![
         format!("Bild {} x {}, Helligkeit {:.0} (unter {DARK_MEAN:.0}: Abblende eines Mapwechsels)", frame.w, frame.h, mean_brightness(frame)),
         format!(
@@ -158,8 +123,6 @@ pub fn explain(frame: &Rgba) -> Vec<String> {
             yes(hud::dimmed(frame)),
             hud::loading_bar(frame).map_or("nein".to_string(), |(x, y, w, h)| format!("bei x {x} y {y} ({w} x {h})"))
         ),
-        format!("Weißer Rand des Fensters (bleibt in der Blende weiß, zählt nicht): {edges}"),
-        format!("Weltkarte offen: {}", yes(hud::world_map(frame))),
         format!("Zero-Kopfzeile (Lv. und Name aus den Pixeln): {}", header.map_or("nicht lesbar".to_string(), |(l, n)| format!("Lv.{l} „{n}“"))),
         format!("Zero-HP/SP-Zeilen oben links: HP {}, SP {}", vital(hp), vital(sp)),
         format!("Zero-EXP-Leiste unten: {}", yes(strip)),
@@ -172,11 +135,7 @@ pub fn explain(frame: &Rgba) -> Vec<String> {
             crate::minimap::locate(frame).map_or("nicht gefunden".to_string(), |(x, y)| format!("bei x {x} y {y}")),
             crate::minimap::coordinates(frame).map_or("nicht gelesen".to_string(), |(_, (x, y))| format!("{x}, {y}"))
         ),
-        format!(
-            "Ohne gemerkte Stellen: Ladebild {}, außerhalb des Spiels {}",
-            yes(hud::is_loading_screen(frame) && !hud::world_map(frame) && !classic_hud(frame)),
-            yes(out_of_game(frame))
-        ),
+        format!("Ohne gemerkte Stellen: Ladebild {}, außerhalb des Spiels {}", yes(hud::is_loading_screen(frame)), yes(out_of_game(frame))),
     ]
 }
 
@@ -207,19 +166,8 @@ const LOGIN_WORDS: &[&str] = &[
     "anmeldung",
 ];
 /// "Select Service" is the title of the server list of Ragnarok Zero Global (read on OnlySage's
-/// client, 16.10.2026 07:54, with "Smooth Skadi" and "Confirm Cancel" beneath it). "Please wait"
-/// also as the OCR misreads it ("Please walt...") and as the Spanish and French clients write it
-/// (a Spanish client's "Espera un momento.", 19.10.2026).
-const LOGIN_PHRASES: &[&str] = &[
-    "terms of service",
-    "please wait",
-    "please walt",
-    "bitte warten",
-    "espera un momento",
-    "veuillez patienter",
-    "e mail",
-    "select service",
-];
+/// client, 16.10.2026 07:54, with "Smooth Skadi" and "Confirm Cancel" beneath it).
+const LOGIN_PHRASES: &[&str] = &["terms of service", "please wait", "bitte warten", "e mail", "select service"];
 /// Words the server list and the login form show; the character select may show a server or
 /// account name too, so they decide only when nothing else does.
 const WEAK_LOGIN_WORDS: &[&str] = &["login", "logon", "server", "account"];
@@ -273,33 +221,6 @@ pub fn classify(text: &str) -> Lobby {
     } else {
         Lobby::Unknown
     }
-}
-
-/// Phrases only the character select shows: its button, a character waiting to be deleted.
-const CHAR_SELECT_PHRASES: &[&str] = &["start game", "scheduled for deletion"];
-
-/// Whether an OCR text of a picture's middle (`ocr_area`) tells a real screen out of the game:
-/// words only the login side shows ("Please wait..." while the client changes map servers, the
-/// login form, the terms), the character select's panel ("Map", "Job" and "Exp" of the
-/// character chosen, its button) or the copyright under the artwork of the title and the loading
-/// screens ("Lee Myoungjin", "Gravity ... All Rights Reserved"). Not what a window of the game
-/// shows too, which `classify` takes when nothing else tells: the stats ("Str", "Agi": the status
-/// window), "Account" (the account buffs a shop sells), "Server". Of the 99 pictures of
-/// 18./19.10.2026 the detection still takes for a lobby screen (`examples/diagprobe --ocr`) it
-/// tells 62, every one a title, character select or "Please wait" screen; not the 30 pictures of
-/// the game among the others (`classify` took 6 of them for one), nor 4 titles whose words the
-/// OCR does not read.
-pub fn lobby_words(text: &str) -> bool {
-    let w = words(text);
-    let line = padded(&w);
-    let has = |k: &str| w.iter().any(|x| x == k);
-    let phrase = |p: &&str| line.contains(&format!(" {p} "));
-    LOGIN_WORDS.iter().any(|k| has(k))
-        || LOGIN_PHRASES.iter().any(phrase)
-        || CHAR_SELECT_PHRASES.iter().any(phrase)
-        || ["map", "job", "exp"].iter().all(|k| has(k))
-        || has("myoungjin")
-        || (has("gravity") && has("rights"))
 }
 
 /// Whether an OCR text may hold login data: any login or server word, or something like an
@@ -421,45 +342,8 @@ mod tests {
             // then "nicht im Spiel".
             "O Select Service.\nSmooth Skadi\nConfirm Cancel\nReplay",
             "Z EJRYo : G L o\nSelect Service.\nSmooth Skadi\nReplay\nConfirm Cancel\nGRÄVITY",
-            // The title while the client changes map servers, as the OCR read it in the
-            // diagnostic pictures of 18./19.10.2026: misread, and a Spanish client's.
-            "Message Please walt...",
-            "Espera un momento.",
         ] {
             assert_eq!(classify(text), Login, "{text:?}");
-        }
-    }
-
-    /// The words of a picture taken for a lobby screen for a moment, as the OCR read the middle
-    /// of the diagnostic pictures of 18./19.10.2026 (`examples/diagprobe --ocr`): the title with
-    /// "Please wait..." (also misread, also in Spanish), the copyright under the artwork, the
-    /// character select's panel are real screens out of the game, and their picture stays home.
-    /// The windows of the game that showed in the middle of misread pictures are not: the status
-    /// window's stats, the party list's levels, a shop's account buffs, a lone "Message".
-    #[test]
-    fn the_words_of_a_real_lobby_screen() {
-        for text in [
-            "Message Please wait... Rag aFåSero 0 002 Gravity cor Myoungjin. All Rights Reser_yed.",
-            "R.o : G L OiBzATLV Message Please wait...",
-            "Message Please walt...",
-            "Espera un momento. Rag aFåSero 0 002 Gravity cor Myoungjin. All Rights Reser_yed",
-            "@ Grävity Co..Ltd & Lee MyoungJin(studi0 DTDS). All R C 0.. Ltd & Lee acüin:",
-            "Map Payon Forest JOB Acolyte 46 Exp 6702916 483 Hunter01 Hunter02 Str 20 Agi 65",
-            "Map JOB Exp Daemon Str Agi Vit Int Dex Luk 'Scheduled for Oeletion' Start Game Charslot",
-            "E-Mail\nPassword\nLogin  Exit",
-        ] {
-            assert!(lobby_words(text), "{text:?}");
-        }
-        for text in [
-            "319510 Fire Bolt ' Status > 3 Atk—39+12 Str 20+4 Matk84 12 Agi 56+4 7 Hit—24 Vit Int 40+7 5 Critical— riends OParty Status Point Dex I +7 2 Guild Luk 1 +2",
-            "Ly.68 Hunter(Nordfe... Lv.69 Ly.67 Priest(Norther... Lv.68 Status Str 30+39 > 4 AtkÄ2+17• Agi 87+20 10 Matk_",
-            "+9 Hard Nordfeld Armor for Soldiers Account Death Penalty Buff Account Drop Rate Buff Account EXP Buff Agi Up Potion",
-            "Tough L Reset 836 Mjolnir: 836 10 crea Miss Cream Arrow Vulcan Staine",
-            "Message",
-            "togo",
-            "",
-        ] {
-            assert!(!lobby_words(text), "{text:?}");
         }
     }
 

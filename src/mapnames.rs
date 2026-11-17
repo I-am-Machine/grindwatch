@@ -17,7 +17,7 @@
 //! minimap tells them apart (`maptex::Bank::field`), and Grindwatch then names the field with
 //! its code: "Prontera Field (prt_fild08)" (`with_field`), a name `canonical` keeps as it is.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 const TABLE: &str = include_str!("../assets/roz_maps.tsv");
@@ -38,6 +38,9 @@ struct Maps {
     by_shown: HashMap<String, usize>,
     /// Every map code, with its English name (an index into `names`).
     by_code: HashMap<&'static str, usize>,
+    /// For every name (an index into `names`), the name of its map (`place`): itself, or the
+    /// other English name of a map the client shows under two.
+    place: Vec<usize>,
 }
 
 fn maps() -> &'static Maps {
@@ -49,7 +52,7 @@ impl Maps {
     /// The maps of `table` (code, English name, kind) with their names in `other` (code,
     /// language, name).
     fn new(table: &'static str, other: &'static str) -> Maps {
-        let mut m = Maps { names: Vec::new(), by_key: HashMap::new(), shown: Vec::new(), by_shown: HashMap::new(), by_code: HashMap::new() };
+        let mut m = Maps { names: Vec::new(), by_key: HashMap::new(), shown: Vec::new(), by_shown: HashMap::new(), by_code: HashMap::new(), place: Vec::new() };
         let mut by_code: HashMap<&'static str, usize> = HashMap::new();
         for line in table.lines().filter(|l| !l.starts_with('#')) {
             let mut f = line.split('\t');
@@ -90,8 +93,52 @@ impl Maps {
                 }
             }
         }
+        m.place = m.places(&by_code, other);
         m.by_code = by_code;
         m
+    }
+
+    /// The name of each name's map (`place`). Two English names are one map when every other
+    /// language of the client names a code of each alike (a code without a name of its own in
+    /// a language shows the English one there, as the Thai client does; the French client names
+    /// some of Culvert 1F's copies "Égouts – SS1", others "Égouts – Sous-sol 1"). Of the two,
+    /// the map keeps the name of its one original code (beach_dun3 "East Cave Mao"), not the one
+    /// of its channel copies (bea_d03_a to _z "Eastern Cave Mao"), whose picture is the
+    /// original's.
+    fn places(&self, by_code: &HashMap<&'static str, usize>, other: &'static str) -> Vec<usize> {
+        let mut own: HashMap<&str, HashMap<&str, &str>> = HashMap::new();
+        let mut langs = std::collections::BTreeSet::new();
+        for line in other.lines().filter(|l| !l.starts_with('#')) {
+            let mut f = line.split('\t');
+            let (Some(code), Some(lang), Some(name)) = (f.next(), f.next(), f.next()) else { continue };
+            own.entry(code.trim()).or_default().insert(lang.trim(), name.trim());
+            langs.insert(lang.trim());
+        }
+        let mut place: Vec<usize> = (0..self.names.len()).collect();
+        if langs.is_empty() {
+            return place;
+        }
+        // The English names of the codes shown alike in all other languages, and how many codes
+        // each name has.
+        let mut alike: HashMap<Vec<&str>, Vec<usize>> = HashMap::new();
+        let mut count = vec![0usize; self.names.len()];
+        for (code, &i) in by_code {
+            let shown: Vec<&str> = langs.iter().map(|l| own.get(code).and_then(|o| o.get(l)).copied().unwrap_or(self.names[i].1)).collect();
+            let names = alike.entry(shown).or_default();
+            if !names.contains(&i) {
+                names.push(i);
+            }
+            count[i] += 1;
+        }
+        for names in alike.values().filter(|n| n.len() > 1) {
+            let fewest = names.iter().map(|&i| count[i]).min().unwrap_or(0);
+            if let [original] = names.iter().copied().filter(|&i| count[i] == fewest).collect::<Vec<_>>()[..] {
+                for &i in names {
+                    place[i] = original;
+                }
+            }
+        }
+        place
     }
 
     /// The client shows the map `names[i]` under a name with key `k`.
@@ -146,6 +193,18 @@ pub fn codes() -> impl Iterator<Item = (&'static str, &'static str)> {
 /// The English name the client shows for the map `code`: "prt_fild08" → "Prontera Field".
 pub fn name_of_code(code: &str) -> Option<&'static str> {
     maps().by_code.get(code).map(|&i| maps().names[i].1)
+}
+
+/// The name Grindwatch keeps for the map the client shows under the English name `name`: the
+/// name itself, but for a map the client shows under two English names the original's. Comodo's
+/// caves and Prontera's sewer are each one map whose channel copies (bea_d03_a to _z, prt_d01_a
+/// ...) the English client names otherwise: "Eastern Cave Mao" is East Cave Mao, "West Cave
+/// Karu" Western Cave Karu, "Culvert 1F" Sewer Tunnel 1F. They share the original's minimap
+/// picture, and every other language names them alike ("Osthöhle: Mao"). `None` for a name of
+/// no map.
+pub fn place(name: &str) -> Option<&'static str> {
+    let m = maps();
+    m.by_key.get(&key(name)).map(|&i| m.names[m.place[i]].1)
 }
 
 /// The name of one field among several of one name: "Prontera Field (prt_fild08)".
@@ -228,13 +287,17 @@ impl Maps {
         if r.is_empty() {
             return None;
         }
-        // The map all `hits` (indexes into `shown`) stand for, if it is one.
+        // The map all `hits` (indexes into `shown`) stand for, if it is one: the German
+        // "Osthöhle: Mao" is East Cave Mao and Eastern Cave Mao, one map (`place`).
         let only = |hits: &mut dyn Iterator<Item = usize>| -> Option<String> {
             let mut maps: Vec<usize> = hits.flat_map(|s| m.shown[s].1.iter().copied()).collect();
             maps.sort_unstable();
             maps.dedup();
-            match maps.as_slice() {
-                [i] => Some(m.names[*i].1.to_string()),
+            let mut places: Vec<usize> = maps.iter().map(|&i| m.place[i]).collect();
+            places.sort_unstable();
+            places.dedup();
+            match (maps.as_slice(), places.as_slice()) {
+                ([i], _) | (_, [i]) => Some(m.names[*i].1.to_string()),
                 _ => None,
             }
         };
@@ -300,6 +363,17 @@ pub fn is_town(name: &str) -> bool {
     kind(name) == "village"
 }
 
+/// Whether nobody hunts on the map `name` (a confirmed read, slips and all: "Pronteva Market
+/// S"): a town (`is_town`), or a map of the client without a kind (the insides of the towns,
+/// job change rooms, the prison; no monster of `roz_monsters.tsv` spawns on any of them), but
+/// no instance: the client counts the Nordfeld Defense Battle (1@nraid), fought in, among its
+/// towns.
+pub fn no_hunting(name: &str) -> bool {
+    static INSTANCED: OnceLock<HashSet<&'static str>> = OnceLock::new();
+    let instanced = INSTANCED.get_or_init(|| codes().filter(|(c, _)| c.contains('@')).map(|(_, n)| n).collect());
+    canonical(name).is_some_and(|full| matches!(kind(&full), "village" | "") && !instanced.contains(base(&full)))
+}
+
 /// The maps the client's navigation knows (`assets/roz_navi_maps.tsv`, written by
 /// `tools/navi_maps.py`: the maps in both of its lists in data.grf): code, width and height in
 /// cells.
@@ -334,11 +408,11 @@ fn navi() -> &'static Navi {
     })
 }
 
-/// The code the game's /navi takes for the map `name` ("Prontera Market Street" → "prt_mk"):
+/// The code the game's /navi takes for the map `name` ("Prontera Market Street" → "prt_mk_g1"):
 /// the field's own code where the name tells it ("Prontera Field (prt_fild08)"), else the one
-/// code of that name the client's navigation knows ("prt_mk", not its copies "prt_mk_g1" and
-/// "prt_mk_g2"). `None` where it knows none of them, or several: a bare "Prontera Field" is any
-/// of twelve fields.
+/// code of that name the client's navigation knows and the server runs ("prt_mk_g1", not
+/// "prt_mk" and "prt_mk_g2", see tools/navi_maps.py). `None` where it knows none of them, or
+/// several: a bare "Prontera Field" is any of twelve fields.
 pub fn navi_code(name: &str) -> Option<&'static str> {
     let full = full_name(name)?;
     let n = navi();
@@ -352,7 +426,7 @@ pub fn navi_code(name: &str) -> Option<&'static str> {
 }
 
 /// The game's command that guides a character to the cell (`x`, `y`) of the map `name`:
-/// "/navi prt_mk 152/87" (the client's help: "/navi prontera 100/100 -> Map name, 100/100").
+/// "/navi prt_mk_g1 152/87" (the client's help: "/navi prontera 100/100 -> Map name, 100/100").
 /// `None` where /navi knows no code for the map (`navi_code`) or the cell lies outside it.
 pub fn navi_command(name: &str, x: u16, y: u16) -> Option<String> {
     let code = navi_code(name)?;
@@ -409,10 +483,38 @@ mod tests {
         // German name.
         assert_eq!(canonical("Rue du march de"), None, "Payon or Prontera");
         assert_eq!(canonical("Nordfeld-H hle"), None, "1. or 2. Ebene");
-        assert_eq!(canonical("Westh hle Karu"), None, "West Cave Karu or Western Cave Karu");
+        // One map under two English names (the original and its channel copies): the German
+        // name of both is that map.
+        assert_eq!(canonical("Westh hle Karu").as_deref(), Some("Western Cave Karu"));
+        assert_eq!(canonical("Osth hle: Mao").as_deref(), Some("East Cave Mao"));
+        assert_eq!(canonical("Unterirdischer Wasserweg U1").as_deref(), Some("Sewer Tunnel 1F"));
         // English reads stay as they were.
         assert_eq!(canonical("Western Cave Karu").as_deref(), Some("Western Cave Karu"));
         assert_eq!(canonical("West Cave Karu").as_deref(), Some("West Cave Karu"));
+        assert_eq!(canonical("Eastern Cave Mao").as_deref(), Some("Eastern Cave Mao"));
+    }
+
+    /// The client names one map with two English names in six cases: Comodo's west and east
+    /// caves and Prontera's sewer 1F to 4F, the original code under one name and its channel
+    /// copies under the other; every other language names both alike. Maps whose names differ
+    /// anywhere else stay apart: the guild dungeons' floors, the tutorial fields on Prontera
+    /// Field's picture.
+    #[test]
+    fn one_map_under_two_english_names() {
+        for (copy, original) in [("Eastern Cave Mao", "East Cave Mao"), ("West Cave Karu", "Western Cave Karu"), ("Culvert 1F", "Sewer Tunnel 1F"), ("Culvert 4F", "Sewer Tunnel 4F")] {
+            assert_eq!(place(copy), Some(original), "{copy}");
+            assert_eq!(place(original), Some(original), "{original}");
+        }
+        let m = maps();
+        let two: Vec<&str> = (0..m.names.len()).filter(|&i| m.place[i] != i).map(|i| m.names[i].1).collect();
+        assert_eq!(two.len(), 6, "{two:?}");
+        for apart in ["Greenwood Lake Dungeon 2F", "Criatura Region", "Prontera Field", "Northern Cave Luanda", "Sograt Desert"] {
+            assert_eq!(place(apart), Some(apart), "{apart}");
+        }
+        assert_eq!(place("nirgendwo"), None);
+        // Without the other languages nothing tells that two names are one map.
+        let english = Maps::new(TABLE, "");
+        assert!((0..english.names.len()).all(|i| english.place[i] == i));
     }
 
     /// Every name of the client, in every language, cut as the field shows it and with the
@@ -457,7 +559,8 @@ mod tests {
                         continue;
                     }
                     match canonical(&r) {
-                        Some(got) if got != want => panic!("{name:?} read as {r:?} gave {got:?}, is {want:?}"),
+                        // The map's other English name is the same map (`place`).
+                        Some(got) if got != want && place(&got) != place(want) => panic!("{name:?} read as {r:?} gave {got:?}, is {want:?}"),
                         Some(_) => ok |= n == 16,
                         None => {}
                     }
@@ -539,13 +642,24 @@ mod tests {
         assert_eq!(kind("Nirgendwo"), "");
     }
 
+    /// Where nobody hunts: towns, read with slips or in another language, never an instance.
+    #[test]
+    fn maps_without_hunting() {
+        for m in ["Prontera", "Prontera Market Street", "Prontera Market S", "Pronteva Market S", "Morroc, the Desert City", "Nordfeld", "Inside Prontera", "Inside Prontera Castle", "Prontera-Marktstraße"] {
+            assert!(no_hunting(m), "{m}");
+        }
+        for m in ["Nordfeld Defense Battle", "Nordfeld Cave 2F", "Geffen Dungeon B3F", "Prontera Field (prt_fild08)", "Sograt Desert", "Northern Cave Luanda", "", "Nirgendwo"] {
+            assert!(!no_hunting(m), "{m}");
+        }
+    }
+
     /// /navi takes the map's code, the one of its name the client's navigation knows.
     #[test]
     fn navi_commands() {
-        // The market keeps its maps in lower case.
-        assert_eq!(navi_code("prontera market street"), Some("prt_mk"));
-        // Its copies prt_mk_g1 and prt_mk_g2 are in only one of the client's two lists (see
-        // tools/navi_maps.py), and so is pay_mk.
+        // The market keeps its maps in lower case. The server's market is the copy prt_mk_g1:
+        // "/navi prt_mk ..." leads nowhere there (the user, 23.10.2026).
+        assert_eq!(navi_code("prontera market street"), Some("prt_mk_g1"));
+        // pay_mk is in only one of the client's two lists (see tools/navi_maps.py).
         assert_eq!(navi_code("Payon Market Street"), None);
         assert_eq!(navi_code("Prontera"), Some("prontera"));
         assert_eq!(navi_code("Payon, the Mountain Village"), Some("payon"));
@@ -555,10 +669,10 @@ mod tests {
         assert_eq!(navi_code("Prontera Field"), None);
         assert_eq!(navi_code("Nirgendwo"), None);
         assert_eq!(navi_code(""), None);
-        assert_eq!(navi_command("prontera market street", 152, 87).as_deref(), Some("/navi prt_mk 152/87"));
+        assert_eq!(navi_command("prontera market street", 152, 87).as_deref(), Some("/navi prt_mk_g1 152/87"));
         assert_eq!(navi_command("Prontera Field (prt_fild08)", 170, 375).as_deref(), Some("/navi prt_fild08 170/375"));
         // Prontera Market Street is 320 x 320 cells.
-        assert_eq!(navi_command("prontera market street", 319, 0).as_deref(), Some("/navi prt_mk 319/0"));
+        assert_eq!(navi_command("prontera market street", 319, 0).as_deref(), Some("/navi prt_mk_g1 319/0"));
         assert_eq!(navi_command("prontera market street", 320, 87), None);
         assert_eq!(navi_command("prontera market street", 152, 999), None);
         assert_eq!(navi_command("Prontera Field", 152, 87), None);

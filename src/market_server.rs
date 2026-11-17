@@ -43,6 +43,14 @@
 //!   with the key like prices; kept in `markt-aufnahmen/<install>/<day>/` next to the database as
 //!   the test mode keeps a recording, so the replay and the balance of `examples/marktbilanz.rs`
 //!   run on it. Bodies up to [`RECORDING_BODY`]; the oldest days go beyond [`RECORDINGS_CAP`].
+//! - The debug data (name and market reports, records of the market reading, logs, diagnostic
+//!   pictures) are taken only from installations the operator asks them of in
+//!   `fehlersuche.json` next to the database (see [`crate::debugreq`]); the update line tells the
+//!   tracker in `X-Grindwatch-Debug`. Unasked, they are refused the way older trackers drop them.
+//! - The operator asks installations to update in `update-anfordern.json` next to the database
+//!   (same form as `fehlersuche.json`); the update line tells the tracker in `X-Grindwatch-Update`,
+//!   and from 1.3.280 it installs the tested version also with automatic updates off (see
+//!   `crate::update`).
 //! - `GET /api/v1/health`.
 //! - Not asked for but sent: every offer stored, changed or removed goes to the sites listed in
 //!   `markt-weitergabe.json` next to the database (see [`crate::partnerfeed`], `docs/weitergabe.md`).
@@ -139,6 +147,8 @@ pub struct Limits {
     pub max_batch: usize,
     pub max_body: usize,
     pub max_conns: usize,
+    /// Bytes a second of debug data from all asked trackers together (`debugreq::BUDGET`).
+    pub debug_budget: u64,
 }
 
 impl Default for Limits {
@@ -152,6 +162,7 @@ impl Default for Limits {
             max_batch: 500,
             max_body: 512 * 1024,
             max_conns: 32,
+            debug_budget: crate::debugreq::BUDGET,
         }
     }
 }
@@ -231,6 +242,25 @@ fn window_running() -> Option<Duration> {
     let now = Instant::now().saturating_duration_since(beat_base()).as_millis() as u64 + 1;
     let (first, last) = (WINDOW_FIRST.load(Ordering::SeqCst), WINDOW_LAST.load(Ordering::SeqCst));
     (first > 0 && now.saturating_sub(last) <= WINDOW_GAP.as_millis() as u64).then(|| Duration::from_millis(now.saturating_sub(first)))
+}
+
+/// `window_running` in whole seconds, for the update line of the operator's tracker (`window=`,
+/// see `wait_for_release`): the market server on the Linux VM has no window of its own.
+pub fn window_running_secs() -> Option<u64> {
+    window_running().map(|d| d.as_secs())
+}
+
+/// How long the operator's word on its update line holds: its lines come every
+/// `update::LINE_HOLD`, so three missed ones mean its tracker is closed, and the version counts
+/// as tested no more, as a window here that stopped (`tested_by_operator`).
+const OPERATOR_FRESH: Duration = Duration::from_secs(crate::update::LINE_HOLD.as_secs() * 3 + 15);
+
+/// The operator's installation (`betreiber.json` next to the database, `{"install": "…"}`): the
+/// one tracker whose update line may test the version on offer.
+fn operator_install(dir: &std::path::Path) -> Option<String> {
+    let text = crate::textfile::read(&dir.join("betreiber.json")).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    v.get("install")?.as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1309,6 +1339,68 @@ fn crafted_names(conn: &Connection, path: &std::path::Path) -> Result<(), String
     conn.execute_batch("PRAGMA user_version = 7;").map_err(|e| e.to_string())
 }
 
+/// Copy of the database before the items got the game's spelling, and the list of what changed.
+const SPELLING_BACKUP: &str = "markt-vor-schreibweise.sqlite";
+pub const SPELLING_REPORT: &str = "markt-schreibweise.txt";
+
+/// Version 8: items kept up to 1.3.234 as the NPC price table spells them go under the game's
+/// spelling (`market::game_spelling`: "VIT Exchange Stone(Lower)" is "VIT Exchange Stone
+/// (Lower)", "Costume Pig Nose" "[Costume] Pig Nose"), as rows sent from now on are; on
+/// 22.10.2026 122 offers of 26 items. A row whose offer stands under the game's name already goes.
+/// Once, with a copy of the database before (`markt-vor-schreibweise.sqlite`);
+/// `markt-schreibweise.txt` lists what changed.
+fn game_spellings(conn: &Connection, path: &std::path::Path) -> Result<(), String> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    if version >= 8 {
+        return Ok(());
+    }
+    let items: Vec<String> = conn
+        .prepare("SELECT DISTINCT item FROM obs ORDER BY item")
+        .and_then(|mut s| s.query_map([], |r| r.get(0)).map(|rows| rows.filter_map(Result::ok).collect()))
+        .map_err(|e| e.to_string())?;
+    let renamed: Vec<(String, String)> = items.into_iter().filter_map(|old| market::game_spelling(&old).map(|new| (old, new))).collect();
+    if !renamed.is_empty() {
+        let dir = path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+        let backup = dir.join(SPELLING_BACKUP);
+        if !backup.exists() && path.exists() {
+            conn.execute("VACUUM INTO ?1", params![backup.to_string_lossy()]).map_err(|e| e.to_string())?;
+        }
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        let mut report = String::new();
+        let (mut moved, mut gone) = (0usize, 0usize);
+        for (old, new) in &renamed {
+            // The offers under the new name already go first, then the rest is renamed.
+            let g = tx
+                .execute(
+                    "DELETE FROM obs WHERE item = ?1 AND EXISTS (SELECT 1 FROM obs o WHERE o.id != obs.id AND o.item_key = ?2 AND o.kind = obs.kind AND o.price = obs.price
+                         AND o.map = obs.map AND o.server = obs.server AND o.shop = obs.shop AND o.merchant = obs.merchant AND o.hour = obs.hour AND o.piece = obs.piece)",
+                    params![old, new.to_lowercase()],
+                )
+                .map_err(|e| e.to_string())?;
+            let m = tx.execute("UPDATE obs SET item = ?1, item_key = ?2 WHERE item = ?3", params![new, new.to_lowercase(), old]).map_err(|e| e.to_string())?;
+            // The list's name too where only the case changed ("+7 Sting hat"): the key stays.
+            tx.execute("UPDATE items SET item = ?1 WHERE item_key = ?2", params![new, new.to_lowercase()]).map_err(|e| e.to_string())?;
+            report.push_str(&format!("{old};{new};{m};{g}\r\n"));
+            (moved, gone) = (moved + m, gone + g);
+        }
+        tx.execute_batch(
+            "INSERT OR IGNORE INTO items (item_key, item, count, last_seen) SELECT item_key, item, 0, 0 FROM obs GROUP BY item_key;
+             DELETE FROM items WHERE item_key NOT IN (SELECT item_key FROM obs);
+             UPDATE items SET count = (SELECT COUNT(*) FROM obs WHERE obs.item_key = items.item_key),
+                 last_seen = (SELECT MAX(seen_at) FROM obs WHERE obs.item_key = items.item_key);",
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        let head = format!(
+            "Items in der Schreibweise des Spiels am {} ({} Items, {moved} Einträge umbenannt, {gone} schon unter dem neuen Namen da und herausgenommen, vorher gesichert in {SPELLING_BACKUP}):\r\nItem vorher;Item jetzt;Einträge umbenannt;herausgenommen\r\n",
+            chrono::Local::now().format("%d.%m.%Y %H:%M"),
+            renamed.len()
+        );
+        let _ = std::fs::write(dir.join(SPELLING_REPORT), head + &report);
+    }
+    conn.execute_batch("PRAGMA user_version = 8;").map_err(|e| e.to_string())
+}
+
 /// A list kept as one text (`AFFIX_SEP` between), as a list.
 fn split_list(text: &str) -> Vec<String> {
     text.split(AFFIX_SEP).filter(|a| !a.trim().is_empty()).map(String::from).collect()
@@ -1368,9 +1460,19 @@ fn affix_text(affixes: &[String]) -> String {
 /// (`reader`, `checked`, `piece`) and an update that changes nothing are no change.
 /// The first time (a database of 1.3.203 or older) every offer there is goes in, in the order it
 /// was stored: a site seen for the first time gets the whole market.
+///
+/// The triggers write without a conflict clause of their own: in SQLite the clause of the
+/// statement that fires a trigger takes the place of those in its body. Up to 1.3.236 they wrote
+/// `INSERT OR REPLACE`, and every `UPDATE OR IGNORE obs` (the Shop Search's hits tied to their
+/// store, a store's title spread to its rows, see `link_search_and_store`) made that an
+/// `INSERT OR IGNORE`, which kept the offer's old number: the sites never heard of the change.
+/// So did an `INSERT OR IGNORE INTO obs` of an upload that got the id of an offer removed just
+/// before (the highest id is given again). Each trigger is made anew at every start.
 fn feed_log(conn: &Connection) -> Result<(), String> {
     let fresh = !conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'feed'").and_then(|mut s| s.exists([])).map_err(|e| e.to_string())?;
     let next = "(SELECT ifnull(max(seq), 0) + 1 FROM feed)";
+    // The offer's row gets the next number, or comes in with it: no statement that can conflict.
+    let log = |id: &str| format!("UPDATE feed SET seq = {next} WHERE obs = {id}; INSERT INTO feed (obs, seq) SELECT {id}, {next} WHERE NOT EXISTS (SELECT 1 FROM feed WHERE obs = {id});");
     let changed = ["item", "kind", "price", "amount", "map", "server", "seen_at", "shop", "merchant", "affixes", "cards", "source", "pos_x", "pos_y", "enchants", "slots"];
     let when = changed.iter().map(|c| format!("NEW.{c} IS NOT OLD.{c}")).collect::<Vec<_>>().join(" OR ");
     conn.execute_batch(&format!(
@@ -1378,19 +1480,148 @@ fn feed_log(conn: &Connection) -> Result<(), String> {
          CREATE INDEX IF NOT EXISTS feed_seq ON feed(seq);
          CREATE TABLE IF NOT EXISTS partners (url TEXT PRIMARY KEY, seq INTEGER NOT NULL DEFAULT 0, sent INTEGER NOT NULL DEFAULT 0, last_ok INTEGER);
          {seed}
-         CREATE TRIGGER IF NOT EXISTS feed_insert AFTER INSERT ON obs BEGIN
-             INSERT OR REPLACE INTO feed (obs, seq) VALUES (NEW.id, {next});
+         DROP TRIGGER IF EXISTS feed_insert;
+         DROP TRIGGER IF EXISTS feed_update;
+         DROP TRIGGER IF EXISTS feed_delete;
+         CREATE TRIGGER feed_insert AFTER INSERT ON obs BEGIN
+             {new}
          END;
-         CREATE TRIGGER IF NOT EXISTS feed_update AFTER UPDATE OF {cols} ON obs WHEN {when} BEGIN
-             INSERT OR REPLACE INTO feed (obs, seq) VALUES (NEW.id, {next});
+         CREATE TRIGGER feed_update AFTER UPDATE OF {cols} ON obs WHEN {when} BEGIN
+             {new}
          END;
-         CREATE TRIGGER IF NOT EXISTS feed_delete AFTER DELETE ON obs BEGIN
-             INSERT OR REPLACE INTO feed (obs, seq) VALUES (OLD.id, {next});
+         CREATE TRIGGER feed_delete AFTER DELETE ON obs BEGIN
+             {old}
          END;",
         seed = if fresh { "INSERT OR IGNORE INTO feed (obs, seq) SELECT id, id FROM obs;" } else { "" },
         cols = changed.join(", "),
+        new = log("NEW.id"),
+        old = log("OLD.id"),
     ))
     .map_err(|e| e.to_string())
+}
+
+/// Version 9: every offer there is goes to the sites once more with a new number, the oldest
+/// first. Which of them changed unheard up to 1.3.236 (see `feed_log`) no log tells: the sites
+/// keep the state with the highest number per offer, so the whole market again is safe and
+/// leaves none out. Removed offers were heard of (a `DELETE` kept its trigger's clause).
+fn feed_resend(conn: &Connection) -> Result<(), String> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    if version >= 9 {
+        return Ok(());
+    }
+    let last: i64 = conn.query_row("SELECT ifnull(max(seq), 0) FROM feed", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    conn.execute("INSERT OR REPLACE INTO feed (obs, seq) SELECT id, ?1 + id FROM obs", params![last]).map_err(|e| e.to_string())?;
+    conn.execute_batch("PRAGMA user_version = 9;").map_err(|e| e.to_string())
+}
+
+/// Copy of the database before the items got the names of the client's list of 06.11.2026, and
+/// the list of what changed.
+const CLIENT_ITEMS_BACKUP: &str = "markt-vor-clientitems.sqlite";
+pub const CLIENT_ITEMS_REPORT: &str = "markt-clientitems.txt";
+
+/// What version 10 does with the offers of an item (see [`client_items`]).
+#[derive(Debug, PartialEq)]
+enum ClientItem {
+    /// Under this name of the client, with the item window the gear needs.
+    Renamed(String),
+    /// No item of the game: the offers go.
+    Unknown,
+}
+
+/// What version 10 does with the offers kept under `item` (`None`: nothing). The client's
+/// Hunter’s Cape (a garment, new with the patch of 29.10.2026) went in as "Hunter's Cap": a hat
+/// of the NPC price table that Ragnarok Zero does not have, a letter off (`loot::Prices::game_item`
+/// up to 1.3.274); players name their stores "Hunter's Cape …", and the options of these pieces
+/// are a garment's (FLEE, MHP, "Damage Taken from … Monsters"). Items stored under the NPC
+/// table's spelling because the client's list here did not have them yet go under the client's
+/// ("Costume Ghost Bat" is "[Costume] Ghost Bat"). A name that is neither the client's nor a
+/// crafted piece's ("Elemental Converter", "Concentration I") is no item of the game.
+fn client_item(item: &str, db: &Prices) -> Option<ClientItem> {
+    let (refine, rest) = market::split_refine(item);
+    let refine = refine.filter(|r| *r > 0).map_or(String::new(), |r| format!("+{r} "));
+    if rest.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>() == "hunterscap" {
+        return Some(ClientItem::Renamed(format!("{refine}Hunter’s Cape")));
+    }
+    match canonical_item(item, db) {
+        Some(name) if name != item => Some(ClientItem::Renamed(name)),
+        Some(_) => None,
+        None if market::crafted_from_name(item, &|n| db.exact_game_item(n)).is_some() => None,
+        None => Some(ClientItem::Unknown),
+    }
+}
+
+/// Version 10: the offers kept up to 1.3.274 under names of the NPC price table that the client
+/// does not show go under the client's names (`client_item`), and the offers of an item renamed so
+/// that is gear needing its item window (`gear::bare` aside) stay only with the window read: with
+/// options read they count as read (like `gear_needs_window`), the rest of a vending store goes. On
+/// 06.11.2026: 290 offers of "Hunter's Cap", 137 of them without the window, and two of "Costume
+/// Ghost Bat" without it; six offers of names no item has. Once, with a copy of the database
+/// before (`markt-vor-clientitems.sqlite`); `markt-clientitems.txt` lists what changed.
+fn client_items(conn: &Connection, path: &std::path::Path) -> Result<(), String> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    if version >= 10 {
+        return Ok(());
+    }
+    let items: Vec<String> = conn
+        .prepare("SELECT DISTINCT item FROM obs ORDER BY item")
+        .and_then(|mut s| s.query_map([], |r| r.get(0)).map(|rows| rows.filter_map(Result::ok).collect()))
+        .map_err(|e| e.to_string())?;
+    let db = Prices::embedded();
+    let plan: Vec<(String, ClientItem)> = items.into_iter().filter_map(|old| client_item(&old, &db).map(|what| (old, what))).collect();
+    if !plan.is_empty() {
+        let dir = path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+        let backup = dir.join(CLIENT_ITEMS_BACKUP);
+        if !backup.exists() && path.exists() {
+            conn.execute("VACUUM INTO ?1", params![backup.to_string_lossy()]).map_err(|e| e.to_string())?;
+        }
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        let mut report = String::new();
+        let (mut moved, mut windowless, mut unknown) = (0usize, 0usize, 0usize);
+        for (old, what) in &plan {
+            match what {
+                ClientItem::Renamed(new) => {
+                    let key = new.to_lowercase();
+                    // The offers under the new name already go first, then the rest is renamed.
+                    let twice = tx
+                        .execute(
+                            "DELETE FROM obs WHERE item = ?1 AND EXISTS (SELECT 1 FROM obs o WHERE o.id != obs.id AND o.item_key = ?2 AND o.kind = obs.kind AND o.price = obs.price
+                                 AND o.map = obs.map AND o.server = obs.server AND o.shop = obs.shop AND o.merchant = obs.merchant AND o.hour = obs.hour AND o.piece = obs.piece)",
+                            params![old, key],
+                        )
+                        .map_err(|e| e.to_string())?;
+                    let m = tx.execute("UPDATE obs SET item = ?1, item_key = ?2 WHERE item = ?3", params![new, key, old]).map_err(|e| e.to_string())?;
+                    let mut gone = 0;
+                    if crate::gear::is_gear(new) && !crate::gear::bare(new) {
+                        tx.execute("UPDATE obs SET checked = 1 WHERE item_key = ?1 AND kind = 0 AND checked = 0 AND affixes != ''", params![key]).map_err(|e| e.to_string())?;
+                        gone = tx.execute("DELETE FROM obs WHERE item_key = ?1 AND kind = 0 AND checked = 0", params![key]).map_err(|e| e.to_string())?;
+                    }
+                    tx.execute("UPDATE items SET item = ?1 WHERE item_key = ?2", params![new, key]).map_err(|e| e.to_string())?;
+                    report.push_str(&format!("{old};{new};{};{twice};{gone}\r\n", m - gone));
+                    (moved, windowless) = (moved + m - gone, windowless + gone);
+                }
+                ClientItem::Unknown => {
+                    let g = tx.execute("DELETE FROM obs WHERE item = ?1", params![old]).map_err(|e| e.to_string())?;
+                    report.push_str(&format!("{old};kein Item des Spiels;0;0;{g}\r\n"));
+                    unknown += g;
+                }
+            }
+        }
+        tx.execute_batch(
+            "INSERT OR IGNORE INTO items (item_key, item, count, last_seen) SELECT item_key, item, 0, 0 FROM obs GROUP BY item_key;
+             DELETE FROM items WHERE item_key NOT IN (SELECT item_key FROM obs);
+             UPDATE items SET count = (SELECT COUNT(*) FROM obs WHERE obs.item_key = items.item_key),
+                 last_seen = (SELECT MAX(seen_at) FROM obs WHERE obs.item_key = items.item_key);",
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        let head = format!(
+            "Items mit den Namen des Clients am {} ({} Items, {moved} Einträge umbenannt, {windowless} Ausrüstung ohne Itemfenster und {unknown} ohne Item des Spiels herausgenommen, vorher gesichert in {CLIENT_ITEMS_BACKUP}):\r\nItem vorher;Item jetzt;Einträge umbenannt;schon unter dem neuen Namen da;ohne Itemfenster oder Item herausgenommen\r\n",
+            chrono::Local::now().format("%d.%m.%Y %H:%M"),
+            plan.len()
+        );
+        let _ = std::fs::write(dir.join(CLIENT_ITEMS_REPORT), head + &report);
+    }
+    conn.execute_batch("PRAGMA user_version = 10;").map_err(|e| e.to_string())
 }
 
 impl Db {
@@ -1480,6 +1711,9 @@ impl Db {
         mend_merchant_names(&conn, path)?;
         settle_titles(&conn, path, chrono::Utc::now().timestamp())?;
         crafted_names(&conn, path)?;
+        game_spellings(&conn, path)?;
+        feed_resend(&conn)?;
+        client_items(&conn, path)?;
         // The map values (see `mapshare`): one row per piece, its items beside it with their NPC
         // value as the server's item list gives it.
         conn.execute_batch(
@@ -1521,6 +1755,27 @@ impl Db {
         if !has_class {
             conn.execute_batch("ALTER TABLE hunts ADD COLUMN class TEXT;").map_err(|e| e.to_string())?;
         }
+        // The spans of the EXP bar (see `needbook`, `mapshare::Stretch`): what each level of the
+        // game needs, added up per character and level (`tools/exptabelle.py`).
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS exp_stretches (
+                id INTEGER PRIMARY KEY,
+                install TEXT NOT NULL,
+                client TEXT NOT NULL DEFAULT '',
+                char_key TEXT NOT NULL,
+                level INTEGER NOT NULL,
+                len INTEGER NOT NULL,
+                from_px INTEGER NOT NULL,
+                to_px INTEGER NOT NULL,
+                lines REAL NOT NULL,
+                from_at INTEGER NOT NULL,
+                to_at INTEGER NOT NULL,
+                received_at INTEGER NOT NULL
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS exp_stretches_once ON exp_stretches(install, char_key, level, from_at, from_px);
+            CREATE INDEX IF NOT EXISTS exp_stretches_level ON exp_stretches(level, to_at);",
+        )
+        .map_err(|e| e.to_string())?;
         // Every tracker heard of: its version and the switch for automatic updates (see
         // `Db::seen`).
         conn.execute_batch(
@@ -1697,6 +1952,24 @@ impl Db {
         self.counts.duplicates += rep.duplicates as u64;
         self.counts.rejected += rep.rejected as u64;
         Ok(rep)
+    }
+
+    /// Spans of the EXP bar from one upload: those `Stretch::valid` takes, each once (a
+    /// tracker that sends again after a lost answer). Returns how many were new.
+    pub fn insert_stretches(&mut self, install: &str, client: &str, stretches: &[mapshare::Stretch], now: i64) -> Result<u32, String> {
+        let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        let mut new = 0;
+        for s in stretches.iter().filter(|s| s.valid(now)) {
+            new += tx
+                .execute(
+                    "INSERT OR IGNORE INTO exp_stretches (install, client, char_key, level, len, from_px, to_px, lines, from_at, to_at, received_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                    params![install, client, s.char_key, s.level, s.len, s.from_px, s.to_px, s.lines, s.from, s.to, now],
+                )
+                .map_err(|e| e.to_string())? as u32;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(new)
     }
 
     /// Pieces stored.
@@ -2178,12 +2451,20 @@ impl Db {
         Ok(rep)
     }
 
-    /// The name the server keeps for an item asked for (any case).
+    /// The name the server keeps for an item asked for (any case), also in the NPC price table's
+    /// spelling, which trackers up to 1.3.234 ask with for some items ("VIT Exchange
+    /// Stone(Lower)", see `market::game_spelling`).
     fn item_name(&self, item: &str) -> Result<Option<String>, String> {
-        self.conn
-            .query_row("SELECT item FROM items WHERE item_key = ?1", params![item.trim().to_lowercase()], |r| r.get(0))
-            .optional()
-            .map_err(|e| e.to_string())
+        let kept = |name: &str| {
+            self.conn
+                .query_row("SELECT item FROM items WHERE item_key = ?1", params![name.trim().to_lowercase()], |r| r.get::<_, String>(0))
+                .optional()
+                .map_err(|e| e.to_string())
+        };
+        match kept(item)? {
+            Some(name) => Ok(Some(name)),
+            None => market::game_spelling(item.trim()).map_or(Ok(None), |game| kept(&game)),
+        }
     }
 
     /// Current prices of an item; `None` when nobody has seen it in a store yet.
@@ -2600,6 +2881,8 @@ struct Shared {
     offer: OfferCache,
     /// One line per download of the program in `zugriffe` next to the database, without addresses.
     access: Option<crate::accesslog::AccessLog>,
+    /// Requests and their bytes per kind and ten minutes, beside it (`crate::traffic`).
+    traffic: Option<crate::traffic::Tally>,
     /// Where the reports of unreadable names go (`namen-meldungen` next to the database).
     reports_dir: Option<PathBuf>,
     /// Where the reports of market reading without a store row go (`markt-meldungen`); those of
@@ -2616,7 +2899,29 @@ struct Shared {
     logs_dir: Option<PathBuf>,
     /// Where the diagnostic pictures of the trackers go (`diagreport`).
     diag_dir: Option<PathBuf>,
+    /// Whom the operator asks for debug data (`debugreq::FILE` next to the database), the asked
+    /// trackers whose update line came lately (for their share of `debugreq::BUDGET`), and the
+    /// bodies of debug uploads being read (`DebugBody`).
+    debug: crate::debugreq::Book,
+    /// Whom the operator asks to update (`update::WANTED_FILE` next to the database).
+    update_wanted: crate::debugreq::Book,
+    debug_lines: Mutex<HashMap<String, Instant>>,
+    debug_bodies: AtomicUsize,
+    /// The program on offer packed for the clients that take it (`PackedExe`).
+    packed_exe: PackedExe,
+    /// The lists of items sent lately, for the differences to them (`list_answer`).
+    lists: SentLists,
+    /// The versions offered before and the differences from them (`crate::delta`), next to the
+    /// release.
+    delta: Option<crate::delta::Store>,
     on_stored: Option<OnStored>,
+    /// The operator's tracker (`betreiber.json` next to the database), whose update line says how
+    /// long its window has run its version (`window=`), and the version it named lately with a
+    /// minute's run and when: tested like a run here (`tested_by_operator`).
+    operator: Option<String>,
+    operator_tested: Mutex<Option<(String, Instant)>>,
+    /// `release/getestet.txt`, a version checked by hand, read at most every `OFFER_FRESH`.
+    tested_file: Mutex<Option<(Instant, Option<String>)>>,
 }
 
 pub struct Server {
@@ -2645,6 +2950,7 @@ impl Server {
             release_dir: opts.db.parent().map(|d| d.join("release")),
             offer: OfferCache::default(),
             access: opts.db.parent().map(|d| crate::accesslog::AccessLog::new(d.join("zugriffe"))),
+            traffic: opts.db.parent().map(|d| crate::traffic::Tally::new(d.join("zugriffe"))),
             reports_dir: opts.db.parent().map(|d| d.join(crate::namereport::DIR)),
             market_reports_dir: opts.db.parent().map(|d| d.join(crate::marketreport::DIR)),
             version: crate::update::Version::parse(&opts.version).map(|v| v.to_string()),
@@ -2653,7 +2959,17 @@ impl Server {
             recordings_bytes: Mutex::new(None),
             logs_dir: opts.db.parent().map(|d| d.join(crate::logreport::DIR)),
             diag_dir: opts.db.parent().map(|d| d.join(crate::diagreport::DIR)),
+            debug: crate::debugreq::Book::new(opts.db.parent()),
+            update_wanted: crate::debugreq::Book::named(opts.db.parent(), crate::update::WANTED_FILE),
+            debug_lines: Mutex::new(HashMap::new()),
+            debug_bodies: AtomicUsize::new(0),
+            packed_exe: PackedExe::default(),
+            lists: SentLists::default(),
+            delta: opts.db.parent().map(|d| crate::delta::Store::new(&d.join("release"))),
             on_stored: opts.on_stored.clone(),
+            operator: opts.db.parent().and_then(operator_install),
+            operator_tested: Mutex::new(None),
+            tested_file: Mutex::new(None),
         });
         let sh = shared.clone();
         let accept = std::thread::Builder::new().name("markt-server".into()).spawn(move || accept_loop(listener, sh)).map_err(|e| e.to_string())?;
@@ -2703,6 +3019,9 @@ impl Server {
         let _ = TcpStream::connect_timeout(&wake, Duration::from_secs(1));
         for t in self.threads.drain(..) {
             let _ = t.join();
+        }
+        if let Some(t) = &self.shared.traffic {
+            t.flush();
         }
     }
 }
@@ -2762,6 +3081,8 @@ struct Request {
     /// Names in lower case.
     headers: Vec<(String, String)>,
     body: Vec<u8>,
+    /// Bytes read for it: head and body as they came (packed).
+    size: usize,
 }
 
 impl Request {
@@ -2779,15 +3100,37 @@ struct Response {
     body: Vec<u8>,
     content_type: &'static str,
     retry_after: Option<u64>,
+    /// Seconds the asking tracker sends its debug data and the bytes a second it sends them at
+    /// (`debugreq::HEADER`, `debugreq::PACE_HEADER`; update line only).
+    debug: Option<(u64, u64)>,
+    /// Seconds left of the operator's request to update the asking tracker
+    /// (`update::WANTED_HEADER`; update line only).
+    wanted: Option<u64>,
+    /// The body is packed with gzip (`Content-Encoding`, see `takes_gzip`).
+    packed: bool,
 }
 
 impl Response {
     fn json(status: u16, v: &impl serde::Serialize) -> Self {
-        Self { status, body: serde_json::to_vec(v).unwrap_or_else(|_| b"{}".to_vec()), content_type: "application/json; charset=utf-8", retry_after: None }
+        Self { status, body: serde_json::to_vec(v).unwrap_or_else(|_| b"{}".to_vec()), content_type: "application/json; charset=utf-8", retry_after: None, debug: None, wanted: None, packed: false }
     }
 
     fn file(body: Vec<u8>, content_type: &'static str) -> Self {
-        Self { status: 200, body, content_type, retry_after: None }
+        Self { status: 200, body, content_type, retry_after: None, debug: None, wanted: None, packed: false }
+    }
+
+    /// The answer of an update line: nothing but the headers.
+    fn line(debug: Option<(u64, u64)>, wanted: Option<u64>) -> Self {
+        Self { status: 204, body: Vec::new(), content_type: "text/plain; charset=utf-8", retry_after: None, debug, wanted, packed: false }
+    }
+
+    /// Packed with gzip for a client that takes it (`takes_gzip`): an answer of text (the
+    /// market page's lists, the release's notes, the download page) of `PACK_MIN` bytes or more.
+    fn pack_for(&mut self, req: &Request) {
+        if !self.packed && takes_gzip(req) && self.body.len() >= PACK_MIN && (self.content_type.starts_with("application/json") || self.content_type.starts_with("text/")) {
+            self.body = crate::market_net::gzip(&self.body);
+            self.packed = true;
+        }
     }
 
     fn error(status: u16, msg: &str) -> Self {
@@ -2800,6 +3143,11 @@ impl Response {
 }
 
 const EXE_TYPE: &str = "application/vnd.microsoft.portable-executable";
+/// The difference from a version offered before to the one on offer (`crate::delta`), and how
+/// long a tracker asking for it waits while another one is being made (a few seconds each; its
+/// own wait for an answer is half a minute). Without it in time it downloads the whole program.
+const PATCH_TYPE: &str = "application/x-grindwatch-patch";
+const PATCH_WAIT: Duration = Duration::from_secs(20);
 
 /// The source code of a version, as `git archive` of its tag, which `tools/release-local.ps1`
 /// puts next to the exe. Named with its version: a zip left from an older release is never
@@ -2846,26 +3194,48 @@ const OFFER_FRESH: Duration = Duration::from_secs(2);
 /// The version on offer, for the `X-Grindwatch-Version` header of every answer: trackers read
 /// it off their update line (`wait_for_release`) and their market traffic and check for the
 /// update at once (`update::hint`) instead of up to an hour later. `release_files` reads several
-/// files, so its answer is kept for `OFFER_FRESH`.
+/// files, so its answer is kept for `OFFER_FRESH`. Each reading goes to `seen` (the archive of
+/// versions for the differences, `crate::delta::Store::seen`).
 #[derive(Default)]
 struct OfferCache(Mutex<Option<(Instant, Option<String>)>>);
 
 impl OfferCache {
-    fn get(&self, dir: Option<&std::path::Path>, now: Instant) -> Option<String> {
+    fn get(&self, dir: Option<&std::path::Path>, now: Instant, seen: &dyn Fn(&ReleaseFiles)) -> Option<String> {
         let mut c = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, v)) = c.as_ref().filter(|(at, _)| now.saturating_duration_since(*at) < OFFER_FRESH) {
             return v.clone();
         }
+        let r = dir.and_then(release_files);
+        if let Some(r) = &r {
+            seen(r);
+        }
         // Written as `Version` writes it: digits, dots and letters only, whatever the file holds.
-        let v = dir.and_then(release_files).and_then(|r| crate::update::Version::parse(&r.version)).map(|v| v.to_string());
+        let v = r.and_then(|r| crate::update::Version::parse(&r.version)).map(|v| v.to_string());
         *c = Some((now, v.clone()));
         v
     }
 }
 
 impl Shared {
+    /// What the update line of `install` names while the operator asks it for its debug data: the
+    /// seconds left and its share of `debugreq::BUDGET`, split among the asked trackers whose line
+    /// came within `DEBUG_LINE_FRESH` (each line counts itself here).
+    fn debug_for(&self, install: &str) -> Option<(u64, u64)> {
+        let left = self.debug.left(install)?;
+        let now = Instant::now();
+        let mut lines = self.debug_lines.lock().unwrap_or_else(|e| e.into_inner());
+        lines.insert(install.trim().to_ascii_lowercase(), now);
+        lines.retain(|k, at| now.duration_since(*at) < DEBUG_LINE_FRESH && self.debug.left(k).is_some());
+        let asked = lines.len().max(1) as u64;
+        Some((left, (self.limits.debug_budget / asked).max(crate::debugreq::MIN_PACE)))
+    }
+
     fn offered(&self) -> Option<String> {
-        self.offer.get(self.release_dir.as_deref(), Instant::now())
+        self.offer.get(self.release_dir.as_deref(), Instant::now(), &|r| {
+            if let Some(d) = &self.delta {
+                d.seen(&r.exe, &r.version, &r.sha256);
+            }
+        })
     }
 
     /// The version on offer once it is tested here: it is the one this tracker runs, the
@@ -2874,7 +3244,46 @@ impl Shared {
     /// `READY_HEADER`; trackers with automatic updates then install it at once
     /// (`update::auto_due`).
     fn tested(&self) -> Option<String> {
-        self.tested_as_of(window_running(), crate::update::panicked())
+        self.tested_as_of(window_running(), crate::update::panicked()).or_else(|| self.tested_by_operator(Instant::now())).or_else(|| self.tested_by_file(Instant::now()))
+    }
+
+    /// The update line of `install` said its window has run version `mine` for `window`: from
+    /// the operator's installation (`betreiber.json`), a minute (`test_time`) makes `mine` the
+    /// version tested lately. The server on the Linux VM has no window of its own, so this is how
+    /// the tracker on the operator's PC tests a release for it (its line comes every
+    /// `update::LINE_HOLD`; a run with a program error sends no `window`).
+    fn operator_line(&self, install: &str, mine: &str, window: Duration) {
+        if self.operator.as_deref() != Some(install) || window < self.test_time {
+            return;
+        }
+        if let Some(v) = crate::update::Version::parse(mine).map(|v| v.to_string()) {
+            *self.operator_tested.lock().unwrap_or_else(|e| e.into_inner()) = Some((v, Instant::now()));
+        }
+    }
+
+    /// The version on offer once the operator's tracker ran it a minute, as its update line said
+    /// within `OPERATOR_FRESH` of `now`; a tracker closed since counts no more.
+    fn tested_by_operator(&self, now: Instant) -> Option<String> {
+        let offered = self.offered()?;
+        let op = self.operator_tested.lock().unwrap_or_else(|e| e.into_inner());
+        let (v, at) = op.as_ref()?;
+        (*v == offered && now.saturating_duration_since(*at) < OPERATOR_FRESH).then_some(offered)
+    }
+
+    /// The version on offer when `release/getestet.txt` names it: checked by hand where no tracker
+    /// reports (the first release from the VM, whose operator tracker sends no `window` yet).
+    fn tested_by_file(&self, now: Instant) -> Option<String> {
+        let offered = self.offered()?;
+        let mut c = self.tested_file.lock().unwrap_or_else(|e| e.into_inner());
+        let named = match c.as_ref().filter(|(at, _)| now.saturating_duration_since(*at) < OFFER_FRESH) {
+            Some((_, v)) => v.clone(),
+            None => {
+                let v = self.release_dir.as_deref().and_then(|d| crate::textfile::read(&d.join("getestet.txt")).ok()).and_then(|t| crate::update::Version::parse(t.trim())).map(|v| v.to_string());
+                *c = Some((now, v.clone()));
+                v
+            }
+        };
+        (named.as_deref() == Some(offered.as_str())).then_some(offered)
     }
 
     /// `tested` with how long the window runs (`window_running`) and whether this run had a
@@ -2916,10 +3325,20 @@ impl Drop for Line<'_> {
 /// waits too. Stopping (the tracker restarting for a release) answers at once; the tracker asks
 /// the new one. A tracker that says which version it knows as tested here (`tested`, empty for
 /// none; from 1.3.127) is answered as soon as that changes too, with the tested one in
-/// `update::READY_HEADER`.
+/// `update::READY_HEADER`. Every answer names the seconds the tracker sends its debug data in
+/// `debugreq::HEADER` while the operator asks for them; a tracker that says whether it sends them
+/// (`debug`, from 1.3.226) is answered as soon as that should change. The same for the operator's
+/// request to update (`update::WANTED_HEADER`, `wanted` from 1.3.280).
 fn wait_for_release(req: &Request, shared: &Shared) -> Response {
     let have = req.param("have").and_then(crate::update::Version::parse).map(|v| v.to_string());
     let knows_tested = req.param("tested").map(|t| crate::update::Version::parse(t).map(|v| v.to_string()));
+    let debug = || req.param("install").and_then(|i| shared.debug.left(i));
+    let sends = req.param("debug").map(|d| d == "1");
+    let wanted = || req.param("install").and_then(|i| shared.update_wanted.left(i));
+    let believes_wanted = req.param("wanted").map(|w| w == "1");
+    // An asked tracker counts for the budget's split while its line is held.
+    let share = || req.param("install").and_then(|i| shared.debug_for(i));
+    share();
     // Who asks (trackers from 1.3.109): its version and the switch for automatic updates, for the
     // list of trackers on this PC's market page.
     if let Some(install) = req.param("install") {
@@ -2931,9 +3350,14 @@ fn wait_for_release(req: &Request, shared: &Shared) -> Response {
         if let Ok(db) = shared.db.lock() {
             let _ = db.seen(install, req.param("mine").unwrap_or(""), auto, chrono::Utc::now().timestamp());
         }
+        // The operator's tracker says how long its window has run its version (`window`, from
+        // 1.3.255): a minute makes that version tested here, as a window in this process would.
+        if let (Some(mine), Some(window)) = (req.param("mine"), req.param("window").and_then(|w| w.parse::<u64>().ok())) {
+            shared.operator_line(install, mine, Duration::from_secs(window));
+        }
     }
     if line_locks_window(req.param("mine")) {
-        return Response { status: 204, body: Vec::new(), content_type: "text/plain; charset=utf-8", retry_after: None };
+        return Response::line(None, None);
     }
     let Some(_line) = Line::open(shared) else { return Response::error(503, "busy") };
     let until = Instant::now() + crate::update::LINE_HOLD;
@@ -2944,9 +3368,189 @@ fn wait_for_release(req: &Request, shared: &Shared) -> Response {
         if knows_tested.as_ref().is_some_and(|k| *k != shared.tested()) {
             break;
         }
+        if sends.is_some_and(|s| s != debug().is_some()) {
+            break;
+        }
+        if believes_wanted.is_some_and(|w| w != wanted().is_some()) {
+            break;
+        }
         std::thread::sleep(Duration::from_millis(500));
     }
-    Response { status: 204, body: Vec::new(), content_type: "text/plain; charset=utf-8", retry_after: None }
+    Response::line(share(), wanted())
+}
+
+/// How long an asked tracker counts for the split of `debugreq::BUDGET` after its update line
+/// came: two lines' time (`update::LINE_HOLD`) and some.
+const DEBUG_LINE_FRESH: Duration = Duration::from_secs(120);
+
+/// Debug uploads whose bodies are read at a time outside `Limits::max_conns`.
+const MAX_DEBUG_BODIES: usize = 64;
+
+/// The body of a debug upload being read: it comes at the tracker's pace (`debugreq`), a minute
+/// or more for a picture, and meanwhile its connection counts here instead of in `conns`, so
+/// slow uploads of many asked trackers never take the places of prices and questions.
+struct DebugBody<'a>(&'a Shared);
+
+impl<'a> DebugBody<'a> {
+    fn open(shared: &'a Shared) -> Option<DebugBody<'a>> {
+        if shared.debug_bodies.fetch_add(1, Ordering::SeqCst) >= MAX_DEBUG_BODIES {
+            shared.debug_bodies.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
+        shared.conns.fetch_sub(1, Ordering::SeqCst);
+        Some(DebugBody(shared))
+    }
+}
+
+impl Drop for DebugBody<'_> {
+    fn drop(&mut self) {
+        self.0.conns.fetch_add(1, Ordering::SeqCst);
+        self.0.debug_bodies.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// A body packed with gzip (`Content-Encoding`, the trackers' debug uploads from 1.3.227),
+/// unpacked to at most `max` bytes: beyond is refused like a body too large, whatever its packed
+/// size.
+fn gunzip(packed: &[u8], max: usize) -> Result<Vec<u8>, Response> {
+    let mut out = Vec::new();
+    flate2::read::GzDecoder::new(packed).take(max as u64 + 1).read_to_end(&mut out).map_err(|_| Response::error(400, "bad gzip"))?;
+    if out.len() > max {
+        return Err(Response::error(413, "body too large"));
+    }
+    Ok(out)
+}
+
+/// Answers from this size on go packed to a client that takes it: below, gzip's frame costs
+/// more than it saves.
+const PACK_MIN: usize = 1024;
+
+/// Whether the client takes answers packed with gzip (`Accept-Encoding`): the trackers from
+/// 1.3.228 (WinHTTP unpacks them), browsers, and Tailscale's proxy, which unpacks for a client
+/// behind it that does not. Packed, the program goes in 10.8 MB instead of 27.1 MB and the market
+/// page's list of all items in 17 KB instead of 119 KB (20.10.2026).
+fn takes_gzip(req: &Request) -> bool {
+    req.header("accept-encoding").is_some_and(|v| {
+        v.split(',').any(|e| {
+            let mut parts = e.split(';');
+            parts.next().is_some_and(|name| name.trim().eq_ignore_ascii_case("gzip")) && !parts.any(|q| q.trim().strip_prefix("q=").and_then(|x| x.trim().parse::<f32>().ok()) == Some(0.0))
+        })
+    })
+}
+
+/// The program on offer packed with gzip, made once per release (about a second for 27 MB): the
+/// file as read at a download, and its packed bytes. Kept for the very bytes read, whatever the
+/// file's size and time say.
+#[derive(Default)]
+struct PackedExe(Mutex<Option<(Vec<u8>, Vec<u8>)>>);
+
+impl PackedExe {
+    fn get(&self, plain: &[u8]) -> Vec<u8> {
+        let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, packed)) = kept.as_ref().filter(|(p, _)| p.as_slice() == plain) {
+            return packed.clone();
+        }
+        let packed = crate::market_net::gzip(plain);
+        *kept = Some((plain.to_vec(), packed.clone()));
+        packed
+    }
+}
+
+/// The lists of items (`/api/v1/items`) sent lately, by their mark (`market::list_mark`). A
+/// market page asks for its list every 30 seconds while it is open (and after each upload of its
+/// tracker); the list of all items is 119 KB, 17 KB packed, and mostly the same as half a minute
+/// before. A tracker that names the mark of the list it has (`stand`, from 1.3.233) gets the new
+/// one as the difference to it (`list_diff`): a few bytes on a quiet market, the changed rows on
+/// a busy one. Kept in memory; after a restart every tracker gets its list whole once.
+#[derive(Default)]
+struct SentLists(Mutex<std::collections::VecDeque<(String, Arc<Vec<String>>)>>);
+
+/// Lists kept: the market pages ask few different ones (all items in two views, of one kind of
+/// store); typed searches push the oldest out. About 120 KB each at most.
+const SENT_LISTS: usize = 32;
+
+impl SentLists {
+    fn get(&self, mark: &str) -> Option<Arc<Vec<String>>> {
+        let lists = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        lists.iter().find(|(m, _)| m == mark).map(|(_, rows)| rows.clone())
+    }
+
+    /// Keeps `rows` as the newest; the oldest beyond `SENT_LISTS` go.
+    fn keep(&self, mark: &str, rows: Arc<Vec<String>>) {
+        let mut lists = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        lists.retain(|(m, _)| m != mark);
+        lists.push_front((mark.to_string(), rows));
+        lists.truncate(SENT_LISTS);
+    }
+}
+
+/// The list `rows` (each an entry as JSON) as the difference to `old`, a JSON array whose
+/// entries are either `[a, b]` (the entries a to b of `old`, in their order) or an entry of its
+/// own. The tracker builds the list from its old one (`market::list_rows`) and checks it against
+/// the list's mark.
+fn list_diff(old: &[String], rows: &[String]) -> String {
+    let mut at: HashMap<&str, usize> = HashMap::with_capacity(old.len());
+    for (k, r) in old.iter().enumerate().rev() {
+        at.insert(r.as_str(), k);
+    }
+    let mut out = String::from("[");
+    let mut run: Option<(usize, usize)> = None;
+    let mut first = true;
+    let mut put = |out: &mut String, part: &str| {
+        if !std::mem::take(&mut first) {
+            out.push(',');
+        }
+        out.push_str(part);
+    };
+    for r in rows {
+        // The entry after the run's end when it is the same, else where it stands first.
+        let next = run.map(|(_, b)| b + 1).filter(|&k| old.get(k) == Some(r));
+        match next.or_else(|| at.get(r.as_str()).copied()) {
+            Some(k) if next.is_some() => run = run.map(|(a, _)| (a, k)),
+            Some(k) => {
+                if let Some((a, b)) = run.replace((k, k)) {
+                    put(&mut out, &format!("[{a},{b}]"));
+                }
+            }
+            None => {
+                if let Some((a, b)) = run.take() {
+                    put(&mut out, &format!("[{a},{b}]"));
+                }
+                put(&mut out, r);
+            }
+        }
+    }
+    if let Some((a, b)) = run {
+        put(&mut out, &format!("[{a},{b}]"));
+    }
+    out.push(']');
+    out
+}
+
+/// The answer of `/api/v1/items`: the list whole with its mark (`stand`), or, to a tracker that
+/// names the mark of a list sent lately, as the difference to it (`aus`) when that is shorter.
+/// Trackers before 1.3.233 read `items` and pass the mark by.
+fn list_answer(items: &[ItemHit], stand: Option<&str>, sent: &SentLists) -> Response {
+    let rows: Vec<String> = items.iter().map(|h| serde_json::to_string(h).unwrap_or_else(|_| "{}".into())).collect();
+    let mark = market::list_mark(&rows);
+    let rows = Arc::new(rows);
+    let old = stand.and_then(|s| sent.get(s));
+    sent.keep(&mark, rows.clone());
+    let whole = format!("{{\"items\":[{}],\"stand\":\"{}\"}}", rows.join(","), mark);
+    let body = match old.map(|old| format!("{{\"aus\":{},\"stand\":\"{}\"}}", list_diff(&old, &rows), mark)) {
+        Some(diff) if diff.len() < whole.len() => diff,
+        _ => whole,
+    };
+    Response::file(body.into_bytes(), "application/json; charset=utf-8")
+}
+
+/// Debug data from an installation the operator does not ask them of (`debugreq`): refused with
+/// `status`, chosen by how the trackers up to 1.3.225 take it, which send them unasked. 400 drops
+/// a name or market report, the logs and a diagnostic picture without another try (anything else
+/// would send the same picture again every 15 seconds); 404 clears the records of the market
+/// reading waiting there and holds the next ones back for an hour.
+fn unasked(shared: &Shared, install: &str, status: u16) -> Option<Response> {
+    shared.debug.left(install).is_none().then(|| Response::error(status, "nicht angefordert"))
 }
 
 /// The versions taken back (`update::BANNED`, 1.3.109 and 1.3.110) hold a lock of their window
@@ -2985,7 +3589,7 @@ fn installs_stale_release(user_agent: Option<&str>) -> bool {
 /// herunter …" without megabytes. From 1.3.28 on the tracker checks again before installing
 /// and gets the size for its progress bar.
 fn update_json(r: &ReleaseFiles, base: &str, stale_safe: bool) -> serde_json::Value {
-    use crate::update::{EXE_ASSET, SHA_ASSET};
+    use crate::update::{EXE_ASSET, PATCH_ASSET, SHA_ASSET};
     serde_json::json!({
         "tag_name": format!("v{}", r.version),
         "name": format!("Grindwatch {}", r.version),
@@ -2995,6 +3599,7 @@ fn update_json(r: &ReleaseFiles, base: &str, stale_safe: bool) -> serde_json::Va
         "assets": [
             { "name": EXE_ASSET, "browser_download_url": format!("{}/download/{}", base, EXE_ASSET), "size": if stale_safe { 0 } else { r.size }, "state": "uploaded", "digest": format!("sha256:{}", r.sha256) },
             { "name": SHA_ASSET, "browser_download_url": format!("{}/download/{}", base, SHA_ASSET), "size": 82, "state": "uploaded" },
+            { "name": PATCH_ASSET, "browser_download_url": format!("{}/download/{}", base, PATCH_ASSET), "size": 0, "state": "uploaded" },
         ],
     })
 }
@@ -3154,6 +3759,7 @@ fn reason(status: u16) -> &'static str {
         408 => "Request Timeout",
         411 => "Length Required",
         413 => "Payload Too Large",
+        415 => "Unsupported Media Type",
         429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
         503 => "Service Unavailable",
@@ -3163,7 +3769,7 @@ fn reason(status: u16) -> &'static str {
 
 /// `offered`: the version on offer (`Shared::offered`), named in every answer; `tested`: the
 /// same once it is tested here (`Shared::tested`).
-fn write_response(stream: &mut TcpStream, r: &Response, offered: Option<&str>, tested: Option<&str>) -> std::io::Result<()> {
+fn write_response(stream: &mut TcpStream, r: &Response, offered: Option<&str>, tested: Option<&str>) -> std::io::Result<usize> {
     let mut head = format!(
         "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nX-Content-Type-Options: nosniff\r\n",
         r.status,
@@ -3180,13 +3786,23 @@ fn write_response(stream: &mut TcpStream, r: &Response, offered: Option<&str>, t
     if let Some(v) = tested {
         head.push_str(&format!("{}: {}\r\n", crate::update::READY_HEADER, v));
     }
+    if let Some((secs, pace)) = r.debug {
+        head.push_str(&format!("{}: {}\r\n{}: {}\r\n", crate::debugreq::HEADER, secs, crate::debugreq::PACE_HEADER, pace));
+    }
+    if let Some(secs) = r.wanted {
+        head.push_str(&format!("{}: {}\r\n", crate::update::WANTED_HEADER, secs));
+    }
     if r.content_type == EXE_TYPE {
         head.push_str(&format!("Content-Disposition: attachment; filename=\"{}\"\r\n", crate::update::EXE_ASSET));
+    }
+    if r.packed {
+        head.push_str("Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n");
     }
     head.push_str("\r\n");
     stream.write_all(head.as_bytes())?;
     stream.write_all(&r.body)?;
-    stream.flush()
+    stream.flush()?;
+    Ok(head.len() + r.body.len())
 }
 
 /// "%C3%84" and "+" decoded.
@@ -3213,7 +3829,8 @@ fn url_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn read_request(stream: &mut TcpStream, max_body: usize) -> Result<Request, Response> {
+fn read_request(stream: &mut TcpStream, shared: &Shared) -> Result<Request, Response> {
+    let max_body = shared.limits.max_body;
     let mut buf = Vec::with_capacity(2048);
     let mut chunk = [0u8; 4096];
     let head_end = loop {
@@ -3264,6 +3881,8 @@ fn read_request(stream: &mut TcpStream, max_body: usize) -> Result<Request, Resp
         }
         return Err(Response::error(413, "body too large"));
     }
+    let slow = method == "POST" && matches!(target.split('?').next(), Some(RECORDING_PATH | crate::logreport::PATH | crate::diagreport::PATH | "/api/v1/name-report" | "/api/v1/market-report"));
+    let body_slot = if slow { DebugBody::open(shared) } else { None };
     let mut body = buf[head_end + 4..].to_vec();
     while body.len() < len {
         match stream.read(&mut chunk) {
@@ -3272,7 +3891,13 @@ fn read_request(stream: &mut TcpStream, max_body: usize) -> Result<Request, Resp
             Err(_) => return Err(Response::error(408, "timeout")),
         }
     }
+    drop(body_slot);
     body.truncate(len);
+    let body = match headers.iter().find(|(k, _)| k == "content-encoding").map(|(_, v)| v.to_ascii_lowercase()) {
+        Some(e) if e == "gzip" => gunzip(&body, max_body)?,
+        Some(e) if !e.is_empty() && e != "identity" => return Err(Response::error(415, "unknown content-encoding")),
+        _ => body,
+    };
     let (path, qs) = target.split_once('?').unwrap_or((target, ""));
     let query = qs
         .split('&')
@@ -3282,7 +3907,7 @@ fn read_request(stream: &mut TcpStream, max_body: usize) -> Result<Request, Resp
             (url_decode(k), url_decode(v))
         })
         .collect();
-    Ok(Request { method: method.to_string(), path: url_decode(path), query, headers, body })
+    Ok(Request { method: method.to_string(), path: url_decode(path), query, headers, body, size: head_end + 4 + len })
 }
 
 /// The address a request comes from. Behind a tunnel or proxy on this PC every connection comes
@@ -3306,19 +3931,30 @@ fn handle_conn(mut stream: TcpStream, shared: &Shared) {
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
     let Ok(peer) = stream.peer_addr() else { return };
     let mut seen = None;
-    let resp = match read_request(&mut stream, shared.limits.max_body) {
+    let mut counted = None;
+    let resp = match read_request(&mut stream, shared) {
         Ok(req) => {
             let ip = client_ip(peer.ip(), &req);
             seen = Some((ip, req.method.clone(), req.path.clone(), req.header("user-agent").map(str::to_string)));
-            route(&req, ip, shared, Instant::now(), chrono::Utc::now().timestamp())
+            // From outside: Tailscale names the player's address (its Funnel), the trackers and
+            // pages on this PC come straight.
+            counted = Some((crate::traffic::kind(&req.method, &req.path), peer.ip().is_loopback() && req.header("x-forwarded-for").is_some(), req.size));
+            let mut resp = route(&req, ip, shared, Instant::now(), chrono::Utc::now().timestamp());
+            resp.pack_for(&req);
+            resp
         }
         Err(r) => r,
     };
-    let sent = write_response(&mut stream, &resp, shared.offered().as_deref(), shared.tested().as_deref()).is_ok();
+    let written = write_response(&mut stream, &resp, shared.offered().as_deref(), shared.tested().as_deref());
+    let sent = written.is_ok();
+    if let (Some(t), Some((kind, outside, size))) = (&shared.traffic, counted) {
+        t.count(chrono::Utc::now().timestamp(), &kind, outside, size, written.unwrap_or(0));
+    }
     // Only the program's downloads are logged.
     if let (Some(log), Some((ip, method, path, ua))) = (&shared.access, seen) {
         if crate::accesslog::what(&method, &path) == "download" {
-            // A download broken off counts as status 499, not as a download.
+            // A download broken off counts as status 499, not as a download; the bytes as sent
+            // (packed from 1.3.228 for the trackers that unpack).
             log.record(ip, &method, &path, if sent { resp.status } else { 499 }, resp.body.len(), ua.as_deref());
         }
     }
@@ -3489,7 +4125,7 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 Ok(hits)
             });
             match found {
-                Ok(items) => Response::json(200, &serde_json::json!({ "items": items })),
+                Ok(items) => list_answer(&items, req.param("stand"), &shared.lists),
                 Err(_) => Response::error(500, "storage failed"),
             }
         }
@@ -3498,7 +4134,7 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 return Response::error(401, "key missing or wrong");
             }
             let Ok(up) = serde_json::from_slice::<MapUpload>(&req.body) else { return Response::error(400, "bad json") };
-            if up.pieces.len() > mapshare::MAX_PIECES {
+            if up.pieces.len() > mapshare::MAX_PIECES || up.stretches.len() > mapshare::MAX_STRETCHES {
                 return Response::error(413, "too many pieces");
             }
             if !valid_install(&up.install) {
@@ -3513,7 +4149,9 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
             }
             match shared.db.lock().map_err(|e| e.to_string()).and_then(|mut db| {
                 let _ = db.seen(&up.install, &up.client, None, unix);
-                db.insert_hunts_from(&up.install, &up.client, up.server.as_deref(), &up.pieces, unix)
+                let mut rep = db.insert_hunts_from(&up.install, &up.client, up.server.as_deref(), &up.pieces, unix)?;
+                rep.stretches = db.insert_stretches(&up.install, &up.client, &up.stretches, unix)?;
+                Ok(rep)
             }) {
                 Ok(rep) => Response::json(200, &rep),
                 Err(_) => Response::error(500, "storage failed"),
@@ -3544,6 +4182,9 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 Ok(png) => png,
                 Err(why) => return Response::error(400, why),
             };
+            if let Some(no) = unasked(shared, &r.install, 400) {
+                return no;
+            }
             if let Err(w) = take(format!("namereport:{}", r.install), 1.0, 10.0, 10.0 / 3600.0) {
                 return Response::limited(w);
             }
@@ -3565,6 +4206,9 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 Ok(png) => png,
                 Err(why) => return Response::error(400, why),
             };
+            if let Some(no) = unasked(shared, &r.install, 400) {
+                return no;
+            }
             if let Err(w) = take(format!("marketreport:{}:{}", r.reason, r.install), 1.0, 10.0, 10.0 / 3600.0) {
                 return Response::limited(w);
             }
@@ -3598,6 +4242,9 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 Ok(c) => c,
                 Err(why) => return Response::error(400, why),
             };
+            if let Some(no) = unasked(shared, &up.install, 404) {
+                return no;
+            }
             if let Err(w) = take(format!("recording:{}", up.install), 1.0, RECORDINGS_PER_MIN, RECORDINGS_PER_MIN / 60.0) {
                 return Response::limited(w);
             }
@@ -3633,6 +4280,9 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
             if let Err(why) = r.check() {
                 return Response::error(400, why);
             }
+            if let Some(no) = unasked(shared, &r.install, 400) {
+                return no;
+            }
             if let Err(w) = take(format!("logreport:{}", r.install), 1.0, 6.0, 6.0 / 3600.0) {
                 return Response::limited(w);
             }
@@ -3654,6 +4304,9 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 Ok(png) => png,
                 Err(why) => return Response::error(400, why),
             };
+            if let Some(no) = unasked(shared, &r.install, 400) {
+                return no;
+            }
             if let Err(w) = take(format!("diagreport:{}", r.install), 1.0, 30.0, 30.0 / 3600.0) {
                 return Response::limited(w);
             }
@@ -3667,6 +4320,13 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
             }
         }
         ("GET", "/api/v1/update/wait") => wait_for_release(req, shared),
+        // Where the common market server is (`market::DEFAULT_SERVER_FILE`): `markt.json` next
+        // to the database, `{"server_url": "https://…"}`, so the trackers follow a move without a
+        // new version; nothing there means the built-in address.
+        ("GET", "/markt.json") => match shared.release_dir.as_deref().and_then(|r| r.parent()).and_then(|d| std::fs::read(d.join("markt.json")).ok()) {
+            Some(bytes) => Response::file(bytes, "application/json"),
+            None => Response::error(404, "no markt.json"),
+        },
         ("GET", "/api/v1/update") => match shared.release_dir.as_deref().and_then(release_files) {
             Some(r) => Response::json(200, &update_json(&r, &public_base(req), installs_stale_release(req.header("user-agent")))),
             None => Response::error(404, "no release"),
@@ -3674,8 +4334,19 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
         ("GET", "/download" | "/download/") => Response::file(download_page(shared.release_dir.as_deref().and_then(release_files).as_ref(), page_lang(req)).into_bytes(), "text/html; charset=utf-8"),
         ("GET", p) if p == format!("/download/{}", crate::update::EXE_ASSET) => {
             match shared.release_dir.as_deref().and_then(release_files).and_then(|r| std::fs::read(&r.exe).ok()) {
+                Some(bytes) if takes_gzip(req) && bytes.len() >= PACK_MIN => Response { packed: true, ..Response::file(shared.packed_exe.get(&bytes), EXE_TYPE) },
                 Some(bytes) => Response::file(bytes, EXE_TYPE),
                 None => Response::error(404, "no release"),
+            }
+        }
+        ("GET", p) if p == format!("/download/{}", crate::update::PATCH_ASSET) => {
+            let (Some(from), Some(to)) = (req.param("von"), req.param("zu")) else { return Response::error(400, "von and zu required") };
+            match (&shared.delta, shared.release_dir.as_deref().and_then(release_files)) {
+                (Some(d), Some(r)) if r.sha256.eq_ignore_ascii_case(to) => match d.patch(from, &r.exe, &r.sha256, PATCH_WAIT) {
+                    Some(bytes) => Response::file(bytes, PATCH_TYPE),
+                    None => Response::error(404, "no difference from this version"),
+                },
+                _ => Response::error(404, "not the version on offer"),
             }
         }
         ("GET", p) if p == format!("/download/{}", crate::update::SHA_ASSET) => match shared.release_dir.as_deref().and_then(release_files) {
@@ -3719,6 +4390,14 @@ mod tests {
 
     fn opts(tag: &str, key: &str, limits: Limits) -> Options {
         Options { bind: "127.0.0.1:0".into(), db: temp_db(tag), key: key.into(), limits, backup_dir: None, version: env!("CARGO_PKG_VERSION").into(), test_time: TEST_TIME, on_stored: None, on_feed: None }
+    }
+
+    /// The operator asks `who` (an installation, its start or "alle") for its debug data, until
+    /// far ahead (`debugreq::FILE` next to the database `db`).
+    fn ask(db: &std::path::Path, who: &str) {
+        let dir = db.parent().unwrap();
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join(crate::debugreq::FILE), format!("{{\"{who}\": \"2099-01-01 00:00\"}}")).unwrap();
     }
 
     fn o(item: &str, price: u64, kind: StoreKind, ago: i64) -> Observation {
@@ -3767,6 +4446,7 @@ mod tests {
     fn name_reports_are_kept_next_to_the_database() {
         let o = opts("namereport", "geheim", Limits::default());
         let dir = o.db.parent().unwrap().join(crate::namereport::DIR);
+        let db = o.db.clone();
         let s = Server::start(o).unwrap();
         let url = format!("http://{}", s.addr());
         let img = crate::imageops::Rgba { w: 250, h: 150, data: vec![255; 250 * 150 * 4] };
@@ -3779,6 +4459,9 @@ mod tests {
         };
         assert_eq!(post(&r, "falsch"), 401);
         assert_eq!(post(&crate::namereport::NameReport { what: "bild".into(), ..r.clone() }, "geheim"), 400);
+        assert_eq!(post(&r, "geheim"), 400, "nobody asked for it");
+        assert!(!dir.exists());
+        ask(&db, "test-install-1");
         assert_eq!(post(&r, "geheim"), 200);
         let files: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
         assert_eq!(files.len(), 2, "{files:?}");
@@ -3792,6 +4475,242 @@ mod tests {
         assert_eq!(post(&r, "geheim"), 429);
         assert_eq!(get(&url, "/api/v1/name-report").status, 405);
         s.stop();
+    }
+
+    /// The update line names the seconds a tracker sends its debug data while the operator asks
+    /// for them (`debugreq`), and answers at once when the tracker believes otherwise: a search
+    /// begun or ended reaches it within a moment, not after the line's 55 seconds.
+    #[test]
+    fn the_update_line_tells_whom_the_operator_asks() {
+        let o = opts("debugline", "", Limits::default());
+        let db = o.db.clone();
+        let s = Server::start(o).unwrap();
+        let url = format!("http://{}", s.addr());
+        let mine = env!("CARGO_PKG_VERSION");
+        let line = |install: &str, sends: bool| {
+            let t = Instant::now();
+            let r = get(&url, &format!("/api/v1/update/wait?have={mine}&tested=&mine={mine}&install={install}&auto=1&debug={}", if sends { 1 } else { 0 }));
+            assert_eq!(r.status, 204);
+            (r.debug, t.elapsed())
+        };
+        ask(&db, "b382af66");
+        let (debug, took) = line("b382af6668ba9c4b", false);
+        assert!(took < Duration::from_secs(5), "answered at once: {took:?}");
+        assert_eq!(debug, Some(crate::debugreq::MAX_SECS as u64), "asked, a week at most");
+        let (debug, took) = line(INSTALL, true);
+        assert!(took < Duration::from_secs(5) && debug.is_none(), "another one is not asked: told at once ({took:?})");
+        // A tracker that knows it is asked waits; the search ends: answered within a moment.
+        let srv_db = db.clone();
+        let end = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(2));
+            std::fs::write(srv_db.parent().unwrap().join(crate::debugreq::FILE), "{}").unwrap();
+        });
+        let (debug, took) = line("b382af6668ba9c4b", true);
+        end.join().unwrap();
+        assert!(debug.is_none() && took >= Duration::from_secs(2) && took < Duration::from_secs(10), "{debug:?} after {took:?}");
+        s.stop();
+    }
+
+    /// The operator asks installations to update (`update::WANTED_FILE`; 2026-11-11 a player with
+    /// automatic updates off stayed on 1.3.276, which read nothing at 250 % UI scaling, and
+    /// nothing the server said could change that): the update line names the request in
+    /// `update::WANTED_HEADER`, at once when the tracker believes otherwise, apart from the debug
+    /// data. The tracker's updater, its switch off, takes it (`update::State::wanted`, which makes
+    /// the window install the tested version, `update_ui`) and hears within moments when it is
+    /// taken back.
+    #[test]
+    fn the_update_line_tells_whom_the_operator_wants_updated() {
+        use crate::update;
+        let mut o = opts("wantedline", "", Limits::default());
+        o.version = "9.9.9".into();
+        let dir = o.db.parent().unwrap().to_path_buf();
+        offer_release(&o, "9.9.9");
+        let wanted_file = dir.join(update::WANTED_FILE);
+        let s = Server::start(o).unwrap();
+        let url = format!("http://{}", s.addr());
+        let line = |install: &str, believes: bool| {
+            let t = Instant::now();
+            let r = get(&url, &format!("/api/v1/update/wait?have=9.9.9&tested=&mine=9.9.9&install={install}&auto=0&debug=0&wanted={}", u8::from(believes)));
+            assert_eq!(r.status, 204);
+            (r.wanted, r.debug, t.elapsed())
+        };
+        let (wanted, _, took) = line("b382af6668ba9c4b", true);
+        assert!(wanted.is_none() && took < Duration::from_secs(5), "no list: nobody, told at once ({took:?})");
+        std::fs::write(&wanted_file, r#"{"B382AF66": "2099-01-01 00:00"}"#).unwrap();
+        let (wanted, debug, took) = line("b382af6668ba9c4b", false);
+        assert!(took < Duration::from_secs(5), "answered at once: {took:?}");
+        assert_eq!((wanted, debug), (Some(crate::debugreq::MAX_SECS as u64), None), "asked to update, a week at most; no debug data");
+        let (wanted, _, took) = line(INSTALL, true);
+        assert!(wanted.is_none() && took < Duration::from_secs(5), "another one is not asked: told at once ({took:?})");
+
+        // The tracker, automatic updates off: its line hears the request.
+        let log = dir.join("tracker-verlauf.txt");
+        let u = update::Updater::spawn(update::Options {
+            url: Some(format!("{url}/api/v1/update")),
+            exe: dir.join("installiert").join(update::EXE_ASSET),
+            current: update::Version::parse("1.0.0").unwrap(),
+            first_check: Duration::from_secs(3600),
+            watch: Duration::from_secs(1),
+            wake: None,
+            log: Some(log.clone()),
+            hint_gap: update::HINT_GAP,
+            retries: &update::INSTALL_RETRIES,
+        });
+        u.set_report("b382af6668ba9c4b", false);
+        // The first line may have gone before the installation was known: it is answered at once
+        // (9.9.9 on offer), the next names it. Held a whole line only should the start be slow.
+        let wait_for = |what: &str, at_most: Duration, done: &dyn Fn(&update::State) -> bool| {
+            let t = Instant::now();
+            while !done(&u.state()) {
+                assert!(t.elapsed() < at_most, "{what}: {:?}", u.state());
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            t.elapsed()
+        };
+        wait_for("asked", update::LINE_HOLD + Duration::from_secs(15), &|s| s.wanted && s.available.is_some());
+        assert_eq!(u.state().install, update::Install::Idle, "the updater itself installs nothing: the window decides");
+        std::fs::write(&wanted_file, "{}").unwrap();
+        let took = wait_for("taken back", Duration::from_secs(10), &|s| !s.wanted);
+        assert!(took < Duration::from_secs(5), "within moments, not after the line's hold: {took:?}");
+        let notes = std::fs::read_to_string(&log).unwrap_or_default();
+        assert!(notes.contains("der Betreiber fordert das Update an") && notes.contains("Update-Anforderung des Betreibers vorbei"), "{notes}");
+        s.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Unasked, the tracker keeps its debug data at home: the name report and the diagnostic
+    /// picture wait, no log goes. Once the server asks, what waits goes at once, the logs as
+    /// they are.
+    #[test]
+    fn the_tracker_sends_its_debug_data_only_when_asked() {
+        let o = opts("worker_asked", "k", Limits::default());
+        let base = o.db.parent().unwrap().to_path_buf();
+        ask(&o.db, "alle");
+        let srv = Server::start(o).unwrap();
+        let dir = std::env::temp_dir().join(format!("grindwatch_market_worker_asked_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("debug")).unwrap();
+        std::fs::write(dir.join("gewicht-protokoll.csv"), "20.10.2026;01:12:00;Kasuu;Nordfeld Cave 2F;an;100;5800;1,7\r\n").unwrap();
+        crate::logreport::skip(&dir);
+        let r = crate::diagreport::DiagReport::new(crate::diagreport::REASON_EXP, 1, (640, 480), &["Char: Tester".to_string()]);
+        crate::diagreport::queue(&dir, r, None, chrono::Local::now()).unwrap();
+        let cfg = crate::config::MarketConfig { server_url: format!("http://{}", srv.addr()), upload_key: "k".into(), ..Default::default() };
+        let mut w = market::Worker::new(cfg, None, dir.clone());
+        w.set_asked(|| false);
+        let png = crate::imageops::png_bytes_rgba(64, 8, &[30; 64 * 8 * 4]).unwrap();
+        w.command(market::Cmd::NameReport(crate::namereport::NameReport::new((1024, 768), "zeile", &["Zeile über der HP-Leiste: keine Zeile".to_string()], &png)));
+        let count = |d: &str| walk(&base.join(d));
+        for _ in 0..3 {
+            w.tick();
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!((count(crate::namereport::DIR), count(crate::diagreport::DIR), count(crate::logreport::DIR)), (0, 0, 0), "unasked: nothing goes");
+        assert_eq!(crate::diagreport::queued(&dir).len(), 1, "the picture waits at home");
+        w.set_asked(|| true);
+        let t = Instant::now();
+        // The picture's thread takes it out of the queue only after the server stored it.
+        let waiting = || count(crate::namereport::DIR) == 0 || count(crate::diagreport::DIR) == 0 || count(crate::logreport::DIR) == 0 || !crate::diagreport::queued(&dir).is_empty();
+        while waiting() && t.elapsed() < Duration::from_secs(20) {
+            w.tick();
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(count(crate::namereport::DIR) > 0 && count(crate::diagreport::DIR) > 0, "asked: what waited goes at once");
+        assert!(count(crate::logreport::DIR) > 0, "and the logs as they are, though nothing changed since they last counted as sent");
+        assert!(crate::diagreport::queued(&dir).is_empty());
+        srv.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Asked, the debug data still must not choke the server PC's line (`debugreq::BUDGET`): the
+    /// update line names each asked tracker its share of the budget, two asked trackers half each,
+    /// an unasked one nothing. A tracker sends packed with gzip and piece by piece at its pace: the
+    /// picture arrives whole (the very PNG), takes the time its pace asks, and while its body comes
+    /// it takes no place of prices and questions (`Limits::max_conns`). Unpacked beyond the
+    /// largest body a report is refused like one too large, packed in a way the server does not
+    /// know as such.
+    #[test]
+    fn debug_data_come_packed_and_slowly_within_one_budget() {
+        use crate::debugreq::BUDGET;
+        let o = opts("debugpace", "", Limits::default());
+        let dir = o.db.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(crate::debugreq::FILE), r#"{"b382af66": "2099-01-01 00:00", "cbedea42": "2099-01-01 00:00"}"#).unwrap();
+        let s = Server::start(o).unwrap();
+        let url = format!("http://{}", s.addr());
+        let mine = env!("CARGO_PKG_VERSION");
+        // Told at once: the asked ones say they send nothing, the unasked one that it sends.
+        let line = |install: &str, sends: bool| {
+            let r = get(&url, &format!("/api/v1/update/wait?have={mine}&tested=&mine={mine}&install={install}&auto=1&debug={}", u8::from(sends)));
+            (r.debug.is_some(), r.pace)
+        };
+        assert_eq!(line("b382af6668ba9c4b", false), (true, Some(BUDGET)), "the only one asked: the whole budget");
+        assert_eq!(line("cbedea42f6efa6f2", false), (true, Some(BUDGET / 2)));
+        assert_eq!(line("b382af6668ba9c4b", false), (true, Some(BUDGET / 2)), "two asked: half each");
+        assert_eq!(line(INSTALL, true), (false, None), "an unasked one is told nothing");
+
+        // A picture as a game picture nearly is: hardly to be packed.
+        let mut x = 0x9e37_79b9u32;
+        let rgba: Vec<u8> = (0..200 * 200 * 4)
+            .map(|i| {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                if i % 4 == 3 {
+                    255
+                } else {
+                    x as u8
+                }
+            })
+            .collect();
+        let picture = crate::imageops::png_bytes_opaque(200, 200, &rgba).unwrap();
+        let mut r = crate::diagreport::DiagReport::new(crate::diagreport::REASON_EXP, 1, (200, 200), &["Char: Tester".to_string()]);
+        r.install = "b382af6668ba9c4b".into();
+        r.png = crate::namereport::base64_encode(&picture);
+        let body = serde_json::to_vec(&r).unwrap();
+        let packed = market_net::gzip(&body).len();
+        assert!(packed * 10 < body.len() * 8, "the base64 of the picture packs back: {packed} of {}", body.len());
+        const RATE: u64 = 40_000;
+        let to = format!("{url}{}", crate::diagreport::PATH);
+        let t = Instant::now();
+        let sending = std::thread::spawn(move || {
+            let pacer = crate::debugreq::Pacer::new();
+            let reply = market_net::post_packed(&to, &[], &body, Duration::from_secs(60), Some(RATE), &pacer, true).unwrap();
+            (reply.status, t.elapsed())
+        });
+        // Piece by piece only through WinHTTP: the Linux transport (`ureq`, the tests on the build
+        // VM) waits the whole pace and then sends at once, so the body is seen coming on Windows only.
+        #[cfg(windows)]
+        {
+            while s.shared.debug_bodies.load(Ordering::SeqCst) == 0 {
+                assert!(t.elapsed() < Duration::from_secs(10) && !sending.is_finished(), "the body comes");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(s.shared.conns.load(Ordering::SeqCst), 0, "a debug body coming holds no place of the prices");
+        }
+        let (status, took) = sending.join().unwrap();
+        assert_eq!(status, 200);
+        let paced = Duration::from_secs_f64(packed as f64 / RATE as f64) - crate::debugreq::AHEAD;
+        assert!(took >= paced && took < paced * 4, "{took:?} for {packed} bytes at {RATE}/s");
+        let day = dir.join(crate::diagreport::DIR).join("b382af6668ba9c4b").join(chrono::Local::now().format("%Y-%m-%d").to_string());
+        let pngs: Vec<_> = std::fs::read_dir(&day).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "png")).collect();
+        assert_eq!(pngs.len(), 1);
+        assert_eq!(std::fs::read(&pngs[0]).unwrap(), picture, "unpacked to the very PNG");
+
+        // 17 MB of nothing packed into a few KB: refused like a body too large.
+        let bomb = market_net::gzip(&vec![b' '; 17 << 20]);
+        assert!(bomb.len() < 100_000);
+        let post = |body: &[u8], enc: &str| market_net::post_json(&format!("{url}{}", crate::diagreport::PATH), &[("Content-Encoding", enc)], body, Duration::from_secs(10)).unwrap().status;
+        assert_eq!(post(&bomb, "gzip"), 413);
+        assert_eq!(post(b"kein gzip", "gzip"), 400);
+        assert_eq!(post(b"{}", "br"), 415);
+        assert_eq!(s.shared.debug_bodies.load(Ordering::SeqCst), 0);
+        s.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Files under `dir`, in all its folders.
+    fn walk(dir: &std::path::Path) -> usize {
+        std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| if e.path().is_dir() { walk(&e.path()) } else { 1 }).sum()
     }
 
     /// The list of trackers: the update line names version and switch, uploads name the
@@ -3872,6 +4791,7 @@ mod tests {
     fn tracker_logs_are_kept_next_to_the_database() {
         let o = opts("logreport", "geheim", Limits::default());
         let root = o.db.parent().unwrap().join(crate::logreport::DIR);
+        let db = o.db.clone();
         let s = Server::start(o).unwrap();
         let url = format!("http://{}", s.addr());
         let market: String = (0..6000).map(|i| format!("17.10. 11:11:{:02}  Kasuu (Prontera Market Street)  Verkaufsstand: Händler Nr{i} (Pixel), 3 Zeilen, 1 neu\r\n", i % 60)).collect();
@@ -3886,6 +4806,9 @@ mod tests {
         let mut bad = r.clone();
         bad.files.push(file("config.json", "{}"));
         assert_eq!(post(&bad, "geheim"), 400);
+        assert_eq!(post(&r, "geheim"), 400, "nobody asked for them");
+        assert!(!root.exists());
+        ask(&db, "alle");
         assert_eq!(post(&r, "geheim"), 200);
         let day = root.join("test-install-3").join(chrono::Local::now().format("%Y-%m-%d").to_string());
         let mut files: Vec<String> = std::fs::read_dir(&day).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
@@ -3903,6 +4826,7 @@ mod tests {
     fn diagnostic_pictures_are_kept_next_to_the_database() {
         let o = opts("diagreport", "geheim", Limits::default());
         let root = o.db.parent().unwrap().join(crate::diagreport::DIR);
+        let db = o.db.clone();
         let s = Server::start(o).unwrap();
         let url = format!("http://{}", s.addr());
         // Noise compresses badly: a picture of 1920 x 400 is several megabytes as PNG.
@@ -3928,6 +4852,12 @@ mod tests {
         let mut bad = r.clone();
         bad.reason = "sonstwas".into();
         assert_eq!(post(&bad, "geheim"), 400);
+        // Unasked: refused so that a tracker up to 1.3.225 drops the picture, never sends it again.
+        assert_eq!(post(&r, "geheim"), 400);
+        ask(&db, "0123456789");
+        assert_eq!(post(&r, "geheim"), 400, "another installation asked");
+        assert!(!root.exists());
+        ask(&db, "cbedea42");
         assert_eq!(post(&r, "geheim"), 200);
         let day = root.join("cbedea42f6efa6f2").join(chrono::Local::now().format("%Y-%m-%d").to_string());
         let mut files: Vec<String> = std::fs::read_dir(&day).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
@@ -3947,6 +4877,7 @@ mod tests {
         let o = opts("marketreport", "geheim", Limits::default());
         let o_dir = o.db.parent().unwrap().to_path_buf();
         let dir = o_dir.join(crate::marketreport::DIR);
+        let db = o.db.clone();
         let s = Server::start(o).unwrap();
         let url = format!("http://{}", s.addr());
         let state = ["Map: keine frisch gelesen".to_string()];
@@ -3959,6 +4890,9 @@ mod tests {
         };
         assert_eq!(post(&r, "falsch"), 401);
         assert_eq!(post(&crate::marketreport::MarketReport { log: Vec::new(), ..r.clone() }, "geheim"), 400);
+        assert_eq!(post(&r, "geheim"), 400, "nobody asked for it");
+        assert!(!dir.exists());
+        ask(&db, "alle");
         assert_eq!(post(&r, "geheim"), 200);
         let files: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
         assert_eq!(files.len(), 1, "text only, no picture: {files:?}");
@@ -4018,6 +4952,7 @@ mod tests {
         let o = opts("recording", "geheim", Limits::default());
         let root = o.db.parent().unwrap().join(crate::marketrec::UPLOAD_DIR);
         let _ = std::fs::remove_dir_all(&root);
+        let db = o.db.clone();
         let s = Server::start(o).unwrap();
         let url = format!("http://{}", s.addr());
         // A picture larger than the 512 KB of other requests.
@@ -4052,6 +4987,10 @@ mod tests {
         bad.files[1].name = "../markt.sqlite".into();
         assert_eq!(post(vec![bad], "geheim"), 400);
         assert_eq!(post(Vec::new(), "geheim"), 413);
+        // Unasked: refused so that a tracker up to 1.3.225 drops what waits and pauses an hour.
+        assert_eq!(post(vec![rec.clone()], "geheim"), 404);
+        assert!(!root.exists());
+        ask(&db, INSTALL);
         assert_eq!(post(vec![rec.clone()], "geheim"), 200);
         let day = root.join(INSTALL).join(chrono::Local::now().format("%Y-%m-%d").to_string());
         assert_eq!(std::fs::read(day.join(format!("{stem}_panel.png"))).unwrap(), png);
@@ -4344,8 +5283,8 @@ mod tests {
         assert_eq!(db.count(), rows.len() as u64, "no price goes");
         let unknown = db.offers("royal jelly", 7, "", at(20, 0), 60).unwrap().unwrap();
         assert_eq!(unknown.iter().map(|o| o.merchant.as_str()).collect::<Vec<_>>(), [""], "the tracker shows the row as Händler unbekannt");
-        // 5 for the names, then 6 for the stores' titles (`settle_titles`).
-        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 7);
+        // 5 for the names, 6 for the stores' titles (`settle_titles`), 7 and 8 for the items' names, 9 for the sites, 10 for the client's names.
+        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 10);
         let backup = Connection::open(dir.join(NAMES_BACKUP)).unwrap();
         assert_eq!(backup.query_row("SELECT COUNT(*) FROM obs WHERE merchant IN ('Vivin\u{4e2d}', '\u{110}uro', 'Kaito\u{4e2d}')", [], |r| r.get::<_, i64>(0)).unwrap(), 3, "the copy holds the names as they were");
         let report = std::fs::read_to_string(dir.join(NAMES_REPORT)).unwrap();
@@ -4556,6 +5495,98 @@ mod tests {
         srv.stop();
     }
 
+    /// A market page asks for its list again and again. A tracker that names the list it has
+    /// (`stand`) gets the difference: on a quiet market a few bytes, after new prices the changed
+    /// entries and the rest as ranges of its own list. Built from it, the list is the very one a
+    /// whole answer brings. A mark the server does not know (after a restart) and a tracker
+    /// before 1.3.233 (none) get the whole list as before.
+    #[test]
+    fn a_list_asked_again_comes_as_the_difference() {
+        let srv = Server::start(opts("listendiff", "", Limits::default())).unwrap();
+        let url = format!("http://{}", srv.addr());
+        let cards = [
+            "Alligator Card", "Andre Card", "Archer Skeleton Card", "Baby Shark Card", "Baphomet Jr. Card", "Bigfoot Card", "Bongun Card", "Boulder Dwarf Captain Card",
+            "Boulder Dwarf Siege Trooper Card", "Boulder Dwarf Squad Leader Card", "Cannon Boulder Dwarf Card", "Caramel Card", "Coco Card", "Creamy Card", "Dokebi Card",
+            "Drainliar Card", "Driller Card", "Dryad Card", "Earth Petite Card", "Fabre Card", "Familiar Card", "Goblin Card", "Greatest General Card", "Horong Card",
+            "Hunter Fly Card", "Hydra Card", "Isis Card", "Lunatic Card", "Mandragora Card", "Marc Card",
+        ];
+        let mut obs: Vec<Observation> = cards.iter().enumerate().map(|(i, c)| o(c, 10_000 + i as u64, StoreKind::Vending, 600 + i as i64)).collect();
+        obs.extend((1..=30).map(|n| Observation { affixes: vec![format!("ATK +{n}")], ..o("Hill Patrol Boots", 100_000 + n, StoreKind::Vending, 60 + n as i64) }));
+        let r = upload(&url, None, INSTALL, obs);
+        assert_eq!(serde_json::from_str::<UploadReply>(&r.body).unwrap().accepted, 60, "{}", r.body);
+        let path = "/api/v1/items?q=&variants=1";
+        let whole = get(&url, path).body;
+        let v: serde_json::Value = serde_json::from_str(&whole).unwrap();
+        assert_eq!(v["items"].as_array().unwrap().len(), 60);
+        let mark = v["stand"].as_str().unwrap().to_string();
+        let (old, _) = market::list_rows(&whole, None).unwrap();
+
+        // Nothing new: the whole list as one range of the old one.
+        let again = get(&url, &format!("{path}&stand={mark}")).body;
+        assert_eq!(again, format!("{{\"aus\":[[0,59]],\"stand\":\"{mark}\"}}"));
+        assert_eq!(market::list_rows(&again, Some(&old)).unwrap().0, old);
+
+        // A new price: that entry anew, the rest as ranges of the old list.
+        assert_eq!(upload(&url, None, INSTALL, vec![o("Coco Card", 900, StoreKind::Vending, 1)]).status, 200);
+        let diff = get(&url, &format!("{path}&stand={mark}")).body;
+        assert!(diff.starts_with("{\"aus\":[") && diff.contains("Coco Card") && diff.len() < whole.len() / 5, "{diff}");
+        let (rows, mark2) = market::list_rows(&diff, Some(&old)).unwrap();
+        let fresh = get(&url, path).body;
+        assert_eq!(market::list_rows(&fresh, None).unwrap(), (rows.clone(), mark2.clone()), "built from the difference = asked whole");
+        assert_ne!(mark2.as_deref(), Some(mark.as_str()));
+        // Built on another list than the one named, the mark does not fit.
+        let mut other = old.clone();
+        other.swap(0, 1);
+        assert_eq!(market::list_rows(&diff, Some(&other)), None);
+
+        // Unknown marks and trackers without one: whole.
+        assert!(get(&url, &format!("{path}&stand=0123456789abcdef")).body.starts_with("{\"items\":["));
+        let plain: serde_json::Value = serde_json::from_str(&get(&url, path).body).unwrap();
+        assert_eq!(plain["items"].as_array().unwrap().len(), 60);
+
+        // The tracker's own way: the first time whole, then as the difference, the same items.
+        let query = format!("{url}{path}");
+        let first = market::fetch_list(&query).unwrap();
+        assert_eq!(upload(&url, None, INSTALL, vec![Observation { affixes: vec!["ATK +3".into()], ..o("Hill Patrol Boots", 800, StoreKind::Vending, 1) }]).status, 200);
+        let second = market::fetch_list(&query).unwrap();
+        assert_eq!(second, market::list_rows(&get(&url, path).body, None).unwrap().0.iter().map(|r| serde_json::from_str::<ItemHit>(r).unwrap()).collect::<Vec<_>>());
+        assert_eq!(first.len(), 60);
+        assert!(second.iter().any(|h| h.affixes == ["ATK +3"] && h.last_price == Some(800)), "{second:?}");
+        srv.stop();
+    }
+
+    /// Every request is counted with its bytes in `zugriffe/verkehr-…csv` (`crate::traffic`): by
+    /// kind, from outside (Tailscale names the player's address) apart from this PC, the answer's
+    /// bytes as sent; the counted ten minutes are written at the latest when the server stops.
+    #[test]
+    fn requests_are_counted_by_kind_and_origin() {
+        let o = opts("verkehr", "", Limits::default());
+        let dir = o.db.parent().unwrap().to_path_buf();
+        let srv = Server::start(o).unwrap();
+        let ask = |extra: &str| {
+            let mut s = TcpStream::connect(srv.addr()).unwrap();
+            let head = format!("GET /api/v1/health HTTP/1.1\r\nHost: x\r\n{extra}\r\n");
+            s.write_all(head.as_bytes()).unwrap();
+            let mut answer = Vec::new();
+            s.read_to_end(&mut answer).unwrap();
+            (head.len(), answer.len())
+        };
+        let (here_in, here_out) = ask("");
+        let (out_in, out_out) = ask("X-Forwarded-For: 203.0.113.7\r\n");
+        let mut s = TcpStream::connect(srv.addr()).unwrap();
+        s.write_all(b"GET /wp-login.php HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+        let _ = s.read_to_end(&mut Vec::new());
+        srv.stop();
+        let file = std::fs::read_dir(dir.join("zugriffe")).unwrap().flatten().map(|e| e.path()).find(|p| p.to_string_lossy().contains("verkehr-")).expect("the file");
+        let text = std::fs::read_to_string(file).unwrap();
+        let sums = crate::traffic::summary(&text, "");
+        let sum = |origin: &str| sums[&("GET /api/v1/health".to_string(), origin.to_string())];
+        assert_eq!(sum("lokal"), crate::traffic::Sum { requests: 1, bytes_in: here_in as u64, bytes_out: here_out as u64 }, "{text}");
+        assert_eq!(sum("Funnel"), crate::traffic::Sum { requests: 1, bytes_in: out_in as u64, bytes_out: out_out as u64 }, "{text}");
+        assert_eq!(sums[&("andere".to_string(), "lokal".to_string())].requests, 1, "no made-up path in the file: {text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn rate_limits() {
         let lim = Limits { uploads_per_min: 2, requests_per_min: 6, obs_per_hour_install: 5, ..Limits::default() };
@@ -4584,7 +5615,7 @@ mod tests {
 
     #[test]
     fn header_from_tunnel_counts_only_from_loopback() {
-        let req = Request { method: "GET".into(), path: "/".into(), query: vec![], headers: vec![("cf-connecting-ip".into(), "203.0.113.7".into())], body: vec![] };
+        let req = Request { method: "GET".into(), path: "/".into(), query: vec![], headers: vec![("cf-connecting-ip".into(), "203.0.113.7".into())], body: vec![], size: 0 };
         assert_eq!(client_ip("127.0.0.1".parse().unwrap(), &req), "203.0.113.7".parse::<IpAddr>().unwrap());
         assert_eq!(client_ip("198.51.100.2".parse().unwrap(), &req), "198.51.100.2".parse::<IpAddr>().unwrap());
         assert_eq!(url_decode("%2B7+Blade%"), "+7 Blade%");
@@ -4688,6 +5719,84 @@ mod tests {
         std::fs::write(rel.join("version.txt"), "1.0.0").unwrap();
         assert_eq!(update::Checker::new(&api, update::Version::parse("1.3.2").unwrap()).check().unwrap(), update::Found::Current);
         srv.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Big answers go packed with gzip to a client that takes it (`Accept-Encoding`) and to no
+    /// other: the download page, and the program itself, which the tracker's own download
+    /// (WinHTTP) asks for packed, unpacks and checks against its checksum as always; it crosses
+    /// the line in a fraction of its size, as the access log counts it. Small answers and a client
+    /// that refuses gzip (`q=0`) get them as they are.
+    #[test]
+    fn big_answers_go_packed_to_who_unpacks_them() {
+        use crate::update;
+        let o = opts("packed", "", Limits::default());
+        let dir = o.db.parent().unwrap().to_path_buf();
+        let rel = dir.join("release");
+        std::fs::create_dir_all(&rel).unwrap();
+        let mut exe = b"MZ".to_vec();
+        for i in 0..20_000u32 {
+            exe.extend_from_slice(format!("Grindwatch {i} liest Shops, Maps und EXP. ").as_bytes());
+        }
+        let mut h = update::sha256::Sha256::new();
+        h.update(&exe);
+        std::fs::write(rel.join(update::EXE_ASSET), &exe).unwrap();
+        std::fs::write(rel.join(update::SHA_ASSET), format!("{}  Grindwatch.exe\n", update::sha256::hex(&h.finish()))).unwrap();
+        std::fs::write(rel.join("version.txt"), "9.9.9\n").unwrap();
+        std::fs::write(rel.join("notizen.md"), "## Neu in 9.9.9\n\n- Antworten gepackt\n").unwrap();
+        let srv = Server::start(o).unwrap();
+        let url = format!("http://{}", srv.addr());
+        let raw = |path: &str, accept: Option<&str>| -> (String, Vec<u8>) {
+            let mut s = TcpStream::connect(srv.addr()).unwrap();
+            let ae = accept.map(|a| format!("Accept-Encoding: {a}\r\n")).unwrap_or_default();
+            s.write_all(format!("GET {path} HTTP/1.1\r\nHost: {}\r\n{ae}Connection: close\r\n\r\n", srv.addr()).as_bytes()).unwrap();
+            let mut answer = Vec::new();
+            s.read_to_end(&mut answer).unwrap();
+            let at = answer.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+            (String::from_utf8_lossy(&answer[..at]).to_lowercase(), answer[at + 4..].to_vec())
+        };
+        let unpack = |b: &[u8]| {
+            let mut out = Vec::new();
+            flate2::read::GzDecoder::new(b).read_to_end(&mut out).unwrap();
+            out
+        };
+        let (head, page) = raw("/download", None);
+        assert!(!head.contains("content-encoding") && page.len() >= PACK_MIN, "{head}");
+        let (head, packed) = raw("/download", Some("gzip, deflate, br"));
+        assert!(head.contains("content-encoding: gzip\r\n") && packed.len() < page.len(), "{head}");
+        assert_eq!(unpack(&packed), page);
+        assert!(!raw("/download", Some("gzip;q=0")).0.contains("content-encoding"), "gzip refused");
+        assert!(!raw("/download/Grindwatch.exe.sha256", Some("gzip")).0.contains("content-encoding"), "small: as it is");
+        assert_eq!(market_net::get(&format!("{url}/download"), &[], Duration::from_secs(5)).unwrap().body.as_bytes(), &page[..], "the tracker unpacks");
+        let (head, packed) = raw("/download/Grindwatch.exe", Some("gzip"));
+        assert!(head.contains("content-encoding: gzip\r\n") && head.contains("content-disposition: attachment"), "{head}");
+        assert_eq!(unpack(&packed), exe, "a browser saves the program as it is");
+
+        let api = format!("{url}/api/v1/update");
+        let found = update::Checker::new(&api, update::Version::parse("1.3.2").unwrap()).check().unwrap();
+        let update::Found::Newer(r) = found else { panic!("{:?}", found) };
+        let got_dir = std::env::temp_dir().join(format!("grindwatch_packed_dl_{}", std::process::id()));
+        std::fs::create_dir_all(&got_dir).unwrap();
+        let got = update::download(&r, &got_dir.join("Grindwatch.exe"), &api, &mut |_, _| {}).unwrap();
+        assert_eq!(std::fs::read(&got).unwrap(), exe);
+        // The tracker's own download goes packed through WinHTTP; the Linux transport (`ureq`, the
+        // tests on the build VM) asks for nothing packed, so this holds on Windows only.
+        #[cfg(windows)]
+        {
+            let log = dir.join("zugriffe").join(format!("{}.csv", chrono::Local::now().format("%Y-%m")));
+            let t = Instant::now();
+            let sent = loop {
+                let text = std::fs::read_to_string(&log).unwrap_or_default();
+                let lines: Vec<&str> = text.lines().filter(|l| l.contains("/download/Grindwatch.exe;")).collect();
+                if lines.len() >= 2 || t.elapsed() > Duration::from_secs(5) {
+                    break lines.last().map(|l| l.split(';').nth(5).unwrap().parse::<usize>().unwrap());
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            };
+            assert!(sent.is_some_and(|b| b * 4 < exe.len()), "the tracker's download crossed the line packed: {sent:?} of {} bytes", exe.len());
+        }
+        srv.stop();
+        let _ = std::fs::remove_dir_all(&got_dir);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4849,15 +5958,15 @@ mod tests {
         // Read again at most every `OFFER_FRESH`; gone with the release.
         let cache = OfferCache::default();
         let t0 = Instant::now();
-        assert_eq!(cache.get(Some(&rel), t0).as_deref(), Some("9.9.9"));
+        assert_eq!(cache.get(Some(&rel), t0, &|_| {}).as_deref(), Some("9.9.9"));
         release("9.9.10");
-        assert_eq!(cache.get(Some(&rel), t0 + OFFER_FRESH - Duration::from_secs(1)).as_deref(), Some("9.9.9"));
-        assert_eq!(cache.get(Some(&rel), t0 + OFFER_FRESH).as_deref(), Some("9.9.10"));
+        assert_eq!(cache.get(Some(&rel), t0 + OFFER_FRESH - Duration::from_secs(1), &|_| {}).as_deref(), Some("9.9.9"));
+        assert_eq!(cache.get(Some(&rel), t0 + OFFER_FRESH, &|_| {}).as_deref(), Some("9.9.10"));
         std::fs::remove_file(rel.join(update::EXE_ASSET)).unwrap();
-        assert_eq!(cache.get(Some(&rel), t0 + OFFER_FRESH * 2), None, "no program, no offer");
+        assert_eq!(cache.get(Some(&rel), t0 + OFFER_FRESH * 2, &|_| {}), None, "no program, no offer");
         release("kaputt");
-        assert_eq!(cache.get(Some(&rel), t0 + OFFER_FRESH * 3), None, "no version");
-        assert_eq!(cache.get(None, t0 + OFFER_FRESH * 4), None);
+        assert_eq!(cache.get(Some(&rel), t0 + OFFER_FRESH * 3, &|_| {}), None, "no version");
+        assert_eq!(cache.get(None, t0 + OFFER_FRESH * 4, &|_| {}), None);
         let _ = std::fs::remove_dir_all(rel.parent().unwrap());
     }
 
@@ -5032,6 +6141,91 @@ mod tests {
         assert_eq!(srv.shared.tested_as_of(ran(60), false).as_deref(), Some("9.9.9"));
         assert_eq!(srv.shared.tested_as_of(None, false), None, "the window does not run");
         assert_eq!(srv.shared.tested_as_of(ran(3600), true), None, "a program error in this run");
+        srv.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A release on offer with the files of `version`, next to the database of `with`.
+    fn offer_release(with: &Options, version: &str) -> PathBuf {
+        use crate::update;
+        let rel = with.db.parent().unwrap().join("release");
+        std::fs::create_dir_all(&rel).unwrap();
+        let exe = format!("MZ Grindwatch {version}").into_bytes();
+        std::fs::write(rel.join(update::EXE_ASSET), &exe).unwrap();
+        std::fs::write(rel.join(update::SHA_ASSET), format!("{}  Grindwatch.exe\n", update::sha256::digest_hex(&exe))).unwrap();
+        std::fs::write(rel.join("version.txt"), format!("{version}\n")).unwrap();
+        rel
+    }
+
+    /// On the Linux VM no window runs the version on offer: the tracker on the operator's PC says
+    /// on its update line (`window=`, from 1.3.255) how long its window has run its version
+    /// (`mine`). From the installation named in `betreiber.json` a minute makes the version on
+    /// offer tested, for `OPERATOR_FRESH` after its last such line (three lines missed: the
+    /// tracker is closed); any other installation, a shorter run or another version says nothing.
+    #[test]
+    fn the_operators_tracker_tests_a_version_over_its_update_line() {
+        let mut with = opts("operator", "", Limits::default());
+        with.version = "0.0.0".into();
+        let dir = with.db.parent().unwrap().to_path_buf();
+        offer_release(&with, "9.9.9");
+        std::fs::write(dir.join("betreiber.json"), "{\"install\": \"b382af6668ba9c4b\"}\n").unwrap();
+        let srv = Server::start(with).unwrap();
+        let now = Instant::now();
+        assert_eq!(srv.shared.operator.as_deref(), Some("b382af6668ba9c4b"));
+        assert_eq!(srv.shared.tested(), None, "no window runs it, nobody said so");
+        srv.shared.operator_line("someone-else", "9.9.9", Duration::from_secs(600));
+        assert_eq!(srv.shared.tested_by_operator(now), None, "not the operator");
+        srv.shared.operator_line("b382af6668ba9c4b", "9.9.9", Duration::from_secs(59));
+        assert_eq!(srv.shared.tested_by_operator(now), None, "not a minute yet");
+        srv.shared.operator_line("b382af6668ba9c4b", "9.9.8", Duration::from_secs(600));
+        assert_eq!(srv.shared.tested_by_operator(now), None, "another version than the one on offer");
+        srv.shared.operator_line("b382af6668ba9c4b", "9.9.9", Duration::from_secs(60));
+        assert_eq!(srv.shared.tested_by_operator(now).as_deref(), Some("9.9.9"));
+        assert_eq!(srv.shared.tested().as_deref(), Some("9.9.9"));
+        assert_eq!(srv.shared.tested_by_operator(Instant::now() + OPERATOR_FRESH), None, "the tracker closed since");
+        // Over the line itself, as the tracker sends it: the answer names the version as tested.
+        let url = format!("http://{}/api/v1/update/wait?have=9.9.9&tested=&mine=9.9.9&install=b382af6668ba9c4b&auto=1&debug=0&window=61", srv.addr());
+        let r = market_net::get(&url, &[], Duration::from_secs(70)).unwrap();
+        assert_eq!(r.tested.as_deref(), Some("9.9.9"), "{:?}", r.status);
+        srv.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `release/getestet.txt` names a version checked by hand (the first release from the VM, whose
+    /// operator tracker sends no `window` yet): on offer, it counts as tested; another version in
+    /// the file, or none, does not.
+    #[test]
+    fn a_version_checked_by_hand_is_named_in_getestet_txt() {
+        let mut with = opts("getestet", "", Limits::default());
+        with.version = "0.0.0".into();
+        let dir = with.db.parent().unwrap().to_path_buf();
+        let rel = offer_release(&with, "9.9.9");
+        let srv = Server::start(with).unwrap();
+        let now = Instant::now();
+        assert_eq!(srv.shared.tested_by_file(now), None, "no file");
+        std::fs::write(rel.join("getestet.txt"), "9.9.8\n").unwrap();
+        assert_eq!(srv.shared.tested_by_file(now + OFFER_FRESH), None, "another version named");
+        std::fs::write(rel.join("getestet.txt"), "9.9.9\n").unwrap();
+        assert_eq!(srv.shared.tested_by_file(now + OFFER_FRESH * 2).as_deref(), Some("9.9.9"));
+        assert_eq!(srv.shared.tested().as_deref(), Some("9.9.9"));
+        srv.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `GET /markt.json`: the file next to the database as it is (`market::DEFAULT_SERVER_FILE`,
+    /// the trackers follow a move of the server by it), 404 without one.
+    #[test]
+    fn markt_json_next_to_the_database_is_served() {
+        let with = opts("marktjson", "", Limits::default());
+        let dir = with.db.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&dir).unwrap();
+        let srv = Server::start(with).unwrap();
+        let url = format!("http://{}/markt.json", srv.addr());
+        assert_eq!(market_net::get(&url, &[], Duration::from_secs(5)).unwrap().status, 404);
+        std::fs::write(dir.join("markt.json"), "{\"server_url\": \"https://markt.example.de\"}\n").unwrap();
+        let r = market_net::get(&url, &[], Duration::from_secs(5)).unwrap();
+        assert_eq!(r.status, 200);
+        assert_eq!(crate::market::parse_default_server(&r.body), Some(Some("https://markt.example.de".to_string())));
         srv.stop();
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -5237,7 +6431,173 @@ mod tests {
         let report = std::fs::read_to_string(path.with_file_name(CRAFTED_REPORT)).unwrap();
         assert!(report.contains("(3 umbenannt, 2 herausgenommen,"), "{report}");
         assert!(report.contains("Embryo;Hergestellt von Nameless;herausgenommen (Hersteller vom Spiel noch nicht geladen);"), "{report}");
-        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 7);
+        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 10);
+        drop(db);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// Items kept up to 1.3.234 as the NPC price table spells them get the game's spelling once,
+    /// with a copy of the database before, and the sites the market goes to hear of it; an offer
+    /// that stands under the game's name already goes. A tracker of then, which asks with the
+    /// table's spelling, still finds them.
+    #[test]
+    fn items_kept_in_the_tables_spelling_get_the_games() {
+        let path = temp_db("spelling-before");
+        let now = chrono::Utc::now().timestamp().div_euclid(3600) * 3600 + 1800;
+        let db = Db::open(&path).unwrap();
+        let rows = [
+            ("VIT Exchange Stone(Lower)", 9_000_000, "Patoz"),
+            ("VIT Exchange Stone(Lower)", 11_000_000, "Patoz"),
+            ("Costume Pig Nose", 1_399_000, "Electron"),
+            ("[Costume] Pig Nose", 1_399_000, "Electron"),
+            ("+7 Sting hat", 500_000, "Hayz"),
+            ("Elunium", 80_000, "Hayz"),
+        ];
+        for (item, price, merchant) in rows {
+            db.conn
+                .execute(
+                    "INSERT INTO obs (item, item_key, kind, price, map, seen_at, hour, received_at, install, merchant, checked)
+                     VALUES (?1, ?2, 0, ?3, 'prontera market street', ?4, ?5, ?4, ?6, ?7, 1)",
+                    params![item, item.to_lowercase(), price, now - 100, (now - 100) / 3600, INSTALL, merchant],
+                )
+                .unwrap();
+            db.conn.execute("INSERT OR IGNORE INTO items (item_key, item, count, last_seen) VALUES (?1, ?2, 1, ?3)", params![item.to_lowercase(), item, now - 100]).unwrap();
+        }
+        let fed: i64 = db.conn.query_row("SELECT max(seq) FROM feed", [], |r| r.get(0)).unwrap();
+        db.conn.execute_batch("PRAGMA user_version = 7;").unwrap();
+        game_spellings(&db.conn, &path).unwrap();
+        let kept: Vec<(String, String, i64)> = db.conn.prepare("SELECT item, item_key, price FROM obs ORDER BY price").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().map(|r| r.unwrap()).collect();
+        let row = |item: &str, price: i64| (item.to_string(), item.to_lowercase(), price);
+        assert_eq!(kept, [row("Elunium", 80_000), row("+7 Sting Hat", 500_000), row("[Costume] Pig Nose", 1_399_000), row("VIT Exchange Stone (Lower)", 9_000_000), row("VIT Exchange Stone (Lower)", 11_000_000)]);
+        let listed: Vec<(String, i64)> = db.conn.prepare("SELECT item, count FROM items ORDER BY item").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect();
+        let entry = |item: &str, n: i64| (item.to_string(), n);
+        assert_eq!(listed, [entry("+7 Sting Hat", 1), entry("Elunium", 1), entry("VIT Exchange Stone (Lower)", 2), entry("[Costume] Pig Nose", 1)]);
+        // Three renamed, one gone: the sites get four changes.
+        assert_eq!(db.conn.query_row("SELECT COUNT(*) FROM feed WHERE seq > ?1", params![fed], |r| r.get::<_, i64>(0)).unwrap(), 4);
+        for asked in ["VIT Exchange Stone(Lower)", "vit exchange stone(lower)", "vit exchange stone (lower)"] {
+            assert_eq!(db.item_name(asked).unwrap().as_deref(), Some("VIT Exchange Stone (Lower)"), "{asked}");
+            assert_eq!(db.offers(asked, 7, "", now, 60).unwrap().map(|o| o.len()), Some(2), "{asked}");
+        }
+        assert_eq!(db.item_name("Costume Pig Nose").unwrap().as_deref(), Some("[Costume] Pig Nose"));
+        assert_eq!(db.item_name("Royal Jelly").unwrap(), None);
+        assert!(!path.with_file_name(CLIENT_ITEMS_BACKUP).exists(), "nothing for version 10 to do");
+        assert!(path.with_file_name(SPELLING_BACKUP).exists());
+        let report = std::fs::read_to_string(path.with_file_name(SPELLING_REPORT)).unwrap();
+        assert!(report.contains("(3 Items, 3 Einträge umbenannt, 1 schon unter dem neuen Namen da und herausgenommen,"), "{report}");
+        assert!(report.contains("VIT Exchange Stone(Lower);VIT Exchange Stone (Lower);2;0\r\n"), "{report}");
+        assert!(report.contains("Costume Pig Nose;[Costume] Pig Nose;0;1\r\n"), "{report}");
+        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 8);
+        drop(db);
+        // Once: a database at version 8 stays as it is.
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.count(), 5);
+        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 10);
+        drop(db);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// The client's Hunter’s Cape (a garment, new with the patch of 29.10.2026) went in up to
+    /// 1.3.274 as the NPC list's "Hunter's Cap", a hat Ragnarok Zero does not have, and so without
+    /// the item window a garment needs. Once: the pieces with their options read go under the
+    /// client's name and count as read, those without the window go (a buying store's row needs
+    /// none); so do a costume the client's list did not have yet, kept in the NPC list's spelling
+    /// without its window, and names no item of the game has. Crafted pieces and items of the
+    /// client stay as they are, the sites hear of every change.
+    #[test]
+    fn offers_under_names_the_client_does_not_have_get_the_clients() {
+        let path = temp_db("clientitems");
+        let now = chrono::Utc::now().timestamp().div_euclid(3600) * 3600 + 1800;
+        let db = Db::open(&path).unwrap();
+        // Item, kind, price, options, read with the window.
+        let rows = [
+            ("Hunter's Cap", 0, 4_000_000, "", false),
+            ("Hunter's Cap", 0, 8_500_000, "MHP +169 | FLEE +13", false),
+            ("Hunter's Cap", 0, 10_000_000, "MHP +183 | FLEE +15 | Damage Taken from Formless Monsters -6%", true),
+            ("Hunter's Cap", 1, 900_000, "", false),
+            ("+7 Hunter's Cap", 0, 14_888_888, "MHP +217 | Variable Casting Time -9%", false),
+            ("Costume Ghost Bat", 0, 10_000_000, "", false),
+            ("Elemental Converter", 0, 19_999, "", false),
+            ("Concentration I", 0, 1_600, "", false),
+            ("AlixFey's Embryo", 0, 450_000, "", false),
+            ("Elunium", 0, 80_000, "", false),
+            ("+7 Jur", 0, 2_000_000, "", false),
+        ];
+        for (item, kind, price, affixes, checked) in rows {
+            db.conn
+                .execute(
+                    "INSERT INTO obs (item, item_key, kind, price, map, seen_at, hour, received_at, install, merchant, affixes, checked)
+                     VALUES (?1, ?2, ?3, ?4, 'prontera market street', ?5, ?6, ?5, ?7, 'Cydix', ?8, ?9)",
+                    params![item, item.to_lowercase(), kind, price, now - 100, (now - 100) / 3600, INSTALL, affixes, checked],
+                )
+                .unwrap();
+        }
+        db.conn.execute_batch("INSERT OR IGNORE INTO items (item_key, item, count, last_seen) SELECT item_key, item, COUNT(*), MAX(seen_at) FROM obs GROUP BY item_key;").unwrap();
+        let fed: i64 = db.conn.query_row("SELECT max(seq) FROM feed", [], |r| r.get(0)).unwrap();
+        db.conn.execute_batch("PRAGMA user_version = 9;").unwrap();
+        client_items(&db.conn, &path).unwrap();
+        let kept: Vec<(String, String, i64, i64, bool)> = db
+            .conn
+            .prepare("SELECT item, item_key, kind, price, checked FROM obs ORDER BY price")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        let row = |item: &str, kind: i64, price: i64, checked: bool| (item.to_string(), item.to_lowercase(), kind, price, checked);
+        assert_eq!(
+            kept,
+            [
+                row("Elunium", 0, 80_000, false),
+                row("AlixFey's Embryo", 0, 450_000, false),
+                row("Hunter’s Cape", 1, 900_000, false),
+                row("+7 Jur", 0, 2_000_000, false),
+                row("Hunter’s Cape", 0, 8_500_000, true),
+                row("Hunter’s Cape", 0, 10_000_000, true),
+                row("+7 Hunter’s Cape", 0, 14_888_888, true),
+            ]
+        );
+        let listed: Vec<(String, i64)> = db.conn.prepare("SELECT item, count FROM items ORDER BY item").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect();
+        let entry = |item: &str, n: i64| (item.to_string(), n);
+        assert_eq!(listed, [entry("+7 Hunter’s Cape", 1), entry("+7 Jur", 1), entry("AlixFey's Embryo", 1), entry("Elunium", 1), entry("Hunter’s Cape", 3)]);
+        // Four renamed, four gone (the window-less cape and costume, the two names of no item).
+        assert_eq!(db.conn.query_row("SELECT COUNT(*) FROM feed WHERE seq > ?1", params![fed], |r| r.get::<_, i64>(0)).unwrap(), 4 + 4);
+        for asked in ["Hunter’s Cape", "Hunter's Cape", "hunter's cape"] {
+            assert_eq!(db.item_name(asked).unwrap().as_deref(), Some("Hunter’s Cape"), "{asked}");
+        }
+        assert_eq!(db.item_name("Hunter's Cap").unwrap(), None);
+        assert!(path.with_file_name(CLIENT_ITEMS_BACKUP).exists());
+        let report = std::fs::read_to_string(path.with_file_name(CLIENT_ITEMS_REPORT)).unwrap();
+        assert!(report.contains("(5 Items, 4 Einträge umbenannt, 2 Ausrüstung ohne Itemfenster und 2 ohne Item des Spiels herausgenommen,"), "{report}");
+        assert!(report.contains("Hunter's Cap;Hunter’s Cape;3;0;1\r\n"), "{report}");
+        assert!(report.contains("+7 Hunter's Cap;+7 Hunter’s Cape;1;0;0\r\n"), "{report}");
+        assert!(report.contains("Costume Ghost Bat;[Costume] Ghost Bat;0;0;1\r\n"), "{report}");
+        assert!(report.contains("Elemental Converter;kein Item des Spiels;0;0;1\r\n"), "{report}");
+        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 10);
+        // Once: a database at version 10 stays as it is.
+        db.conn.execute("UPDATE obs SET item = 'Hunter''s Cap', item_key = 'hunter''s cap' WHERE price = 900000", []).unwrap();
+        client_items(&db.conn, &path).unwrap();
+        assert_eq!(db.count(), 7);
+        assert_eq!(db.conn.query_row("SELECT COUNT(*) FROM obs WHERE item = 'Hunter''s Cap'", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        drop(db);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// A tracker of 1.3.274 or older still sends the client's Hunter’s Cape as "Hunter's Cap", a
+    /// name only the NPC price table has: the server keeps no offer under it. The cape itself
+    /// is gear and needs its item window.
+    #[test]
+    fn a_name_only_the_npc_list_has_is_refused() {
+        let path = temp_db("npconly");
+        let mut db = Db::open(&path).unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let mut cap = o("Hunter's Cap", 4_000_000, StoreKind::Vending, 30);
+        cap.affixes = vec!["MHP +169".into(), "FLEE +13".into()];
+        let mut bare = o("Hunter's Cape", 3_000_000, StoreKind::Vending, 30);
+        bare.checked = false;
+        let rep = db.insert(INSTALL, &[cap, bare, o("Hunter's Cape", 5_000_000, StoreKind::Vending, 30)], now).unwrap();
+        assert_eq!((rep.accepted, rep.rejected), (1, 2));
+        let kept: Vec<(String, i64)> = db.conn.prepare("SELECT item, price FROM obs").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect();
+        assert_eq!(kept, [("Hunter’s Cape".to_string(), 5_000_000)]);
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
@@ -5568,7 +6928,7 @@ mod tests {
         assert_eq!(of("Alligator Card"), Some(("", "Alabasta", "")), "another look, nothing says the title");
         assert!(path.with_file_name("markt-vor-ladentitel.sqlite").exists());
         let version: i64 = db.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(version, 7);
+        assert_eq!(version, 10);
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
@@ -5996,7 +7356,7 @@ mod tests {
     }
 
     fn upload_maps(url: &str, key: Option<&str>, install: &str, pieces: Vec<Piece>) -> market_net::Reply {
-        let body = serde_json::to_vec(&MapUpload { install: install.into(), client: "test".into(), server: None, pieces }).unwrap();
+        let body = serde_json::to_vec(&MapUpload { install: install.into(), client: "test".into(), server: None, pieces, stretches: Vec::new() }).unwrap();
         let headers: Vec<(&str, &str)> = key.map(|k| vec![("X-Market-Key", k)]).unwrap_or_default();
         market_net::post_json(&format!("{}/api/v1/maps", url), &headers, &body, Duration::from_secs(5)).unwrap()
     }
@@ -6147,18 +7507,74 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Spans of the EXP bar go with the map values: only while they are shared, under the
+    /// character's key, each stored once; what cannot be a span of a bar stays out.
+    #[test]
+    fn the_tracker_sends_spans_of_the_exp_bar_with_the_map_values() {
+        let o = opts("worker_stretches", "k", Limits::default());
+        let db_path = o.db.clone();
+        let srv = Server::start(o).unwrap();
+        let url = format!("http://{}", srv.addr());
+        let dir = std::env::temp_dir().join(format!("grindwatch_market_worker_stretches_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cfg = crate::config::MarketConfig { server_url: url.clone(), upload_key: "k".into(), share_maps: false, ..Default::default() };
+        let mut w = market::Worker::new(cfg, None, dir.clone());
+        let now = chrono::Utc::now().timestamp();
+        // Holycashcow at 69 from pixel 200 to 210 of 421 with 13.5 M EXP of lines; one with the
+        // pixels backwards; Fiese_Hexe at 67.
+        let span = |level, from_px, to_px, lines: f64| crate::needbook::Span { level, len: 421, from_px, to_px, lines, from_t: 1000.0, to_t: 1600.0 };
+        let stretches = || {
+            vec![
+                ("Holycashcow".to_string(), mapshare::Stretch::of(&span(69, 200, 210, 13_500_000.0), 1700.0, now)),
+                ("Holycashcow".to_string(), mapshare::Stretch::of(&span(69, 210, 205, 1_000.0), 1700.0, now)),
+                ("Fiese_Hexe".to_string(), mapshare::Stretch::of(&span(67, 40, 52, 11_300_000.0), 1700.0, now)),
+            ]
+        };
+        w.command(market::Cmd::ExpStretches(stretches()));
+        assert_eq!(w.stretches_pending(), 0, "nicht geteilt: verworfen");
+        let shared = crate::config::MarketConfig { share_maps: true, map_secret: String::new(), ..w.state().lock().unwrap().cfg.clone() };
+        w.command(market::Cmd::Config(shared));
+        let secret = w.state().lock().unwrap().cfg.map_secret.clone();
+        w.command(market::Cmd::ExpStretches(stretches()));
+        assert_eq!((w.stretches_pending(), w.maps_pending()), (3, 0));
+        w.upload_maps(&url);
+        assert_eq!(w.stretches_pending(), 0, "gesendet, auch ohne Map-Stücke");
+        // The same again (the answer got lost): nothing twice.
+        w.command(market::Cmd::ExpStretches(stretches()));
+        w.upload_maps(&url);
+        let c = Connection::open(&db_path).unwrap();
+        let rows: Vec<(String, u32, u32, u32, u32, f64, i64, i64)> = c
+            .prepare("SELECT char_key, level, len, from_px, to_px, lines, from_at, to_at FROM exp_stretches ORDER BY level")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                (mapshare::char_key(&secret, "Fiese_Hexe"), 67, 421, 40, 52, 11_300_000.0, now - 700, now - 100),
+                (mapshare::char_key(&secret, "Holycashcow"), 69, 421, 200, 210, 13_500_000.0, now - 700, now - 100),
+            ]
+        );
+        srv.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The engine hands a report of an unreadable name to the market worker without an
     /// installation id; the worker fills it in and sends it with the key at its next tick.
     #[test]
     fn the_tracker_sends_a_name_report() {
         let o = opts("worker_namereport", "k", Limits::default());
         let reports = o.db.parent().unwrap().join(crate::namereport::DIR);
+        ask(&o.db, "alle");
         let srv = Server::start(o).unwrap();
         let url = format!("http://{}", srv.addr());
         let dir = std::env::temp_dir().join(format!("grindwatch_market_worker_namereport_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let cfg = crate::config::MarketConfig { server_url: url, upload_key: "k".into(), ..Default::default() };
         let mut w = market::Worker::new(cfg, None, dir.clone());
+        w.set_asked(|| true);
         let install = w.state().lock().unwrap().cfg.install_id.clone();
         let img = crate::imageops::Rgba { w: 640, h: 48, data: vec![30; 640 * 48 * 4] };
         let png = crate::imageops::png_bytes_rgba(img.w, img.h, &img.data).unwrap();
@@ -6182,6 +7598,8 @@ mod tests {
         assert!(old.diagnostics, "on unless switched off");
         let o = opts("worker_diag_off", "k", Limits::default());
         let names = o.db.parent().unwrap().join(crate::namereport::DIR);
+        // Asked by the server: only the player's switch holds them back.
+        ask(&o.db, "alle");
         let srv = Server::start(o).unwrap();
         let dir = std::env::temp_dir().join(format!("grindwatch_market_worker_diag_off_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -6192,6 +7610,7 @@ mod tests {
         picture();
         let cfg = crate::config::MarketConfig { server_url: format!("http://{}", srv.addr()), upload_key: "k".into(), ..Default::default() };
         let mut w = market::Worker::new(cfg, None, dir.clone());
+        w.set_asked(|| true);
         assert_eq!(crate::diagreport::queued(&dir).len(), 1, "on: the picture waits for the server");
         let off = crate::config::MarketConfig { diagnostics: false, ..w.state().lock().unwrap().cfg.clone() };
         w.command(market::Cmd::Config(off.clone()));
@@ -6403,7 +7822,7 @@ mod tests {
             assert_eq!((elu["item_id"].as_u64(), elu["price"].as_u64(), elu["amount"].as_u64(), elu["kind"].as_str(), elu["merchant"].as_str()), (Some(985), Some(9_000), Some(2), Some("vending"), Some("Annex")));
             assert_eq!((elu["map"].as_str(), elu["map_code"].as_str(), elu["source"].as_str()), (Some("Prontera"), Some("prontera"), Some("store")));
             let b = offers.iter().find(|o| o["item"] == "+7 Blade").unwrap();
-            assert_eq!((b["base_item"].as_str(), b["refine"].as_u64(), b["item_id"].is_null(), b["map_code"].as_str()), (Some("Blade"), Some(7), true, Some("prt_mk")));
+            assert_eq!((b["base_item"].as_str(), b["refine"].as_u64(), b["item_id"].is_null(), b["map_code"].as_str()), (Some("Blade"), Some(7), true, Some("prt_mk_g1")));
             let text = String::from_utf8_lossy(&r.body);
             assert!(!text.contains("Lesechar") && !text.contains(INSTALL) && !text.contains("reader") && !text.contains("install"), "{text}");
         }
@@ -6575,6 +7994,71 @@ mod tests {
         db.partner_sent("https://x.de/i", 3, 2, now).unwrap();
         db.partner_sent("https://x.de/i", 1, 0, now).unwrap();
         assert_eq!(db.partner_place("https://x.de/i").unwrap(), (3, 2, Some(now)), "never back");
+        drop(db);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// A change made under a conflict clause reaches the sites too. Up to 1.3.236 an
+    /// `UPDATE OR IGNORE obs` (a Shop Search hit tied to its store) turned the triggers'
+    /// `INSERT OR REPLACE` into `INSERT OR IGNORE`, the offer kept its old number and the sites
+    /// never heard of it; so did an upload that got the id of an offer removed just before. The
+    /// triggers of a database of then are made anew at the start.
+    #[test]
+    fn feed_hears_of_changes_under_a_conflict_clause() {
+        let path = temp_db("feedclause");
+        let mut db = Db::open(&path).unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let old = |id: &str| format!("INSERT OR REPLACE INTO feed (obs, seq) VALUES ({id}, (SELECT ifnull(max(seq), 0) + 1 FROM feed));");
+        db.conn
+            .execute_batch(&format!(
+                "DROP TRIGGER feed_insert; DROP TRIGGER feed_update; DROP TRIGGER feed_delete;
+                 CREATE TRIGGER feed_insert AFTER INSERT ON obs BEGIN {} END;
+                 CREATE TRIGGER feed_update AFTER UPDATE OF shop, item ON obs BEGIN {} END;
+                 CREATE TRIGGER feed_delete AFTER DELETE ON obs BEGIN {} END;",
+                old("NEW.id"),
+                old("NEW.id"),
+                old("OLD.id")
+            ))
+            .unwrap();
+        db.insert(INSTALL, &[o("Elunium", 9_000, StoreKind::Vending, 30), o("Oridecon", 13_000, StoreKind::Vending, 30)], now).unwrap();
+        db.conn.execute("UPDATE OR IGNORE obs SET shop = 'Billig' WHERE id = 1", []).unwrap();
+        assert_eq!(db.feed_waiting(2).unwrap(), 0, "the triggers of 1.3.236: not heard of");
+        drop(db);
+        let mut db = Db::open(&path).unwrap();
+        db.conn.execute("UPDATE OR IGNORE obs SET shop = 'Teuer' WHERE id = 1", []).unwrap();
+        let after = db.feed_after(2, 10).unwrap();
+        assert_eq!(after.iter().map(|c| (c.seq, c.id, c.row.as_ref().map(|r| r.shop.clone()))).collect::<Vec<_>>(), [(3, 1, Some("Teuer".to_string()))]);
+        // The highest id is given again once its offer is removed: the new offer is a change.
+        db.conn.execute("DELETE FROM obs WHERE id = 2", []).unwrap();
+        db.insert(INSTALL, &[o("Phracon", 200, StoreKind::Vending, 20)], now).unwrap();
+        let after = db.feed_after(3, 10).unwrap();
+        assert_eq!(after.iter().map(|c| (c.seq, c.id, c.row.as_ref().map(|r| r.item.clone()))).collect::<Vec<_>>(), [(5, 2, Some("Phracon".to_string()))], "the removal (4) came first");
+        assert_eq!(db.feed_after(0, 10).unwrap().len(), 2, "one row per offer");
+        drop(db);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// Once after 1.3.236 every offer goes to the sites again with a new number, the oldest first:
+    /// which of them changed unheard before (see `feed_hears_of_changes_under_a_conflict_clause`)
+    /// no log tells. A removed one was heard of and does not come again; nor does any at the next
+    /// start.
+    #[test]
+    fn feed_sends_every_offer_once_more_after_the_clause_fix() {
+        let path = temp_db("feedresend");
+        let mut db = Db::open(&path).unwrap();
+        let now = chrono::Utc::now().timestamp();
+        db.insert(INSTALL, &[o("Elunium", 9_000, StoreKind::Vending, 30), o("Oridecon", 13_000, StoreKind::Vending, 30), o("Phracon", 200, StoreKind::Vending, 30)], now).unwrap();
+        db.conn.execute("DELETE FROM obs WHERE id = 2", []).unwrap();
+        db.partner_sent("https://x.de/i", 4, 3, now).unwrap();
+        db.conn.execute_batch("PRAGMA user_version = 8;").unwrap();
+        drop(db);
+        let db = Db::open(&path).unwrap();
+        let again = db.feed_after(4, 10).unwrap();
+        assert_eq!(again.iter().map(|c| (c.seq, c.id, c.row.as_ref().map(|r| r.item.clone()))).collect::<Vec<_>>(), [(5, 1, Some("Elunium".to_string())), (7, 3, Some("Phracon".to_string()))]);
+        assert_eq!(db.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 10);
+        drop(db);
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.feed_waiting(7).unwrap(), 0, "once");
         drop(db);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
