@@ -371,7 +371,7 @@ impl Grabber {
                         self.from_screen.remove(&id);
                         return img;
                     }
-                    Err(_) => {}
+                    Err(e) => self.note_screen(id, &e),
                 }
             }
             let g = self.wins.iter().find(|g| g.hwnd == id)?;
@@ -442,6 +442,22 @@ impl Grabber {
         self.from_screen.insert(id);
         self.screen_ever.insert(id);
     }
+
+    /// Notes in `debug/aufnahme-bremse.txt` why window `id` is read from the visible screen
+    /// instead of its capture, the first time it is (per reader and run). Every such read is a
+    /// copy of the screen through GDI, which the game clients draw their text through; whether a
+    /// PC ever comes to it was not written down anywhere up to 1.3.293.
+    #[cfg(windows)]
+    fn note_screen(&self, id: isize, why: &str) {
+        if self.screen_ever.contains(&id) {
+            return;
+        }
+        let text = format!("Fenster {id:#x} wird vom Bildschirm gelesen statt über die Fensteraufnahme: {why}");
+        grindwatch::writer::later("aufnahme-bremse.txt", move || {
+            let log = grindwatch::config::data_dir().join("debug").join("aufnahme-bremse.txt");
+            grindwatch::update::note(Some(&log), &text);
+        });
+    }
 }
 
 impl Grabber {
@@ -495,7 +511,8 @@ impl Grabber {
                         self.from_screen.remove(&id);
                         return r.map(|(copy, w, h)| f(Pixels::packed(&copy, w, h, true)));
                     }
-                    Err(_) => {
+                    Err(e) => {
+                        self.note_screen(id, &e);
                         self.mark_screen(id);
                         let img = grindwatch::win::capture::capture(g.x + x, g.y + y, w.min(g.w), h.min(g.h)).ok()?;
                         return Some(f(Pixels::packed(&img.data, img.w, img.h, false)));

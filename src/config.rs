@@ -989,14 +989,20 @@ pub fn save_market(path: &Path, market: &MarketConfig) -> Result<(), String> {
 /// Writes a JSON file of the tracker through a temporary file, so a crash or a full disk never
 /// leaves half a file behind.
 pub fn save_json<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
+    let s = serde_json::to_string_pretty(value).map_err(std::io::Error::other)?;
+    write_replace(path, &s)
+}
+
+/// Writes `text` to `path` through a temporary file beside it (see `save_json`): the half that
+/// touches the disk, for the writer thread (`crate::writer`) where the text was made elsewhere.
+pub fn write_replace(path: &Path, text: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let s = serde_json::to_string_pretty(value).map_err(std::io::Error::other)?;
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, s)?;
+    std::fs::write(&tmp, text)?;
     std::fs::rename(&tmp, path)
 }
 
