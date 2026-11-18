@@ -2022,6 +2022,8 @@ impl Worker {
                 let all = std::mem::take(&mut self.logs_now);
                 let (data, install, key, done) = (self.data_dir.clone(), self.cfg.install_id.clone(), self.key(), self.log_report_done.clone());
                 let _ = std::thread::Builder::new().name("protokolle".into()).spawn(move || {
+                    // The logs read, packed and sent: below the game clients (`throttle`).
+                    let _below = crate::throttle::background();
                     let ok = crate::logreport::send(&data, &url, &install, &key, all);
                     *done.lock().unwrap_or_else(|e| e.into_inner()) = Some(ok);
                 });
@@ -2033,6 +2035,7 @@ impl Worker {
                 let (data, install, key, busy) = (self.data_dir.clone(), self.cfg.install_id.clone(), self.key(), self.diag_busy.clone());
                 busy.store(true, std::sync::atomic::Ordering::SeqCst);
                 let _ = std::thread::Builder::new().name("diagnose".into()).spawn(move || {
+                    let _below = crate::throttle::background();
                     crate::diagreport::send(&data, &url, &install, &key);
                     busy.store(false, std::sync::atomic::Ordering::SeqCst);
                 });
@@ -2572,7 +2575,11 @@ pub fn start(cfg: MarketConfig, config_path: PathBuf, data_dir: PathBuf) {
     // take a while and must not hold up the prices, nor fill their channel.
     let (recs, recs_rx) = sync_channel(64);
     let target = worker.rec_target.clone();
-    let _ = std::thread::Builder::new().name("markt-aufnahmen".into()).spawn(move || recordings_loop(recs_rx, target));
+    let _ = std::thread::Builder::new().name("markt-aufnahmen".into()).spawn(move || {
+        // Pictures packed and sent for the diagnosis: below the game clients (`throttle`).
+        let _below = crate::throttle::background();
+        recordings_loop(recs_rx, target)
+    });
     let _ = std::thread::Builder::new().name("markt-adresse".into()).spawn(move || loop {
         if let Ok(r) = market_net::get(DEFAULT_SERVER_FILE, &[], TIMEOUT) {
             if let Some(url) = (r.status == 200).then(|| parse_default_server(&r.body)).flatten() {

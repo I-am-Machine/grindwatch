@@ -164,14 +164,12 @@ impl Reporter {
             _ => String::new(),
         };
         let path = data_dir().join("debug").join("perf.csv");
-        let mut out = String::new();
-        if !path.exists() {
-            out.push_str("Uhrzeit;Tracker CPU % (ganzer PC);PC CPU %");
-            for (_, name) in STAGES {
-                out.push_str(&format!(";{} ms/s;{} Anzahl", name, name));
-            }
-            out.push_str("\r\n");
+        let mut head = String::from("Uhrzeit;Tracker CPU % (ganzer PC);PC CPU %");
+        for (_, name) in STAGES {
+            head.push_str(&format!(";{} ms/s;{} Anzahl", name, name));
         }
+        head.push_str("\r\n");
+        let mut out = String::new();
         out.push_str(&format!("{};{};{}", chrono::Local::now().format("%H:%M:%S"), own, pc).replace('.', ","));
         for (st, _) in STAGES {
             let ns = NANOS[st as usize].swap(0, Ordering::Relaxed);
@@ -179,11 +177,19 @@ impl Reporter {
             out.push_str(&format!(";{};{}", format!("{:.1}", ns as f64 / 1e6 / secs).replace('.', ","), n));
         }
         out.push_str("\r\n");
-        let _ = std::fs::create_dir_all(path.parent().unwrap());
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-            use std::io::Write;
-            let _ = f.write_all(out.as_bytes());
-        }
+        // Written by the writer thread (`grindwatch::writer`), a new file with its header first:
+        // the line of a minute must not keep the reading waiting for the disk.
+        grindwatch::writer::later("perf.csv", move || {
+            let _ = std::fs::create_dir_all(path.parent().unwrap());
+            let new = !path.exists();
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+                use std::io::Write;
+                if new {
+                    let _ = f.write_all(head.as_bytes());
+                }
+                let _ = f.write_all(out.as_bytes());
+            }
+        });
         *self = Reporter { since: Instant::now(), cpu0: cpu1, sys0: sys1 };
     }
 }

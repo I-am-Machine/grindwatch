@@ -3732,6 +3732,29 @@ const WORLD_PORTRAIT_MIN: f32 = 0.6;
 /// Seconds between two looks for a front view in the game world (per client).
 const WORLD_PORTRAIT_EVERY: f64 = 30.0;
 
+/// Hands a file of the tracker's records to the writer thread (`grindwatch::writer`): its text is
+/// made here, the writing waits its turn there. Up to 1.3.293 the reading wrote each of them
+/// itself, up to a dozen at once every minute, and stood whenever the disk did.
+fn save_later<T: serde::Serialize>(path: PathBuf, value: &T) {
+    let Ok(text) = serde_json::to_string_pretty(value) else { return };
+    let what = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    grindwatch::writer::later(&what, move || {
+        let _ = grindwatch::config::write_replace(&path, &text);
+    });
+}
+
+/// Appends `line` to the debug log `file` in `debug/`, on the writer thread.
+fn debug_line_later(file: &'static str, line: String) {
+    grindwatch::writer::later(file, move || {
+        use std::io::Write;
+        let dir = data_dir().join("debug");
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join(file)) {
+            let _ = f.write_all(line.as_bytes());
+        }
+    });
+}
+
 fn weight_log_path() -> PathBuf {
     data_dir().join("gewicht-maps.json")
 }
@@ -3787,7 +3810,6 @@ const FORECAST_HEADER: &str = "Datum;Uhrzeit;Charakter;Was;Gerechnet (min);Angez
 /// really took, when the event came, and what the forecast rested on.
 fn log_forecast(r: &grindwatch::prognose::Resolved) {
     let path = data_dir().join("prognose-protokoll.csv");
-    grindwatch::csvlog::upgrade_header(&path, FORECAST_HEADER);
     let de = |v: f64| format!("{:.1}", v).replace('.', ",");
     let noted = chrono::DateTime::from_timestamp(r.noted_at, 0).map(|t| t.with_timezone(&chrono::Local));
     let line = format!(
@@ -3803,7 +3825,10 @@ fn log_forecast(r: &grindwatch::prognose::Resolved) {
         chrono::Local::now().format("%H:%M:%S"),
         r.basis.replace(';', ",")
     );
-    let _ = grindwatch::csvlog::append(&path, FORECAST_HEADER, &line);
+    grindwatch::writer::later("prognose-protokoll.csv", move || {
+        grindwatch::csvlog::upgrade_header(&path, FORECAST_HEADER);
+        let _ = grindwatch::csvlog::append(&path, FORECAST_HEADER, &line);
+    });
 }
 
 fn map_book_path() -> PathBuf {
@@ -3970,7 +3995,7 @@ fn log_pickup(now: chrono::DateTime<chrono::Local>, name: &str, map: &str, item:
         amount,
         zeny.map_or(String::new(), |z| z.to_string())
     );
-    let _ = grindwatch::csvlog::append(&data_dir().join("loot-protokoll.csv"), "Datum;Uhrzeit;Charakter;Map;Item;Menge;NPC-Wert (Zeny)\r\n", &line);
+    grindwatch::csvlog::append_later("loot-protokoll.csv", &data_dir().join("loot-protokoll.csv"), "Datum;Uhrzeit;Charakter;Map;Item;Menge;NPC-Wert (Zeny)\r\n", line);
 }
 
 /// The logs per map that what waited while the map was in doubt (`MapDoubt`) goes into.
@@ -4032,7 +4057,7 @@ fn log_weight(name: &str, map: Option<&str>, autohunt: Option<AutoHunt>, cur: u3
         max,
         format!("{:.1}", cur as f64 * 100.0 / max.max(1) as f64).replace('.', ",")
     );
-    let _ = grindwatch::csvlog::append(&data_dir().join("gewicht-protokoll.csv"), "Datum;Uhrzeit;Charakter;Map;Autohunt;Gewicht;Maximum;Prozent\r\n", &line);
+    grindwatch::csvlog::append_later("gewicht-protokoll.csv", &data_dir().join("gewicht-protokoll.csv"), "Datum;Uhrzeit;Charakter;Map;Autohunt;Gewicht;Maximum;Prozent\r\n", line);
 }
 
 fn incident_log_path() -> PathBuf {
@@ -4154,13 +4179,7 @@ impl IncidentRows {
 /// One line in `debug/tod-protokoll.txt`: HP 0 read and alive again, and incidents dropped
 /// while held. What a missed or wrong death message was based on, without guessing.
 fn death_note(name: &str, text: &str) {
-    use std::io::Write;
-    let dir = data_dir().join("debug");
-    let _ = std::fs::create_dir_all(&dir);
-    let line = format!("{}  {}  {}\r\n", chrono::Local::now().format("%d.%m. %H:%M:%S"), name, text);
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("tod-protokoll.txt")) {
-        let _ = f.write_all(line.as_bytes());
-    }
+    debug_line_later("tod-protokoll.txt", format!("{}  {}  {}\r\n", chrono::Local::now().format("%d.%m. %H:%M:%S"), name, text));
 }
 
 /// A death in `debug/tod-protokoll.txt`: how it came about as told, and the lines of the
@@ -4179,13 +4198,7 @@ fn death_evidence(name: &str, cause: Option<&str>, chats: &ChatWins) {
 /// character's SP or heal potions by itself, and why. What a missing or wrong pots cell rested
 /// on, readable afterwards (on 16.10.2026 I-Farm-Everything's Cheese left the SP-Pots unseen).
 fn pots_note(name: &str, text: &str) {
-    use std::io::Write;
-    let dir = data_dir().join("debug");
-    let _ = std::fs::create_dir_all(&dir);
-    let line = format!("{}  {}  {}\r\n", chrono::Local::now().format("%d.%m. %H:%M:%S"), name, text);
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("pots-protokoll.txt")) {
-        let _ = f.write_all(line.as_bytes());
-    }
+    debug_line_later("pots-protokoll.txt", format!("{}  {}  {}\r\n", chrono::Local::now().format("%d.%m. %H:%M:%S"), name, text));
 }
 
 /// An item for the pots protocol: its name by the client's data, else the start of its icon's
@@ -4851,14 +4864,22 @@ impl Engine {
         let mut next_weight_save = 60.0;
         let mut next_ocr_try = 30.0;
         let mut perf_report = perf::Reporter::new();
+        // Where the reading stands, should it stand (`debug/stillstand.txt`, `grindwatch::stall`);
+        // not in a test run on pictures.
+        if !crate::grabber::pictures() {
+            grindwatch::stall::watch(data_dir().join("debug").join("stillstand.txt"));
+        }
         while !stop.load(Ordering::Relaxed) {
             let tick = Instant::now();
             perf::tick_started();
+            grindwatch::stall::tick();
             let now = self.now();
             if now >= next_enum {
+                grindwatch::stall::step("Fensterliste");
                 self.enumerate();
                 next_enum = now + 2.0;
             }
+            grindwatch::stall::step("Befehle des Fensters");
             // "Alle Daten löschen": everything this PC recorded (Zeny, every map, weight, the own
             // map values, the kill totals of every character). The market's data on the server
             // stays; it is not the player's.
@@ -4878,34 +4899,34 @@ impl Engine {
                 self.kills_total.clear();
                 self.kills_total_dirty = false;
                 self.stays.reset_all();
-                let _ = self.stays.save(&stays_path());
+                save_later(stays_path(), &self.stays);
                 self.stays.dirty = false;
                 for c in self.clients.values_mut() {
                     c.reset_kill_totals();
                     c.restart_kills();
                 }
-                let _ = self.loot_log.save(&loot_log_path());
-                let _ = self.weight_log.save(&weight_log_path());
-                let _ = self.own_maps.save(&own_maps_path());
-                let _ = self.usage.save(&usage_path());
-                let _ = self.forecasts.save(&forecasts_path());
+                save_later(loot_log_path(), &self.loot_log);
+                save_later(weight_log_path(), &self.weight_log);
+                save_later(own_maps_path(), &self.own_maps);
+                save_later(usage_path(), &self.usage);
+                save_later(forecasts_path(), &self.forecasts);
                 self.forecasts.dirty = false;
-                let _ = self.level_runs.save(&level_runs_path());
+                save_later(level_runs_path(), &self.level_runs);
                 self.level_runs.dirty = false;
-                let _ = self.pace.save(&pace_path());
+                save_later(pace_path(), &self.pace);
                 self.pace.dirty = false;
-                let _ = self.needs.save(&needs_path());
+                save_later(needs_path(), &self.needs);
                 self.needs.dirty = false;
-                let _ = grindwatch::config::save_json(&kills_path(), &self.kills_total);
+                save_later(kills_path(), &self.kills_total);
             }
             let reset_map = self.shared.lock().unwrap().reset_map.take();
             if let Some(map) = reset_map {
                 self.loot_log.reset_map(&map);
                 self.weight_log.reset_map(&map);
                 self.own_maps.reset_map(&map);
-                let _ = self.loot_log.save(&loot_log_path());
-                let _ = self.weight_log.save(&weight_log_path());
-                let _ = self.own_maps.save(&own_maps_path());
+                save_later(loot_log_path(), &self.loot_log);
+                save_later(weight_log_path(), &self.weight_log);
+                save_later(own_maps_path(), &self.own_maps);
             }
             if let Some(id) = self.shared.lock().unwrap().reset.take() {
                 if let Some(c) = self.clients.get_mut(&id) {
@@ -4921,10 +4942,14 @@ impl Engine {
                     c.restart_kills();
                 }
             }
+            grindwatch::stall::step("Markt im vorderen Fenster");
             self.market_front(now);
+            grindwatch::stall::step("Vollbild");
             self.full_scan(now);
+            grindwatch::stall::step("Spieler und Kill-Takt");
             self.note_player(now);
             self.kill_calm();
+            grindwatch::stall::step("Markt im vorderen Fenster");
             self.market_front(self.now());
             self.ocr_left = OCR_PER_TICK;
             self.ui_searches_left = UI_SEARCHES_PER_TICK;
@@ -4934,10 +4959,13 @@ impl Engine {
                 let k = (now / TICK.as_secs_f64()) as usize % ids.len();
                 ids.rotate_left(k);
             }
+            grindwatch::stall::step("EXP-Teilen");
             self.update_sharing(now);
             for id in ids {
+                grindwatch::stall::step("Client lesen");
                 self.update_client(id, now);
             }
+            grindwatch::stall::step("Fensternamen und wartende Marktzeilen");
             self.save_window_names(now);
             self.save_held(false);
             self.watch_fps(now);
@@ -4949,63 +4977,71 @@ impl Engine {
             }
             if now >= next_dump {
                 next_dump = now + 3.0;
+                grindwatch::stall::step("Schalterdateien prüfen");
                 self.debug_dump();
                 self.debug_burst_start(now);
                 self.debug_killprobe_start();
             }
             self.debug_burst(now);
+            grindwatch::stall::step("Daten für den Schreiber vorbereiten");
             if (self.weight_log_dirty || self.loot_log_dirty || self.kills_total_dirty || self.stays.dirty || self.map_book_dirty || self.own_maps_dirty || self.usage_dirty || self.forecasts.dirty || self.level_runs.dirty || self.pace.dirty || self.needs.dirty || self.classes_dirty) && now >= next_weight_save {
                 next_weight_save = now + 60.0;
                 if std::mem::take(&mut self.classes_dirty) {
-                    let _ = grindwatch::config::save_json(&classes_path(), &self.map_values.classes);
+                    save_later(classes_path(), &self.map_values.classes);
                 }
                 if std::mem::take(&mut self.own_maps_dirty) {
-                    let _ = self.own_maps.save(&own_maps_path());
+                    save_later(own_maps_path(), &self.own_maps);
                 }
                 if std::mem::take(&mut self.map_book_dirty) {
-                    let _ = grindwatch::config::save_json(&map_book_path(), &self.map_book);
+                    save_later(map_book_path(), &self.map_book);
                 }
                 if std::mem::take(&mut self.weight_log_dirty) {
-                    let _ = self.weight_log.save(&weight_log_path());
+                    save_later(weight_log_path(), &self.weight_log);
                 }
                 if std::mem::take(&mut self.usage_dirty) {
-                    let _ = self.usage.save(&usage_path());
+                    save_later(usage_path(), &self.usage);
                 }
                 if std::mem::take(&mut self.forecasts.dirty) {
-                    let _ = self.forecasts.save(&forecasts_path());
+                    save_later(forecasts_path(), &self.forecasts);
                 }
                 if std::mem::take(&mut self.level_runs.dirty) {
-                    let _ = self.level_runs.save(&level_runs_path());
+                    save_later(level_runs_path(), &self.level_runs);
                 }
                 if std::mem::take(&mut self.pace.dirty) {
-                    let _ = self.pace.save(&pace_path());
+                    save_later(pace_path(), &self.pace);
                 }
                 if std::mem::take(&mut self.needs.dirty) {
-                    let _ = self.needs.save(&needs_path());
+                    save_later(needs_path(), &self.needs);
                     // Levels the table lacks, as learnt so far.
                     self.table = self.needs.complete(&self.cfg.base_exp_table);
                 }
                 self.apply_loot_corrections();
                 if std::mem::take(&mut self.loot_log_dirty) {
-                    let _ = self.loot_log.save(&loot_log_path());
+                    save_later(loot_log_path(), &self.loot_log);
                 }
                 if std::mem::take(&mut self.kills_total_dirty) {
-                    let _ = grindwatch::config::save_json(&kills_path(), &self.kills_total);
+                    save_later(kills_path(), &self.kills_total);
                 }
                 if std::mem::take(&mut self.stays.dirty) {
-                    let _ = self.stays.save(&stays_path());
+                    save_later(stays_path(), &self.stays);
                 }
             }
+            grindwatch::stall::step("Map-Werte");
             self.drop_removed_names(now);
             self.map_values.close(chrono::Utc::now().timestamp(), false);
             self.hand_on_pieces();
+            grindwatch::stall::step("Anzeige füllen");
             self.publish(now);
+            grindwatch::stall::step("Lagerplan");
             self.plan_storage(now);
+            grindwatch::stall::step("Leistungszeile");
             perf_report.tick();
+            grindwatch::stall::step("Fenster wecken");
             repaint();
             if self.ocr.is_none() && now >= next_ocr_try {
                 // A language added in the Windows settings meanwhile brings its OCR.
                 next_ocr_try = now + 30.0;
+                grindwatch::stall::step("Texterkennung anlegen");
                 match platform::make_ocr(&self.cfg.ocr.language) {
                     Ok(o) => (self.ocr, self.ocr_error) = (Some(o), None),
                     Err(e) => self.ocr_error = Some(e),
@@ -5018,14 +5054,20 @@ impl Engine {
                 if left.is_zero() {
                     break;
                 }
+                grindwatch::stall::step("Pause bis zum nächsten Takt");
                 std::thread::sleep(left.min(Duration::from_millis(50)));
                 if tick.elapsed() < TICK {
                     let now = self.now();
+                    grindwatch::stall::step("Markt im vorderen Fenster");
                     self.note_player(now);
                     self.market_front(now);
                 }
             }
         }
+        grindwatch::stall::done();
+        // What the writer thread still has is written first (20 s at most); the saves below are
+        // then written here, in their order.
+        grindwatch::writer::finish(Duration::from_secs(20));
         // The open pieces of map values: into the own maps, and to the market thread, which saves
         // them for the next start.
         self.map_values.close(chrono::Utc::now().timestamp(), true);
@@ -5179,6 +5221,7 @@ impl Engine {
     }
 
     fn grab(&mut self, id: isize, x: i32, y: i32, w: u32, h: u32) -> Option<Rgba> {
+        let _at = grindwatch::stall::enter("Bild holen");
         perf::timed(Stage::Grabs, || self.grabber.grab(id, x, y, w, h))
     }
 
@@ -5366,6 +5409,7 @@ impl Engine {
 
     fn ocr_lines(&mut self, img: &Rgba, scale: u32, dark_text: Option<bool>) -> Option<Vec<TextLine>> {
         let o = self.ocr.as_mut()?;
+        let _at = grindwatch::stall::enter("Texterkennung");
         let (g, f) = prepare_for_ocr_ex(img, scale, true, o.max_dim, dark_text);
         o.engine.recognize_lines(&g).ok().map(|v| to_native(v, f))
     }
@@ -6067,11 +6111,7 @@ impl Engine {
             let what = if step == LobbyStep::Entered { format!("aus dem Spiel ({})", c.lobby_kind.label()) } else { "zurück im Spiel".to_string() };
             let line = format!("{}  {}  {}
 ", chrono::Local::now().format("%d.%m. %H:%M:%S"), c.name.as_deref().unwrap_or("?"), what);
-            let path = data_dir().join("debug").join("lobby-protokoll.txt");
-            use std::io::Write;
-            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-                let _ = f.write_all(line.as_bytes());
-            }
+            debug_line_later("lobby-protokoll.txt", line);
         }
         if let Some((kind, _)) = &mut c.lobby {
             *kind = c.lobby_kind;
@@ -6643,14 +6683,18 @@ impl Engine {
             if take == Some(false) {
                 c.portrait_cand = None;
             } else if take == Some(true) {
-                let p = portrait_path(&c.portrait_key);
-                let _ = std::fs::create_dir_all(p.parent().unwrap());
-                let _ = save_png_rgba(&p, &img);
+                // Packed and written by the writer thread, the picture from the game world removed
+                // after it, in this order.
+                let (p, world, pic) = (portrait_path(&c.portrait_key), world_portrait_path(&c.portrait_key), img.clone());
+                grindwatch::writer::later("Porträt", move || {
+                    let _ = std::fs::create_dir_all(p.parent().unwrap());
+                    let _ = save_png_rgba(&p, &pic);
+                    let _ = std::fs::remove_file(world);
+                });
                 self.avatar_ver += 1;
                 c.avatar = Some((self.avatar_ver, img, fp));
                 c.avatar_world = None;
                 c.portrait_cand = None;
-                let _ = std::fs::remove_file(world_portrait_path(&c.portrait_key));
             }
         }
         // Without the equipment window, the character is cut out of the game world above its own
@@ -6663,9 +6707,11 @@ impl Engine {
             if let Some((img, score)) = portrait::world_portrait(&frame) {
                 let better = c.avatar_world.map_or(true, |cur| score > cur + 0.1);
                 if score >= WORLD_PORTRAIT_MIN && better {
-                    let p = world_portrait_path(&c.portrait_key);
-                    let _ = std::fs::create_dir_all(p.parent().unwrap());
-                    let _ = save_png_rgba(&p, &img);
+                    let (p, pic) = (world_portrait_path(&c.portrait_key), img.clone());
+                    grindwatch::writer::later("Porträt", move || {
+                        let _ = std::fs::create_dir_all(p.parent().unwrap());
+                        let _ = save_png_rgba(&p, &pic);
+                    });
                     self.avatar_ver += 1;
                     let fp = img.fingerprint();
                     c.avatar = Some((self.avatar_ver, Arc::new(img), fp));
@@ -6721,10 +6767,7 @@ impl Engine {
             }
         }
         if !text.is_empty() {
-            use std::io::Write;
-            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(data_dir().join("debug").join("markt-protokoll.txt")) {
-                let _ = f.write_all(text.as_bytes());
-            }
+            debug_line_later("markt-protokoll.txt", text);
         }
     }
 
@@ -6753,7 +6796,11 @@ impl Engine {
             })
             .collect();
         all.extend(self.held_saved.iter().cloned());
-        let _ = grindwatch::market::save_held(&data_dir().join(grindwatch::market::HELD_FILE), &all);
+        // By the writer thread like the other records; closing (`force`), the writer is closed
+        // already and this is written here and now.
+        grindwatch::writer::later(grindwatch::market::HELD_FILE, move || {
+            let _ = grindwatch::market::save_held(&data_dir().join(grindwatch::market::HELD_FILE), &all);
+        });
     }
 
     /// Prices in player stores (see `grindwatch::market_ocr`): the light windows of the picture
@@ -7560,7 +7607,9 @@ impl Engine {
                 out.push(e.clone());
             }
         }
-        let _ = windownames::save(&data_dir().join(windownames::FILE), &out);
+        grindwatch::writer::later(windownames::FILE, move || {
+            let _ = windownames::save(&data_dir().join(windownames::FILE), &out);
+        });
     }
 
     /// Gives a window without a name after a restart the name it showed before, when it still is
@@ -7741,16 +7790,18 @@ impl Engine {
         if report {
             self.name_report(id, now);
         }
-        let dir = data_dir().join("debug");
-        let path = dir.join(NAME_LOG);
-        if std::fs::metadata(&path).is_ok_and(|m| m.len() > NAME_LOG_MAX) {
-            let _ = std::fs::rename(&path, dir.join(NAME_LOG.replace(".txt", ".alt.txt")));
-        }
-        let _ = std::fs::create_dir_all(&dir);
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-            use std::io::Write;
-            let _ = f.write_all(line.as_bytes());
-        }
+        grindwatch::writer::later(NAME_LOG, move || {
+            let dir = data_dir().join("debug");
+            let path = dir.join(NAME_LOG);
+            if std::fs::metadata(&path).is_ok_and(|m| m.len() > NAME_LOG_MAX) {
+                let _ = std::fs::rename(&path, dir.join(NAME_LOG.replace(".txt", ".alt.txt")));
+            }
+            let _ = std::fs::create_dir_all(&dir);
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+                use std::io::Write;
+                let _ = f.write_all(line.as_bytes());
+            }
+        });
     }
 
     /// Keeps the picture of a read that found no name and what OCR made of it
@@ -8068,7 +8119,7 @@ impl Engine {
         let unix = chrono::Utc::now().timestamp();
         if let Some(done) = self.level_runs.feed(&name, header_level, now, unix, &counted, table) {
             let _ = grindwatch::levelrun::append_csv(&levelup_log_path(), &name, &done);
-            let _ = self.level_runs.save(&level_runs_path());
+            save_later(level_runs_path(), &self.level_runs);
         }
         // The battle log against the table, per bar pixel (see `grindwatch::needbook`).
         if let Some((lv, lines, frac)) = counted.stretch {

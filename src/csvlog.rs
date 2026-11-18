@@ -30,6 +30,16 @@ pub fn append(path: &Path, header: &str, lines: &str) -> std::io::Result<()> {
     std::fs::OpenOptions::new().create(true).append(true).open(path)?.write_all(out.as_bytes())
 }
 
+/// Like [`append`], written by the writer thread (`crate::writer`): for the lines the reading
+/// writes while it reads (a line of the loot protocol for every pickup). The lines of a protocol
+/// keep their order; `what` names the file where the writer stands.
+pub fn append_later(what: &str, path: &Path, header: &'static str, lines: String) {
+    let path = path.to_path_buf();
+    crate::writer::later(what, move || {
+        let _ = append(&path, header, &lines);
+    });
+}
+
 /// Replaces the last line of the protocol at `path` that reads `old` with `new` (both without
 /// their line end), through a file beside it, so a crash midway leaves the old one whole. All
 /// other bytes stay as they are. Without such a line (the file was moved away, or the line never
