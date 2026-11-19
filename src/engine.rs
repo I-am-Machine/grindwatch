@@ -68,6 +68,14 @@ const DIM_SKIP_SECS: f64 = 3.0;
 /// How often a client whose autohunt toggles are neither beside the minimap nor where they were
 /// found before is searched for them in the whole picture while the rest of its HUD shows.
 const TOGGLES_SEARCH_EVERY: f64 = 20.0;
+/// How long one look at the waiting pictures of the game window in front may take
+/// (`Engine::market_front`); one picture is always read. Up to 1.3.293 every waiting picture was
+/// read in one go: with stores open up to 30 of them (`frontfeed::QUEUE`), about a second each,
+/// and for half a minute nothing else was read. On 19.11.2026, 16:45 to 16:48, four ticks took 33
+/// to 36 s each (`debug/stillstand.txt`), the battle logs of all characters were read about half
+/// as often as usual (39 and 42 reads a minute instead of 67 to 83 before), and EXP lines
+/// scrolled out of them unread.
+const MARKET_FRONT_BUDGET: Duration = Duration::from_millis(300);
 /// How often the game window in front is looked at for stores (see `Engine::market_front`).
 const MARKET_FRONT_GAP: f64 = 1.5;
 /// ... and while a store is open in it: five times a second, between the ticks too. An item
@@ -5750,19 +5758,26 @@ impl Engine {
         // Ten pictures a second only at a store or in the Shop Search, and for a while after one
         // closed (walking the market, the next store opens a moment later).
         let fast = target.is_some_and(|id| self.shops.get(&id).is_some_and(|w| w.at_store()) || self.clients.get(&id).is_some_and(|c| now - c.market_store_at <= MARKET_TOUR_SECS));
-        let (shots, dropped) = {
+        let dropped = {
             let mut f = self.front.lock().unwrap();
             f.target = target;
             f.fast = fast;
-            (std::mem::take(&mut f.frames), std::mem::take(&mut f.dropped))
+            std::mem::take(&mut f.dropped)
         };
+        // The pictures waiting, oldest first, one at least and then for `MARKET_FRONT_BUDGET` at
+        // most; the rest stay in the queue for the next look, in their order.
+        let began = Instant::now();
         let mut read = Vec::new();
-        for shot in shots {
+        loop {
+            let Some(shot) = self.front.lock().unwrap().frames.pop_front() else { break };
             let t = shot.taken.saturating_duration_since(self.t0).as_secs_f64();
             let _client = perf::client(shot.id);
             let dur = self.market_scan(shot.id, &shot.frame, t);
             perf::add(Stage::OcrMap, dur);
             read.push(shot.id);
+            if began.elapsed() >= MARKET_FRONT_BUDGET {
+                break;
+            }
         }
         for id in &read {
             if let Some(c) = self.clients.get_mut(id) {
@@ -7284,6 +7299,42 @@ impl Engine {
         // its own, so a real name hidden for a moment never becomes one.
         let blank = matches!(pixel, Some(Some(None))) && read.as_ref().is_some_and(|b| grindwatch::basicinfo::blank_name(&px, b.short));
         let may_stand_in = self.clients.get(&id).is_some_and(|c| c.name.as_deref().is_none_or(names::is_stand_in) || c.confirm);
+        // The level from the pixels too where they show its label (the full window): OCR reads
+        // "Base Lv. 64" as "Base 14/.64" now and then. Only where they do not, OCR's level. In
+        // the short window OCR read "Lv.70" as "Lv.7Cl" (level 7 on four PCs from 12.11.2026):
+        // its level row from the pixels where it reads, else OCR's.
+        let level_px = match &read {
+            Some(b) if b.short => grindwatch::basicinfo::pixel_short_level(&px).filter(|l| l.is_some()),
+            Some(_) => grindwatch::basicinfo::pixel_level(&px),
+            None => None,
+        };
+        // A character window whose left edge another window of the game covers. On 19.11.2026
+        // the hotkey bar lay over the first letter of Mafioso's: the pixels did not show the
+        // window, OCR read ")fioso", and from 20:57 on the character had no name for hours while
+        // it hunted in an EXP share, nothing of it counted. Where the pixels show the level and
+        // the read shows the end of a name (`names::covered_start`), a client waiting for its
+        // name keeps the one it carried into the loading screen, at the same level; else, and on
+        // a client without a name (after a restart of the tracker), it is the one confirmed name
+        // of this player whose run stands at that level and ends so, if there is only one. Never
+        // a new name, and never on a client whose name is settled.
+        let covered: Option<String> = match (&read, &pixel, level_px) {
+            (Some(b), Some(None), Some(Some(level))) => {
+                let own = self.clients.get(&id).filter(|c| c.confirm && c.level == Some(level)).and_then(|c| c.name.clone()).filter(|n| names::covered_start(&b.name, n));
+                let open = self.clients.get(&id).is_some_and(|c| c.confirm || c.name.is_none());
+                own.or_else(|| {
+                    if !open {
+                        return None;
+                    }
+                    let book = self.shared.lock().unwrap().names.names.clone();
+                    let mut fits = book.into_iter().filter(|n| names::covered_start(&b.name, n) && self.level_runs.runs.get(n).is_some_and(|r| r.level == level));
+                    match (fits.next(), fits.next()) {
+                        (Some(n), None) => Some(n),
+                        _ => None,
+                    }
+                })
+            }
+            _ => None,
+        };
         let named: Option<(String, bool)> = match (&read, &pixel) {
             (Some(_), Some(Some(Some(n)))) if names::plausible_exact(n) => Some((n.clone(), true)),
             (Some(_), Some(Some(None))) if blank && may_stand_in => match class_px {
@@ -7292,6 +7343,7 @@ impl Engine {
             },
             // OCR's first row under the title is the class when the name row was lost: no name.
             (Some(b), Some(None)) if names::plausible(&b.name) && !grindwatch::classes::is_class_read(&b.name) => Some((b.name.clone(), false)),
+            (Some(_), Some(None)) if covered.is_some() => covered.clone().map(|name| (name, false)),
             _ => None,
         };
         let pixel_text = match &pixel {
@@ -7301,14 +7353,9 @@ impl Engine {
             Some(None) => "Fenster in den Pixeln nicht gefunden".to_string(),
             None => "-".to_string(),
         };
-        // The level from the pixels too where they show its label (the full window): OCR reads
-        // "Base Lv. 64" as "Base 14/.64" now and then. Only where they do not, OCR's level. In
-        // the short window OCR read "Lv.70" as "Lv.7Cl" (level 7 on four PCs from 12.11.2026):
-        // its level row from the pixels where it reads, else OCR's.
-        let level_px = match &read {
-            Some(b) if b.short => grindwatch::basicinfo::pixel_short_level(&px).filter(|l| l.is_some()),
-            Some(_) => grindwatch::basicinfo::pixel_level(&px),
-            None => None,
+        let pixel_text = match &covered {
+            Some(n) if matches!(named, Some((_, false))) && named.as_ref().is_some_and(|(taken, _)| taken == n) => format!("{pixel_text}; Anfang des Namens verdeckt, der Rest passt zu „{n}“ auf derselben Stufe"),
+            _ => pixel_text,
         };
         let level_from = match level_px {
             Some(Some(_)) => " (aus den Pixeln)",

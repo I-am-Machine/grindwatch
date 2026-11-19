@@ -356,6 +356,22 @@ pub fn plausible_exact(name: &str) -> bool {
         && name.chars().all(crate::uifont::name_char)
 }
 
+/// Whether `read`, OCR's read of a name row whose beginning another window of the game covers,
+/// still shows `kept`, the name the client carried before: with up to two characters dropped in
+/// front of the read (a letter cut in half reads as anything, ")fioso" for "afioso"), the rest
+/// is the end of `kept`, four characters at least and half of the name at least, and at most
+/// three letters of `kept` are missing in front. Not a way to a name: it only keeps the one the
+/// same window had (`Engine::read_basic`), so "Sage" on a client that showed "OnlySage" is not
+/// taken for it (four letters missing), nor "Sell-To-Vendor" for "I-Sell-to-Vendor".
+pub fn covered_start(read: &str, kept: &str) -> bool {
+    let kept_len = kept.chars().count();
+    (0..=2).any(|drop| {
+        let rest: String = read.chars().skip(drop).collect();
+        let n = rest.chars().count();
+        n >= 4 && n * 2 >= kept_len && n < kept_len && kept_len - n <= 3 && kept.ends_with(&rest)
+    })
+}
+
 /// The name a character goes by whose name the game draws as nothing (`blank_header`,
 /// `basicinfo::blank_name`): its class in brackets, "(Blacksmith)", where the character window
 /// shows it, else "(ohne Namen)" in the tracker's language. Never a name of its own: a real name
@@ -1239,6 +1255,27 @@ fn serif_i(g: &Glyph) -> bool {
 mod tests {
     use super::*;
     use crate::imageops::load_png_rgba;
+
+    /// The hotkey bar over the first letter of the character window (Mafioso, 19.11.2026): OCR's
+    /// read of the rest keeps the name the window had, and only that.
+    #[test]
+    fn a_name_with_its_first_letters_covered_keeps_the_one_the_window_had() {
+        // As read on the user's client, and with the cut letter read as a letter or not at all.
+        assert!(covered_start(")fioso", "Mafioso"));
+        assert!(covered_start("afioso", "Mafioso"));
+        assert!(covered_start("ofioso", "Mafioso"));
+        assert!(covered_start("fioso", "Mafioso"));
+        assert!(covered_start("ormagomedov", "Khabib_Normagomedov") == false, "eight letters missing");
+        assert!(covered_start("abib_Normagomedov", "Khabib_Normagomedov"));
+        // Another name is not it, whatever is dropped in front.
+        assert!(!covered_start("Mafiosi", "Mafioso"));
+        assert!(!covered_start(")fiosa", "Mafioso"));
+        // Too little of it left, or too much missing: other characters of the same player.
+        assert!(!covered_start("oso", "Mafioso"));
+        assert!(!covered_start("Sage", "OnlySage"));
+        assert!(!covered_start("Sell-To-Vendor", "I-Sell-to-Vendor"));
+        assert!(!covered_start("Hexe", "Fiese_Hexe"));
+    }
 
     const TRUTH: [&str; 10] = [
         "JustAutoHunt",
