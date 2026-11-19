@@ -192,7 +192,14 @@ pub fn find_chat_boxes(frame: &Rgba) -> Vec<(i32, i32, u32, u32)> {
             // dim it most.
             corner && (r - 5 - TOP_LINE..=r - 5).all(|x| is_at(frame, x as i64, top as i64 - 1, WHITE))
         };
-        let corner = (gray_top - 1..=gray_top + 1).filter(|t| t + MIN_H <= gray_top + gray_len).find(|&t| corner_at(t));
+        // Grey pixels of the map right above the line make its run start higher, by any number of
+        // rows: every row of the run may be the corner's, as long as the line below it is long
+        // enough. Up to 1.3.293 the corner was looked for only one row around the run's start. On
+        // 19.11.2026 the pavement of Al De Baran lay behind Knechtus_Maximus's battle log, two of
+        // its pixels above the corner as grey as the line ((131,140,132) and (136,141,133) over
+        // the corner's (148,148,140)): the run began at row 1233, the corner was at 1235, one row
+        // too low, and the window with its EXP lines in plain sight was "not detected".
+        let corner = (gray_top - 1..gray_top + gray_len).filter(|t| t + MIN_H <= gray_top + gray_len).find(|&t| corner_at(t));
         let Some(top) = corner.or_else(|| covered_top(frame, r, gray_top, gray_len)) else { continue };
         // Nearest long white column first; inner false borders fail the bottom check. Only when
         // no column gives a window with its lines as they are, the lines across a piece the mouse
@@ -564,6 +571,27 @@ mod tests {
         let boxes = find_chat_boxes(&img);
         assert_eq!(boxes, vec![(5, 420, 583, 251), (2, 300, 285, 77)]);
         assert_eq!(find_chat_box(&img), Some((5, 420, 583, 251)));
+    }
+
+    /// Knechtus_Maximus's battle log in Al De Baran on 19.11.2026 (1920x1440, the window at 4,
+    /// 1235): the grey pavement behind it, three pixels in the column of its right line as grey
+    /// as the line, right above it (colours as measured in the picture). The window is found
+    /// where it is without them.
+    #[test]
+    fn grey_stones_above_the_right_line_hide_no_chat() {
+        let mut img = fill(700, 300, [96, 100, 96]);
+        draw_extra(&mut img, 4, 596, 60, 241);
+        let plain = find_chat_boxes(&img);
+        assert_eq!(plain, vec![(4, 60, 580, 181)]);
+        for (row, c) in [(60, [148, 148, 140]), (59, [136, 141, 133]), (58, [131, 140, 132])] {
+            set(&mut img, 596, row, c);
+        }
+        assert_eq!(find_chat_boxes(&img), plain);
+        // And with the stones a long way up the column.
+        for row in 20..58 {
+            set(&mut img, 596, row, [138, 142, 136]);
+        }
+        assert_eq!(find_chat_boxes(&img), plain);
     }
 
     #[test]
