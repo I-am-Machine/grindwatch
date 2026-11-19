@@ -449,7 +449,8 @@ impl Grabber {
     /// PC ever comes to it was not written down anywhere up to 1.3.293.
     #[cfg(windows)]
     fn note_screen(&self, id: isize, why: &str) {
-        if self.screen_ever.contains(&id) {
+        // A window that was closed is gone with its next listing: nothing to note.
+        if self.screen_ever.contains(&id) || why == "Fenster geschlossen" {
             return;
         }
         let text = format!("Fenster {id:#x} wird vom Bildschirm gelesen statt über die Fensteraufnahme: {why}");
