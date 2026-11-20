@@ -107,8 +107,9 @@ pub struct AppConfig {
     /// Language of the tracker's texts: "de", "en", "fr", "es", or "auto" for the language of
     /// Windows (see `i18n::resolve`).
     pub ui_language: String,
-    /// Todes-Clips: at a death NVIDIA Instant Replay saves, and the tracker keeps the last 15
-    /// seconds before it (see `deathclip`). Off until the player turns it on (the skull at the top).
+    /// Todes-Clips: the tracker records every game window and keeps the last 15 seconds before a
+    /// death of the dead character's window as a clip (see `deathclip`). Off until the player
+    /// turns it on (the skull at the top).
     pub death_clips: bool,
 }
 

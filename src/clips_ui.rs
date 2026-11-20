@@ -1,6 +1,6 @@
 //! The page of the death clips, at the skull among the buttons at the top (see
-//! `grindwatch::deathclip`): the switch (off until the player turns it on), what the NVIDIA App
-//! says about its capture, the clips, and a player for them right on the page.
+//! `grindwatch::deathclip`): the switch (off until the player turns it on), whether the recording
+//! of the game windows runs, the clips, and a player for them right on the page.
 
 use super::{reg, semi, App, BAD, BG, CARD_EDGE, GOOD, LINE, MUTED, SURFACE, TEXT, WARN};
 use crate::platform;
@@ -20,14 +20,8 @@ pub(super) struct ClipsUi {
     /// The clip played (its json file name) and its player.
     player: Option<(String, Player)>,
     tex: Option<TextureHandle>,
-    /// The whole picture of the screen instead of only the character's window.
-    whole: bool,
-    /// The cut last handed to the player.
-    crop_sent: Option<Option<(u32, u32, u32, u32)>>,
     /// "Löschen" was clicked at this clip and waits for the second click.
     delete_ask: Option<(String, Instant)>,
-    /// When the NVIDIA App was last asked about its capture.
-    checked: Option<Instant>,
 }
 
 /// Seconds as "0:07".
@@ -66,7 +60,7 @@ pub(super) fn paint_skull(p: &egui::Painter, c: Pos2, k: f32, col: Color32, bg: 
 
 /// The tooltip of the skull at the top.
 fn button_tip() -> &'static str {
-    tr!("Todes-Clips: die 15 Sekunden vor dem Tod eines Chars, aufgenommen von NVIDIA Instant Replay, hier zum Ansehen")
+    tr!("Todes-Clips: die 15 Sekunden vor dem Tod eines Chars aus seinem eigenen Fenster, hier zum Ansehen")
 }
 
 impl App {
@@ -107,17 +101,11 @@ impl App {
         if self.clips.player.is_some() {
             self.clips.player = None;
             self.clips.tex = None;
-            self.clips.crop_sent = None;
         }
     }
 
     /// The page of the death clips.
     pub(super) fn clips_view(&mut self, ui: &mut egui::Ui) {
-        // The NVIDIA App's state every few seconds while the page is open.
-        if self.clips.checked.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
-            deathclip::check_nvidia();
-            self.clips.checked = Some(Instant::now());
-        }
         let st = deathclip::state();
         if self.clips.read.is_none_or(|(v, t)| v != st.version || t.elapsed() > Duration::from_secs(10)) {
             self.clips.list = deathclip::clips();
@@ -131,26 +119,33 @@ impl App {
                 paint_skull(ui.painter(), r.center(), 0.95, BONE, SURFACE);
                 ui.label(RichText::new(tr!("Todes-Clips")).font(semi(14.5)).color(TEXT));
             });
-            ui.add_space(2.0);
+            ui.add_space(8.0);
+            // The switch first, plain to see: a toggle in green or grey with its state beside it
+            // (the checkbox of 1.3.295 was a dark ring on the dark card, a player did not find it).
+            let on = deathclip::enabled();
+            let clicked = ui
+                .horizontal(|ui| {
+                    let a = Self::clips_switch(ui, on);
+                    let b = ui.add(egui::Label::new(RichText::new(tr!("Bei einem Tod automatisch aufnehmen")).font(semi(13.0)).color(TEXT)).wrap().sense(Sense::click()));
+                    a.clicked() || b.clicked()
+                })
+                .inner;
+            if clicked {
+                deathclip::set_enabled(!on);
+                let _ = grindwatch::config::save_death_clips(&grindwatch::config::config_path(), !on);
+            }
+            ui.add_space(6.0);
             ui.add(
                 egui::Label::new(
-                    RichText::new(tr!("Stirbt ein Char, speichert der Tracker die 15 Sekunden vor seinem Tod als Clip, aufgenommen von Instant Replay der NVIDIA App. Die Clips bleiben auf diesem PC und lassen sich hier ansehen."))
+                    RichText::new(tr!("Stirbt ein Char, speichert der Tracker die 15 Sekunden vor seinem Tod als Clip, aus dem Fenster genau dieses Chars, auch wenn andere Fenster davor lagen. Die Clips bleiben auf diesem PC und lassen sich hier ansehen."))
                         .font(reg(12.5))
                         .color(MUTED),
                 )
                 .wrap(),
             );
-            ui.add_space(6.0);
-            let mut on = deathclip::enabled();
-            if ui.checkbox(&mut on, RichText::new(tr!("Bei einem Tod automatisch aufnehmen")).font(semi(13.0)).color(TEXT)).changed() {
-                deathclip::set_enabled(on);
-                let _ = grindwatch::config::save_death_clips(&grindwatch::config::config_path(), on);
-                deathclip::check_nvidia();
-            }
             ui.add_space(4.0);
-            for (text, color) in Self::nvidia_lines(&st) {
-                ui.add(egui::Label::new(RichText::new(text).font(reg(12.5)).color(color)).wrap());
-            }
+            let (text, color) = Self::recording_line(deathclip::enabled());
+            ui.add(egui::Label::new(RichText::new(text).font(reg(12.5)).color(color)).wrap());
             if let Some(b) = &st.busy {
                 ui.add(egui::Label::new(RichText::new(b).font(reg(12.5)).color(WARN)).wrap());
                 ui.ctx().request_repaint_after(Duration::from_millis(500));
@@ -160,7 +155,7 @@ impl App {
             ui.add_space(2.0);
             ui.add(
                 egui::Label::new(
-                    RichText::new(trf!("NVIDIA nimmt den Bildschirm auf: Zu sehen ist der Char nur, wenn sein Fenster dabei auf dem Bildschirm war. Den ganzen Replay von NVIDIA löscht der Tracker nach dem Schneiden; es bleiben die letzten {} Clips.", deathclip::KEEP))
+                    RichText::new(trf!("Minimierte Fenster zeigen nichts, Ton gibt es keinen. Es bleiben die letzten {} Clips.", deathclip::KEEP))
                         .font(reg(11.5))
                         .color(MUTED),
                 )
@@ -204,24 +199,39 @@ impl App {
         });
     }
 
-    /// What the NVIDIA App said about its capture, as lines with their colour.
-    fn nvidia_lines(st: &deathclip::State) -> Vec<(String, Color32)> {
-        match &st.nvidia {
-            None => vec![(tr!("Die NVIDIA App wird gefragt …").to_string(), MUTED)],
-            Some(Err(e)) => vec![(e.clone(), BAD)],
-            Some(Ok(n)) => {
-                let mut v = Vec::new();
-                if !n.replay {
-                    v.push((tr!("Instant Replay ist aus: mit Alt+Z das NVIDIA-Overlay öffnen und Instant Replay einschalten.").to_string(), WARN));
-                }
-                if !n.desktop {
-                    v.push((tr!("Desktop-Erfassung ist aus: NVIDIA nimmt dann nur ein Ragnarok-Fenster seiner Wahl auf, bei mehreren Clients oft nicht das des Chars, der stirbt. Mit Desktop-Erfassung kommt der ganze Bildschirm, und der Clip zeigt das Fenster des Chars. Einschalten mit Alt+Z, Einstellungen (Zahnrad), Privatsphäre, Desktop-Erfassung.").to_string(), WARN));
-                }
-                if v.is_empty() {
-                    v.push((tr!("NVIDIA App bereit: Instant Replay und Desktop-Erfassung sind an.").to_string(), GOOD));
-                }
-                v
-            }
+    /// The switch of the death clips: a toggle (green with the knob on the right when on, grey with
+    /// it on the left when off) and the state as a word beside it.
+    pub(super) fn clips_switch(ui: &mut egui::Ui, on: bool) -> egui::Response {
+        let state = if on { tr!("An") } else { tr!("Aus") };
+        let galley = ui.painter().layout_no_wrap(state.to_string(), semi(13.0), Color32::PLACEHOLDER);
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(46.0 + 8.0 + galley.size().x + 4.0, 26.0), Sense::click());
+        if ui.is_rect_visible(r) {
+            let p = ui.painter();
+            let track = Rect::from_min_size(Pos2::new(r.left(), r.center().y - 12.0), Vec2::new(46.0, 24.0));
+            let hover = resp.hovered();
+            let (fill, edge) = if on {
+                (if hover { GOOD.gamma_multiply(1.1) } else { GOOD }, GOOD)
+            } else {
+                (if hover { Color32::from_rgb(92, 97, 140) } else { Color32::from_rgb(74, 79, 118) }, MUTED)
+            };
+            p.rect(track, CornerRadius::same(12), fill, Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+            let knob = if on { track.right() - 12.0 } else { track.left() + 12.0 };
+            p.circle_filled(Pos2::new(knob, track.center().y), 9.0, TEXT);
+            let color = if on { GOOD } else { TEXT };
+            p.galley(Pos2::new(track.right() + 8.0, r.center().y - galley.size().y / 2.0), galley, color);
+        }
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    }
+
+    /// Whether the recording runs, for how many windows, as a line with its colour.
+    fn recording_line(on: bool) -> (String, Color32) {
+        if !on {
+            return (tr!("Aus: Es wird nichts aufgenommen.").to_string(), MUTED);
+        }
+        match deathclip::recording() {
+            (0, Some(trouble)) => (trf!("Aufnahme an, aber kein Spielfenster wird mitgeschnitten: {}", trouble), WARN),
+            (0, None) => (tr!("Aufnahme an: Jedes Spielfenster wird mitgeschnitten, sobald eines offen ist.").to_string(), MUTED),
+            (n, _) => (trf!("Aufnahme läuft: Von {} Spielfenstern sind immer die letzten Sekunden bereit, auch von verdeckten.", n), GOOD),
         }
     }
 
@@ -244,9 +254,6 @@ impl App {
                 }
                 sub = format!("{} · {}", sub, mmss(clip.secs));
                 ui.label(RichText::new(sub).font(reg(11.5)).color(MUTED));
-                if clip.place.is_some_and(|p| p.visible < 0.5) {
-                    ui.label(RichText::new(tr!("Das Fenster war dabei zum Teil verdeckt oder nicht auf dem Bildschirm.")).font(reg(11.0)).color(WARN));
-                }
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let armed = self.clips.delete_ask.as_ref().is_some_and(|(f, _)| *f == clip.file);
@@ -267,23 +274,15 @@ impl App {
                     p.play();
                     self.clips.player = Some((clip.file.clone(), p));
                     self.clips.tex = None;
-                    self.clips.crop_sent = None;
                 }
             });
         });
     }
 
-    /// The clip played: its picture, play and pause, the time, the cut to the window.
+    /// The clip played: its picture, play and pause, the time.
     fn clip_player(&mut self, ui: &mut egui::Ui, clip: &Clip) {
         let Some((_, player)) = &self.clips.player else { return };
         let (pos, playing, error, size) = player.status();
-        // Only the character's window, where the video is of its monitor.
-        let window = clip.window_in(size.0, size.1);
-        let want = if self.clips.whole { None } else { window };
-        if size.0 > 0 && self.clips.crop_sent != Some(want) {
-            player.crop(want);
-            self.clips.crop_sent = Some(want);
-        }
         if let Some(f) = player.take_frame() {
             let img = egui::ColorImage::from_rgba_unmultiplied([f.w as usize, f.h as usize], &f.rgba);
             match &mut self.clips.tex {
@@ -299,7 +298,6 @@ impl App {
         let mut close = false;
         let mut toggle = false;
         let mut seek = None;
-        let mut whole = self.clips.whole;
         Self::clips_card(ui, |ui| {
             ui.horizontal(|ui| {
                 let mut title = clip.char.clone();
@@ -344,21 +342,14 @@ impl App {
                     seek = Some(at);
                 }
                 ui.label(RichText::new(format!("{} / {}", mmss(pos), mmss(secs))).font(reg(12.0)).color(MUTED));
-                if window.is_some() {
-                    ui.checkbox(&mut whole, RichText::new(tr!("Ganzer Bildschirm")).font(reg(12.0)).color(MUTED));
-                }
             });
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(tr!("Hier ohne Ton.")).font(reg(11.5)).color(MUTED));
-                if ui.link(RichText::new(tr!("Mit Ton im Windows-Player öffnen")).font(reg(11.5))).clicked() {
-                    platform::open(&clip.video_path().to_string_lossy());
-                }
-            });
+            if ui.link(RichText::new(tr!("Im Windows-Player öffnen")).font(reg(11.5))).clicked() {
+                platform::open(&clip.video_path().to_string_lossy());
+            }
             if let Some(c) = &clip.cause {
                 ui.add(egui::Label::new(RichText::new(trf!("Wie: {}", c)).font(reg(11.5)).color(MUTED)).wrap());
             }
         });
-        self.clips.whole = whole;
         if let Some((_, player)) = &self.clips.player {
             if let Some(t) = seek {
                 player.seek(t);
