@@ -1952,6 +1952,12 @@ fn strip_refine(name: &str) -> String {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The rows [`parse_store`] left waiting for a price shown with its "z" (item, price).
+    static NO_Z: std::cell::RefCell<Vec<(String, u64)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Reads the item rows and the kind of a store from the OCR lines of a window.
 pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
     let mut scan = StoreScan::default();
@@ -2072,6 +2078,18 @@ pub fn parse_store(lines: &[TextLine], db: &mut Prices) -> StoreScan {
             continue;
         }
         let Some((item, cards)) = market_piece_in_row(&name, db) else { continue };
+        // Another player's store draws every price with its "Z", and a read shows it: the pixels
+        // read the price from there (`price_cells`), the OCR reads it along ("65/000,000 z"). A
+        // price read without one may be cut on its right: a window over the store hid ",000 Z"
+        // and the amount, and the OCR's "125,000" of a Mobster Card at 125,000,000 z went to the
+        // market (DeMone's store, the operator's tracker 1.3.298, 20.11.2026 23:03:24). Such a
+        // row waits for a read that shows its price whole. The setup windows of the player's own
+        // store write their prices into fields, without "Z".
+        if own_setup.is_none() && !nums[pi].unit && !nums[pi].price_label {
+            #[cfg(test)]
+            NO_Z.with(|v| v.borrow_mut().push((item.clone(), price)));
+            continue;
+        }
         let amount = amount_tok.map(|(_, n)| n.value as u32);
         scan.keep.extend(row_lines.iter().copied());
         scan.rows.push(StoreRow { item, price, amount, lines: row_lines, affixes: Vec::new(), enchants: None, slots: None, cards });
@@ -11248,6 +11266,82 @@ pub(crate) mod tests {
             }
         }
         assert!(differ.is_empty(), "anders gelesen: {differ:?}");
+    }
+
+    /// DeMone's store as the operator's tracker read it on 20.11.2026 at 23:03:24: another window
+    /// over the store's lower rows hid the end of the Mobster Card's price (",000 Z") and its
+    /// amount, and the OCR read "125,000" for 125,000,000 z. That row waits for a read that shows
+    /// the price with its "z"; the rows above, shown whole, stay.
+    #[test]
+    fn a_price_cut_on_its_right_waits_for_its_z() {
+        let mut db = Prices::embedded();
+        let line = |text: &str, x: f32, y: f32, w: f32| TextLine { text: text.into(), x, y, w, h: 12.0 };
+        let lines = vec![
+            line("Merchant Shop - DeMone", 16.0, 18.0, 140.0),
+            line("+9 Subjugation Team's Armor", 76.0, 77.0, 160.0),
+            line("17/000,000 z", 188.0, 77.0, 74.0),
+            line("x1", 265.0, 77.0, 14.0),
+            line("Mobster Card", 76.0, 335.0, 80.0),
+            line("125,000", 188.0, 335.0, 44.0),
+        ];
+        let s = parse_store(&lines, &mut db);
+        assert_eq!(s.merchant.as_deref(), Some("DeMone"));
+        assert_eq!(s.rows.iter().map(|r| (r.item.as_str(), r.price)).collect::<Vec<_>>(), [("+9 Subjugation Team's Armor", 17_000_000)]);
+        // The next read shows the price whole (from the pixels, "N z"): the row comes.
+        let mut whole = lines.clone();
+        whole[5] = line("125,000,000 z", 188.0, 335.0, 74.0);
+        let s = parse_store(&whole, &mut db);
+        assert!(s.rows.iter().any(|r| r.item == "Mobster Card" && r.price == 125_000_000), "{:?}", s.rows);
+        // The setup window of the player's own store writes its prices without "Z".
+        let own = vec![line("Vend a Shop", 16.0, 18.0, 80.0), line("Mobster Card", 76.0, 77.0, 80.0), line("125,000,000", 188.0, 77.0, 74.0)];
+        let s = parse_store(&own, &mut db);
+        assert!(s.own, "{s:?}");
+        assert_eq!(s.rows.iter().map(|r| (r.item.as_str(), r.price)).collect::<Vec<_>>(), [("Mobster Card", 125_000_000)]);
+    }
+
+    /// The rule above against the hand-checked captures of the market walks (`fixtures/market`,
+    /// `X_truth.json`), each read as the tracker reads it (the prices from the pixels put in, the
+    /// prices cut on their left out): no price of a store's row the truth shows is left waiting
+    /// for a "z" the read shows.
+    #[test]
+    fn no_row_of_the_market_walks_waits_for_a_z() {
+        crate::skip_without_fixtures!();
+        let dir = crate::testdata::path().join("market");
+        let mut db = Prices::embedded();
+        let (mut captures, mut rows) = (0, 0);
+        let (mut waiting, mut lost) = (Vec::new(), Vec::new());
+        let mut names: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().filter_map(|e| e.file_name().to_str()?.strip_suffix("_truth.json").map(str::to_string)).collect();
+        names.sort();
+        for stem in &names {
+            if !dir.join(format!("{stem}_panel.png")).is_file() || !dir.join(format!("{stem}_panel.txt")).is_file() {
+                continue;
+            }
+            let truth: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join(format!("{stem}_truth.json"))).unwrap()).unwrap();
+            let prices: Vec<u64> = truth["windows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|w| w["kind"] == "vending" || w["kind"] == "buying")
+                .flat_map(|w| w["rows"].as_array().unwrap().iter().filter_map(|r| r["price"].as_u64()))
+                .collect();
+            captures += 1;
+            let (img, mut lines) = capture(stem);
+            let (cells, cut) = price_scan(&panel_for_ocr(&img, picked_band(&img)));
+            without_cut_prices(&mut lines, &cut);
+            with_pixel_prices(&mut lines, &cells);
+            NO_Z.with(|v| v.borrow_mut().clear());
+            rows += parse_store(&lines, &mut db).rows.len();
+            for (item, price) in NO_Z.with(|v| v.take()) {
+                let seen = format!("{stem}: {item} {price}");
+                if prices.contains(&price) {
+                    lost.push(seen.clone());
+                }
+                waiting.push(seen);
+            }
+        }
+        eprintln!("{captures} Aufnahmen, {rows} Zeilen gelesen, {} warten auf ihr z: {waiting:#?}", waiting.len());
+        assert!(captures >= 300, "{captures}");
+        assert!(lost.is_empty(), "richtige Preise ohne z: {lost:#?}");
     }
 
     fn capture(stem: &str) -> (Rgba, Vec<TextLine>) {
