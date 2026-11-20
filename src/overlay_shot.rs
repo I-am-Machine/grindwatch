@@ -276,6 +276,8 @@ mod tests {
             update: super::super::super::update_ui::UpdateUi::offline(),
             background: Default::default(),
             lang: super::super::super::lang_ui::LangUi::new(),
+            show_clips: false,
+            clips: Default::default(),
         }
     }
 

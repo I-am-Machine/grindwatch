@@ -107,6 +107,9 @@ pub struct AppConfig {
     /// Language of the tracker's texts: "de", "en", "fr", "es", or "auto" for the language of
     /// Windows (see `i18n::resolve`).
     pub ui_language: String,
+    /// Todes-Clips: at a death NVIDIA Instant Replay saves, and the tracker keeps the last 15
+    /// seconds before it (see `deathclip`). Off until the player turns it on (the skull at the top).
+    pub death_clips: bool,
 }
 
 /// Market prices read in player stores (see `market`). The keys are like passwords: they stay in
@@ -878,6 +881,7 @@ impl Default for AppConfig {
             auto_install: false,
             game_priority: false,
             ui_language: "auto".into(),
+            death_clips: false,
         }
     }
 }
@@ -967,6 +971,15 @@ pub fn save_game_priority(path: &Path, on: bool) -> Result<(), String> {
     let _guard = PART_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut cfg = AppConfig::load(path);
     cfg.game_priority = on;
+    cfg.save(path)
+}
+
+/// Writes the switch of the death clips into `config.json` and leaves everything else in it as it
+/// is.
+pub fn save_death_clips(path: &Path, on: bool) -> Result<(), String> {
+    let _guard = PART_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cfg = AppConfig::load(path);
+    cfg.death_clips = on;
     cfg.save(path)
 }
 
@@ -1272,6 +1285,23 @@ mod tests {
         save_auto_install(&p, true).unwrap();
         let back = AppConfig::load(&p);
         assert!(back.auto_install);
+        assert_eq!(back.poll_ms, 700);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The death clips are off until the player turns them on, and the switch is kept.
+    #[test]
+    fn death_clips_are_off_until_turned_on() {
+        let dir = std::env::temp_dir().join(format!("grindwatch_cfg_clips_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let p = dir.join("config.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!AppConfig::default().death_clips);
+        std::fs::write(&p, r#"{"poll_ms": 700}"#).unwrap();
+        assert!(!AppConfig::load(&p).death_clips);
+        save_death_clips(&p, true).unwrap();
+        let back = AppConfig::load(&p);
+        assert!(back.death_clips);
         assert_eq!(back.poll_ms, 700);
         let _ = std::fs::remove_dir_all(&dir);
     }

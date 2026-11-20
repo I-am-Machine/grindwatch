@@ -9234,6 +9234,14 @@ impl Engine {
             if let Some(a) = e.alert_text() {
                 self.alerts.push(a);
             }
+            // Todes-Clips (when switched on): the seconds before the death out of NVIDIA's
+            // replay, in the background. Only a death seen (HP 0/1, the EXP penalty, the game's
+            // box), not one guessed later from a town: its moment is known.
+            if let (What::Incident(Incident::HpZero), None) = (&e.what, e.since) {
+                let hwnd = self.clients.iter().find(|(_, c)| c.name.as_deref() == Some(e.char.as_str())).map(|(id, _)| *id);
+                let died = self.wall(e.at).timestamp_millis() as f64 / 1000.0;
+                grindwatch::deathclip::died(&e.char, e.map.as_deref(), died, e.cause.as_deref(), hwnd);
+            }
             if let (What::Incident(i), None) = (&e.what, e.since) {
                 let kind = match i {
                     Incident::Town { full: None, .. } => "Gestorben (Wechsel in eine Stadt)",

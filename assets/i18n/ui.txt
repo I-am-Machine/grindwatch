@@ -2494,3 +2494,183 @@ de: Rechnung: was am Job-Balken noch fehlt ÷ Job pro Stunde. Kommt nach 90 Seku
 en: Calculation: what is still missing on the Job bar ÷ Job per hour. Comes after 90 seconds of hunting, once the Job bar has grown a few pixels.
 fr: Calcul : ce qui manque encore sur la barre Job ÷ Job par heure. Arrive après 90 secondes de chasse, dès que la barre Job a grandi de quelques pixels.
 es: Cálculo: lo que aún falta en la barra Job ÷ Job por hora. Llega tras 90 segundos de caza, en cuanto la barra Job haya crecido unos píxeles.
+
+de: NVIDIA App nicht gefunden (sie wird ab Version 11 gebraucht, mit eingeschaltetem Overlay)
+en: NVIDIA App not found (version 11 or newer is needed, with its overlay on)
+fr: NVIDIA App introuvable (il faut la version 11 ou plus récente, avec l'overlay activé)
+es: NVIDIA App no encontrada (hace falta la versión 11 o más reciente, con el overlay activado)
+
+de: NVIDIA App antwortet nicht (läuft sie, ist ihr Overlay an?)
+en: NVIDIA App doesn't answer (is it running, is its overlay on?)
+fr: NVIDIA App ne répond pas (est-elle lancée, son overlay est-il activé ?)
+es: NVIDIA App no responde (¿está abierta, tiene el overlay activado?)
+
+de: unverständliche Antwort der NVIDIA App
+en: unreadable answer from the NVIDIA App
+fr: réponse incompréhensible de NVIDIA App
+es: respuesta incomprensible de NVIDIA App
+
+de: Clip von {}: NVIDIA speichert den Replay …
+en: Clip of {}: NVIDIA is saving the replay …
+fr: Clip de {} : NVIDIA enregistre le replay …
+es: Clip de {}: NVIDIA está guardando el replay …
+
+de: Kein Clip von {}: {}
+en: No clip of {}: {}
+fr: Pas de clip de {} : {}
+es: Sin clip de {}: {}
+
+de: Kein Clip von {}: NVIDIA hat keinen Replay gespeichert. Ist Instant Replay an?
+en: No clip of {}: NVIDIA saved no replay. Is Instant Replay on?
+fr: Pas de clip de {} : NVIDIA n'a enregistré aucun replay. Instant Replay est-il activé ?
+es: Sin clip de {}: NVIDIA no guardó ningún replay. ¿Está activado Instant Replay?
+
+de: Kein Clip von {}: der Replay von NVIDIA lässt sich nicht lesen ({})
+en: No clip of {}: NVIDIA's replay can't be read ({})
+fr: Pas de clip de {} : le replay de NVIDIA est illisible ({})
+es: Sin clip de {}: el replay de NVIDIA no se puede leer ({})
+
+de: Clip von {}: die {} Sekunden vor dem Tod werden herausgeschnitten …
+en: Clip of {}: cutting out the {} seconds before the death …
+fr: Clip de {} : découpe des {} secondes avant la mort …
+es: Clip de {}: recortando los {} segundos antes de la muerte …
+
+de: {}: der Replay reicht nicht so weit zurück
+en: {}: the replay doesn't go back that far
+fr: {} : le replay ne remonte pas aussi loin
+es: {}: el replay no llega tan atrás
+
+de: Clip von {} gespeichert ({})
+en: Clip of {} saved ({})
+fr: Clip de {} enregistré ({})
+es: Clip de {} guardado ({})
+
+de: NVIDIA App antwortet mit Fehler {}
+en: NVIDIA App answers with error {}
+fr: NVIDIA App répond par l'erreur {}
+es: NVIDIA App responde con el error {}
+
+de: NVIDIA App: {}
+en: NVIDIA App: {}
+fr: NVIDIA App : {}
+es: NVIDIA App: {}
+
+de: Der Clip lässt sich nicht abspielen: {}
+en: The clip can't be played: {}
+fr: Impossible de lire le clip : {}
+es: No se puede reproducir el clip: {}
+
+de: Todes-Clips: die 15 Sekunden vor dem Tod eines Chars, aufgenommen von NVIDIA Instant Replay, hier zum Ansehen
+en: Death clips: the 15 seconds before a char's death, recorded by NVIDIA Instant Replay, to watch here
+fr: Clips de mort : les 15 secondes avant la mort d'un perso, enregistrées par NVIDIA Instant Replay, à regarder ici
+es: Clips de muerte: los 15 segundos antes de la muerte de un pj, grabados por NVIDIA Instant Replay, para verlos aquí
+
+de: Todes-Clips
+en: Death clips
+fr: Clips de mort
+es: Clips de muerte
+
+de: Stirbt ein Char, speichert der Tracker die 15 Sekunden vor seinem Tod als Clip, aufgenommen von Instant Replay der NVIDIA App. Die Clips bleiben auf diesem PC und lassen sich hier ansehen.
+en: When a char dies, the tracker keeps the 15 seconds before its death as a clip, recorded by Instant Replay of the NVIDIA App. The clips stay on this PC and can be watched here.
+fr: Quand un perso meurt, le tracker garde les 15 secondes avant sa mort en clip, enregistrées par l'Instant Replay de NVIDIA App. Les clips restent sur ce PC et se regardent ici.
+es: Cuando muere un pj, el tracker guarda los 15 segundos antes de su muerte como clip, grabados por Instant Replay de NVIDIA App. Los clips se quedan en este PC y se pueden ver aquí.
+
+de: Bei einem Tod automatisch aufnehmen
+en: Record automatically on a death
+fr: Enregistrer automatiquement à chaque mort
+es: Grabar automáticamente al morir
+
+de: Ordner öffnen
+en: Open folder
+fr: Ouvrir le dossier
+es: Abrir carpeta
+
+de: Noch keine Clips.
+en: No clips yet.
+fr: Pas encore de clips.
+es: Todavía no hay clips.
+
+de: Die NVIDIA App wird gefragt …
+en: Asking the NVIDIA App …
+fr: Interrogation de NVIDIA App …
+es: Consultando NVIDIA App …
+
+de: Instant Replay ist aus: mit Alt+Z das NVIDIA-Overlay öffnen und Instant Replay einschalten.
+en: Instant Replay is off: open the NVIDIA overlay with Alt+Z and turn Instant Replay on.
+fr: Instant Replay est désactivé : ouvre l'overlay NVIDIA avec Alt+Z et active Instant Replay.
+es: Instant Replay está desactivado: abre el overlay de NVIDIA con Alt+Z y activa Instant Replay.
+
+de: Desktop-Erfassung ist aus: NVIDIA nimmt dann nur ein Ragnarok-Fenster seiner Wahl auf, bei mehreren Clients oft nicht das des Chars, der stirbt. Mit Desktop-Erfassung kommt der ganze Bildschirm, und der Clip zeigt das Fenster des Chars. Einschalten mit Alt+Z, Einstellungen (Zahnrad), Privatsphäre, Desktop-Erfassung.
+en: Desktop capture is off: NVIDIA then records only one Ragnarok window of its own choice, with several clients often not the one of the char that dies. With desktop capture the whole screen is recorded and the clip shows the char's window. Turn it on with Alt+Z, Settings (gear), Privacy control, Desktop capture.
+fr: La capture du bureau est désactivée : NVIDIA n'enregistre alors qu'une fenêtre de Ragnarok de son choix, avec plusieurs clients souvent pas celle du perso qui meurt. Avec la capture du bureau, tout l'écran est enregistré et le clip montre la fenêtre du perso. À activer avec Alt+Z, Paramètres (roue dentée), Contrôle de la confidentialité, Capture du bureau.
+es: La captura del escritorio está desactivada: NVIDIA graba entonces solo una ventana de Ragnarok elegida por él, con varios clientes a menudo no la del pj que muere. Con la captura del escritorio se graba toda la pantalla y el clip muestra la ventana del pj. Actívala con Alt+Z, Configuración (engranaje), Control de privacidad, Captura del escritorio.
+
+de: NVIDIA App bereit: Instant Replay und Desktop-Erfassung sind an.
+en: NVIDIA App ready: Instant Replay and desktop capture are on.
+fr: NVIDIA App prête : Instant Replay et la capture du bureau sont activés.
+es: NVIDIA App lista: Instant Replay y la captura del escritorio están activados.
+
+de: Das Fenster war dabei zum Teil verdeckt oder nicht auf dem Bildschirm.
+en: The window was partly covered or not on the screen at the time.
+fr: La fenêtre était alors en partie cachée ou hors de l'écran.
+es: La ventana estaba en parte tapada o fuera de la pantalla en ese momento.
+
+de: Nochmal klicken: löschen
+en: Click again: delete
+fr: Cliquer encore : supprimer
+es: Haz clic otra vez: borrar
+
+de: Löschen
+en: Delete
+fr: Supprimer
+es: Borrar
+
+de: Ansehen
+en: Watch
+fr: Regarder
+es: Ver
+
+de: Der Clip wird geladen …
+en: Loading the clip …
+fr: Chargement du clip …
+es: Cargando el clip …
+
+de: Pause
+en: Pause
+fr: Pause
+es: Pausa
+
+de: Abspielen
+en: Play
+fr: Lire
+es: Reproducir
+
+de: Ganzer Bildschirm
+en: Whole screen
+fr: Écran entier
+es: Pantalla completa
+
+de: Hier ohne Ton.
+en: Without sound here.
+fr: Sans son ici.
+es: Aquí sin sonido.
+
+de: Mit Ton im Windows-Player öffnen
+en: Open with sound in the Windows player
+fr: Ouvrir avec le son dans le lecteur de Windows
+es: Abrir con sonido en el reproductor de Windows
+
+de: NVIDIA nimmt den Bildschirm auf: Zu sehen ist der Char nur, wenn sein Fenster dabei auf dem Bildschirm war. Den ganzen Replay von NVIDIA löscht der Tracker nach dem Schneiden; es bleiben die letzten {} Clips.
+en: NVIDIA records the screen: the char can only be seen if its window was on the screen at the time. The tracker deletes NVIDIA's whole replay after cutting; the last {} clips are kept.
+fr: NVIDIA enregistre l'écran : on ne voit le perso que si sa fenêtre était à l'écran à ce moment-là. Le tracker supprime le replay complet de NVIDIA après la découpe ; les {} derniers clips sont gardés.
+es: NVIDIA graba la pantalla: el pj solo se ve si su ventana estaba en la pantalla en ese momento. El tracker borra el replay completo de NVIDIA tras recortarlo; se guardan los últimos {} clips.
+
+de: Clips ({})
+en: Clips ({})
+fr: Clips ({})
+es: Clips ({})
+
+de: Wie: {}
+en: How: {}
+fr: Comment : {}
+es: Cómo: {}
