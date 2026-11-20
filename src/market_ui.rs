@@ -943,6 +943,7 @@ impl App {
                 self.show_prices = false;
                 self.notify = None;
                 self.show_clips = false;
+                self.show_woe = false;
             }
         }
         // The watch looks every two minutes; the colour follows without other reasons to paint.
@@ -3846,6 +3847,8 @@ mod tests {
             lang: super::super::lang_ui::LangUi::new(),
             show_clips: false,
             clips: Default::default(),
+            show_woe: false,
+            woe: Default::default(),
         };
         let farmer = CharView {
             id: 1,

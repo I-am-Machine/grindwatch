@@ -1,17 +1,26 @@
-//! The page of the death clips, at the skull among the buttons at the top (see
-//! `grindwatch::deathclip`): the switch (off until the player turns it on), whether the recording
-//! of the game windows runs, the clips, and a player for them right on the page.
+//! The pages of the clips (see `grindwatch::deathclip`): the death clips at the skull and the WoE
+//! clips at the Emperium among the buttons at the top. Each has its switch (off until the player
+//! turns it on), how many seconds before the event its clips hold, whether the recording of the
+//! game windows runs, its clips, and a player for them right on the page.
 
 use super::{reg, semi, App, BAD, BG, CARD_EDGE, GOOD, LINE, MUTED, SURFACE, TEXT, WARN};
 use crate::platform;
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, TextureHandle, TextureOptions, Vec2};
-use grindwatch::deathclip::{self, Clip, Player};
+use grindwatch::deathclip::{self, Clip, Kind, Player};
 use grindwatch::{tr, trf};
 use std::time::{Duration, Instant};
 
 /// The colour of the bones.
 const BONE: Color32 = Color32::from_rgb(232, 226, 208);
 
+/// Which page.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Page {
+    Deaths,
+    Woe,
+}
+
+/// What one page holds while it is open.
 #[derive(Default)]
 pub(super) struct ClipsUi {
     /// The clips as last read, and the `deathclip::State::version` and moment they were read at.
@@ -58,127 +67,95 @@ pub(super) fn paint_skull(p: &egui::Painter, c: Pos2, k: f32, col: Color32, bg: 
     }
 }
 
-/// The tooltip of the skull at the top.
-fn button_tip() -> &'static str {
-    tr!("Todes-Clips: die 15 Sekunden vor dem Tod eines Chars aus seinem eigenen Fenster, hier zum Ansehen")
+/// The Emperium (our own drawing), about 14 × 20 around `c` at `k` = 1: a golden crystal standing
+/// on its point over a small stone base, its four faces lit from the upper left, a shine on the
+/// lit edge. `bright`: hovered or open.
+pub(super) fn paint_emperium(p: &egui::Painter, c: Pos2, k: f32, bright: bool) {
+    let v = |x: f32, y: f32| c + Vec2::new(x * k, y * k);
+    let lift = |col: Color32| if bright { col.gamma_multiply(1.12) } else { col };
+    let (light, mid, dark, deep) = (
+        lift(Color32::from_rgb(255, 238, 150)),
+        lift(Color32::from_rgb(255, 199, 64)),
+        lift(Color32::from_rgb(222, 146, 26)),
+        lift(Color32::from_rgb(170, 102, 18)),
+    );
+    let stone = lift(Color32::from_rgb(126, 118, 160));
+    // The base: a low trapezoid, darker at its foot.
+    p.add(egui::Shape::convex_polygon(vec![v(-6.5, 6.6), v(6.5, 6.6), v(5.0, 9.6), v(-5.0, 9.6)], stone, Stroke::NONE));
+    p.line_segment([v(-5.0, 9.6), v(5.0, 9.6)], Stroke::new(1.0 * k, stone.gamma_multiply(0.7)));
+    // The crystal: top, the waist to the left and right, its point on the base, the ridge between.
+    let (top, left, right, bottom, ridge) = (v(0.0, -10.5), v(-6.0, -2.0), v(6.0, -2.0), v(0.0, 6.0), v(1.0, -2.6));
+    p.add(egui::Shape::convex_polygon(vec![top, left, ridge], light, Stroke::NONE));
+    p.add(egui::Shape::convex_polygon(vec![top, ridge, right], mid, Stroke::NONE));
+    p.add(egui::Shape::convex_polygon(vec![left, bottom, ridge], dark, Stroke::NONE));
+    p.add(egui::Shape::convex_polygon(vec![ridge, bottom, right], deep, Stroke::NONE));
+    // The shine on the lit edge, and a spark at the top.
+    p.line_segment([v(-0.6, -9.0), v(-4.4, -2.6)], Stroke::new(0.9 * k, Color32::from_white_alpha(200)));
+    p.circle_filled(v(-1.6, -6.4), 0.9 * k, Color32::from_white_alpha(230));
 }
 
-impl App {
-    /// The skull among the buttons at the top: opens the page of the death clips. The dot: on
-    /// (green), or the last clip failed (red).
-    pub(super) fn skull_button(ui: &mut egui::Ui, active: bool) -> egui::Response {
-        let (r, resp) = ui.allocate_exact_size(Vec2::new(28.0, 28.0), Sense::click());
-        let p = ui.painter();
-        let bg = if active {
-            LINE
-        } else if resp.hovered() {
-            SURFACE
-        } else {
-            BG
-        };
-        if resp.hovered() || active {
-            p.rect_filled(r, CornerRadius::same(7), bg);
-        }
-        let col = if active || resp.hovered() { TEXT } else { BONE };
-        paint_skull(p, r.center() + Vec2::new(0.0, 0.5), 0.88, col, bg);
-        let failed = deathclip::state().last.is_some_and(|(_, f)| f);
-        let dot = if failed {
-            Some(BAD)
-        } else if deathclip::enabled() {
-            Some(GOOD)
-        } else {
-            None
-        };
-        if let Some(dot) = dot {
-            p.circle_filled(r.right_top() + Vec2::new(-5.0, 7.0), 3.4, dot);
-            p.circle_stroke(r.right_top() + Vec2::new(-5.0, 7.0), 3.4, Stroke::new(1.5, BG));
-        }
-        resp.on_hover_text(button_tip())
+/// A card of the pages.
+fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::NONE.fill(SURFACE).stroke(Stroke::new(1.0, CARD_EDGE)).corner_radius(12).inner_margin(egui::Margin { left: 16, right: 16, top: 14, bottom: 14 }).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        add(ui);
+    });
+}
+
+/// A muted line of text that wraps.
+fn note(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) {
+    ui.add(egui::Label::new(RichText::new(text).font(reg(size)).color(color)).wrap());
+}
+
+impl ClipsUi {
+    /// Ends playing (its thread stops with it).
+    pub(super) fn close(&mut self) {
+        self.player = None;
+        self.tex = None;
     }
 
-    /// Ends playing when the page is closed (its thread stops with it).
-    pub(super) fn clips_closed(&mut self) {
-        if self.clips.player.is_some() {
-            self.clips.player = None;
-            self.clips.tex = None;
+    /// The clips of the page anew when some came or went, or every 10 seconds.
+    fn refresh(&mut self, page: Page, version: u64) {
+        if self.read.is_none_or(|(v, t)| v != version || t.elapsed() > Duration::from_secs(10)) {
+            self.list = match page {
+                Page::Deaths => deathclip::clips(),
+                Page::Woe => deathclip::woe_clips(),
+            };
+            self.read = Some((version, Instant::now()));
         }
     }
 
-    /// The page of the death clips.
-    pub(super) fn clips_view(&mut self, ui: &mut egui::Ui) {
-        let st = deathclip::state();
-        if self.clips.read.is_none_or(|(v, t)| v != st.version || t.elapsed() > Duration::from_secs(10)) {
-            self.clips.list = deathclip::clips();
-            self.clips.read = Some((st.version, Instant::now()));
+    /// What a clip shows, in one line: for a WoE clip who was knocked down and how the character
+    /// took part.
+    fn title(clip: &Clip) -> String {
+        match (clip.kind, &clip.victim) {
+            (Kind::Kill, Some(v)) => trf!("{}: Kill an {}", clip.char, v),
+            (Kind::Beteiligt, Some(v)) => trf!("{}: beteiligt an {}", clip.char, v),
+            _ => clip.char.clone(),
         }
-        ui.add_space(10.0);
-        Self::clips_card(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                let (r, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
-                paint_skull(ui.painter(), r.center(), 0.95, BONE, SURFACE);
-                ui.label(RichText::new(tr!("Todes-Clips")).font(semi(14.5)).color(TEXT));
-            });
-            ui.add_space(8.0);
-            // The switch first, plain to see: a toggle in green or grey with its state beside it
-            // (the checkbox of 1.3.295 was a dark ring on the dark card, a player did not find it).
-            let on = deathclip::enabled();
-            let clicked = ui
-                .horizontal(|ui| {
-                    let a = Self::clips_switch(ui, on);
-                    let b = ui.add(egui::Label::new(RichText::new(tr!("Bei einem Tod automatisch aufnehmen")).font(semi(13.0)).color(TEXT)).wrap().sense(Sense::click()));
-                    a.clicked() || b.clicked()
-                })
-                .inner;
-            if clicked {
-                deathclip::set_enabled(!on);
-                let _ = grindwatch::config::save_death_clips(&grindwatch::config::config_path(), !on);
+    }
+
+    /// The player of the open clip, if one is open.
+    fn player_card(&mut self, ui: &mut egui::Ui) {
+        let Some(open) = self.player.as_ref().map(|(f, _)| f.clone()) else { return };
+        match self.list.iter().find(|c| c.file == open).cloned() {
+            Some(clip) => {
+                ui.add_space(10.0);
+                self.play(ui, &clip);
             }
-            ui.add_space(6.0);
-            ui.add(
-                egui::Label::new(
-                    RichText::new(tr!("Stirbt ein Char, speichert der Tracker die 15 Sekunden vor seinem Tod als Clip, aus dem Fenster genau dieses Chars, auch wenn andere Fenster davor lagen. Die Clips bleiben auf diesem PC und lassen sich hier ansehen."))
-                        .font(reg(12.5))
-                        .color(MUTED),
-                )
-                .wrap(),
-            );
-            ui.add_space(4.0);
-            let (text, color) = Self::recording_line(deathclip::enabled());
-            ui.add(egui::Label::new(RichText::new(text).font(reg(12.5)).color(color)).wrap());
-            if let Some(b) = &st.busy {
-                ui.add(egui::Label::new(RichText::new(b).font(reg(12.5)).color(WARN)).wrap());
-                ui.ctx().request_repaint_after(Duration::from_millis(500));
-            } else if let Some((text, failed)) = &st.last {
-                ui.add(egui::Label::new(RichText::new(text).font(reg(12.5)).color(if *failed { BAD } else { GOOD })).wrap());
-            }
-            ui.add_space(2.0);
-            ui.add(
-                egui::Label::new(
-                    RichText::new(trf!("Minimierte Fenster zeigen nichts, Ton gibt es keinen. Es bleiben die letzten {} Clips.", deathclip::KEEP))
-                        .font(reg(11.5))
-                        .color(MUTED),
-                )
-                .wrap(),
-            );
-        });
-        if let Some(open) = self.clips.player.as_ref().map(|(f, _)| f.clone()) {
-            match self.clips.list.iter().find(|c| c.file == open).cloned() {
-                Some(clip) => {
-                    ui.add_space(10.0);
-                    self.clip_player(ui, &clip);
-                }
-                None => self.clips_closed(),
-            }
+            None => self.close(),
         }
-        ui.add_space(10.0);
-        let list = self.clips.list.clone();
-        Self::clips_card(ui, |ui| {
+    }
+
+    /// The list of the page's clips, with the folder button.
+    fn list_card(&mut self, ui: &mut egui::Ui, page: Page) {
+        let list = self.list.clone();
+        card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(trf!("Clips ({})", list.len())).font(semi(14.0)).color(TEXT));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button(RichText::new(tr!("Ordner öffnen")).font(reg(12.0))).clicked() {
-                        let d = deathclip::dir();
+                        let d = if page == Page::Woe { deathclip::woe_dir() } else { deathclip::dir() };
                         let _ = std::fs::create_dir_all(&d);
                         platform::open(&d.to_string_lossy());
                     }
@@ -188,66 +165,23 @@ impl App {
                 ui.add_space(4.0);
                 ui.label(RichText::new(tr!("Noch keine Clips.")).font(reg(12.5)).color(MUTED));
             }
-            if self.clips.delete_ask.as_ref().is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(5)) {
-                self.clips.delete_ask = None;
+            if self.delete_ask.as_ref().is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(5)) {
+                self.delete_ask = None;
             }
             for clip in &list {
                 ui.add_space(4.0);
                 ui.separator();
-                self.clip_row(ui, clip);
+                self.row(ui, clip);
             }
         });
     }
 
-    /// The switch of the death clips: a toggle (green with the knob on the right when on, grey with
-    /// it on the left when off) and the state as a word beside it.
-    pub(super) fn clips_switch(ui: &mut egui::Ui, on: bool) -> egui::Response {
-        let state = if on { tr!("An") } else { tr!("Aus") };
-        let galley = ui.painter().layout_no_wrap(state.to_string(), semi(13.0), Color32::PLACEHOLDER);
-        let (r, resp) = ui.allocate_exact_size(Vec2::new(46.0 + 8.0 + galley.size().x + 4.0, 26.0), Sense::click());
-        if ui.is_rect_visible(r) {
-            let p = ui.painter();
-            let track = Rect::from_min_size(Pos2::new(r.left(), r.center().y - 12.0), Vec2::new(46.0, 24.0));
-            let hover = resp.hovered();
-            let (fill, edge) = if on {
-                (if hover { GOOD.gamma_multiply(1.1) } else { GOOD }, GOOD)
-            } else {
-                (if hover { Color32::from_rgb(92, 97, 140) } else { Color32::from_rgb(74, 79, 118) }, MUTED)
-            };
-            p.rect(track, CornerRadius::same(12), fill, Stroke::new(1.0, edge), egui::StrokeKind::Inside);
-            let knob = if on { track.right() - 12.0 } else { track.left() + 12.0 };
-            p.circle_filled(Pos2::new(knob, track.center().y), 9.0, TEXT);
-            let color = if on { GOOD } else { TEXT };
-            p.galley(Pos2::new(track.right() + 8.0, r.center().y - galley.size().y / 2.0), galley, color);
-        }
-        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-    }
-
-    /// Whether the recording runs, for how many windows, as a line with its colour.
-    fn recording_line(on: bool) -> (String, Color32) {
-        if !on {
-            return (tr!("Aus: Es wird nichts aufgenommen.").to_string(), MUTED);
-        }
-        match deathclip::recording() {
-            (0, Some(trouble)) => (trf!("Aufnahme an, aber kein Spielfenster wird mitgeschnitten: {}", trouble), WARN),
-            (0, None) => (tr!("Aufnahme an: Jedes Spielfenster wird mitgeschnitten, sobald eines offen ist.").to_string(), MUTED),
-            (n, _) => (trf!("Aufnahme läuft: Von {} Spielfenstern sind immer die letzten Sekunden bereit, auch von verdeckten.", n), GOOD),
-        }
-    }
-
-    fn clips_card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
-        egui::Frame::NONE.fill(SURFACE).stroke(Stroke::new(1.0, CARD_EDGE)).corner_radius(12).inner_margin(egui::Margin { left: 16, right: 16, top: 14, bottom: 14 }).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            add(ui);
-        });
-    }
-
     /// One clip in the list: who, where, when, and its buttons.
-    fn clip_row(&mut self, ui: &mut egui::Ui, clip: &Clip) {
-        let playing = self.clips.player.as_ref().is_some_and(|(f, _)| *f == clip.file);
+    fn row(&mut self, ui: &mut egui::Ui, clip: &Clip) {
+        let playing = self.player.as_ref().is_some_and(|(f, _)| *f == clip.file);
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
-                ui.label(RichText::new(&clip.char).font(semi(13.5)).color(TEXT));
+                ui.label(RichText::new(Self::title(clip)).font(semi(13.5)).color(TEXT));
                 let mut sub = clip.when();
                 if let Some(m) = &clip.map {
                     sub = format!("{} · {}", m, sub);
@@ -256,38 +190,38 @@ impl App {
                 ui.label(RichText::new(sub).font(reg(11.5)).color(MUTED));
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let armed = self.clips.delete_ask.as_ref().is_some_and(|(f, _)| *f == clip.file);
+                let armed = self.delete_ask.as_ref().is_some_and(|(f, _)| *f == clip.file);
                 let del = if armed { RichText::new(tr!("Nochmal klicken: löschen")).font(reg(12.0)).color(BAD) } else { RichText::new(tr!("Löschen")).font(reg(12.0)).color(MUTED) };
                 if ui.button(del).clicked() {
                     if armed {
-                        self.clips.delete_ask = None;
+                        self.delete_ask = None;
                         if playing {
-                            self.clips_closed();
+                            self.close();
                         }
                         deathclip::delete(clip);
                     } else {
-                        self.clips.delete_ask = Some((clip.file.clone(), Instant::now()));
+                        self.delete_ask = Some((clip.file.clone(), Instant::now()));
                     }
                 }
                 if !playing && ui.button(RichText::new(tr!("Ansehen")).font(semi(12.0)).color(TEXT)).clicked() {
                     let p = Player::open(clip);
                     p.play();
-                    self.clips.player = Some((clip.file.clone(), p));
-                    self.clips.tex = None;
+                    self.player = Some((clip.file.clone(), p));
+                    self.tex = None;
                 }
             });
         });
     }
 
     /// The clip played: its picture, play and pause, the time.
-    fn clip_player(&mut self, ui: &mut egui::Ui, clip: &Clip) {
-        let Some((_, player)) = &self.clips.player else { return };
+    fn play(&mut self, ui: &mut egui::Ui, clip: &Clip) {
+        let Some((_, player)) = &self.player else { return };
         let (pos, playing, error, size) = player.status();
         if let Some(f) = player.take_frame() {
             let img = egui::ColorImage::from_rgba_unmultiplied([f.w as usize, f.h as usize], &f.rgba);
-            match &mut self.clips.tex {
+            match &mut self.tex {
                 Some(t) => t.set(img, TextureOptions::LINEAR),
-                None => self.clips.tex = Some(ui.ctx().load_texture("todesclip", img, TextureOptions::LINEAR)),
+                None => self.tex = Some(ui.ctx().load_texture("clip", img, TextureOptions::LINEAR)),
             }
         }
         if playing {
@@ -298,9 +232,10 @@ impl App {
         let mut close = false;
         let mut toggle = false;
         let mut seek = None;
-        Self::clips_card(ui, |ui| {
+        let tex = self.tex.clone();
+        card(ui, |ui| {
             ui.horizontal(|ui| {
-                let mut title = clip.char.clone();
+                let mut title = Self::title(clip);
                 if let Some(m) = &clip.map {
                     title = format!("{} · {}", title, m);
                 }
@@ -313,16 +248,15 @@ impl App {
             });
             ui.add_space(4.0);
             if let Some(e) = &error {
-                ui.add(egui::Label::new(RichText::new(e).font(reg(12.5)).color(BAD)).wrap());
-            } else if let Some(t) = &self.clips.tex {
+                note(ui, e, 12.5, BAD);
+            } else if let Some(t) = &tex {
                 let [w, h] = t.size();
                 let max_w = ui.available_width();
                 let max_h = (ui.ctx().content_rect().height() * 0.62).max(200.0);
                 let s = (max_w / w as f32).min(max_h / h as f32);
                 let shown = Vec2::new(w as f32 * s, h as f32 * s);
                 ui.vertical_centered(|ui| {
-                    let resp = ui.add(egui::Image::new((t.id(), shown)).sense(Sense::click()));
-                    if resp.clicked() {
+                    if ui.add(egui::Image::new((t.id(), shown)).sense(Sense::click())).clicked() {
                         toggle = true;
                     }
                 });
@@ -347,10 +281,10 @@ impl App {
                 platform::open(&clip.video_path().to_string_lossy());
             }
             if let Some(c) = &clip.cause {
-                ui.add(egui::Label::new(RichText::new(trf!("Wie: {}", c)).font(reg(11.5)).color(MUTED)).wrap());
+                note(ui, &trf!("Wie: {}", c), 11.5, MUTED);
             }
         });
-        if let Some((_, player)) = &self.clips.player {
+        if let Some((_, player)) = &self.player {
             if let Some(t) = seek {
                 player.seek(t);
             }
@@ -363,7 +297,225 @@ impl App {
             }
         }
         if close {
-            self.clips_closed();
+            self.close();
         }
+    }
+}
+
+impl App {
+    /// A 28 × 28 button at the top with its picture painted by `paint` (centre, background) and a
+    /// dot: on (green), or its last clip failed (red).
+    fn page_button(ui: &mut egui::Ui, active: bool, on: bool, failed: bool, tip: &str, paint: impl FnOnce(&egui::Painter, Pos2, bool, Color32)) -> egui::Response {
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(28.0, 28.0), Sense::click());
+        let p = ui.painter();
+        let lit = active || resp.hovered();
+        let bg = if active {
+            LINE
+        } else if resp.hovered() {
+            SURFACE
+        } else {
+            BG
+        };
+        if lit {
+            p.rect_filled(r, CornerRadius::same(7), bg);
+        }
+        paint(p, r.center(), lit, bg);
+        let dot = if failed {
+            Some(BAD)
+        } else if on {
+            Some(GOOD)
+        } else {
+            None
+        };
+        if let Some(dot) = dot {
+            p.circle_filled(r.right_top() + Vec2::new(-5.0, 7.0), 3.4, dot);
+            p.circle_stroke(r.right_top() + Vec2::new(-5.0, 7.0), 3.4, Stroke::new(1.5, BG));
+        }
+        resp.on_hover_text(tip)
+    }
+
+    /// The skull among the buttons at the top: opens the page of the death clips.
+    pub(super) fn skull_button(ui: &mut egui::Ui, active: bool) -> egui::Response {
+        let failed = deathclip::state().last.is_some_and(|(_, f)| f);
+        let tip = tr!("Todes-Clips: die Sekunden vor dem Tod eines Chars aus seinem eigenen Fenster, hier zum Ansehen");
+        Self::page_button(ui, active, deathclip::enabled(), failed, tip, |p, c, lit, bg| paint_skull(p, c + Vec2::new(0.0, 0.5), 0.88, if lit { TEXT } else { BONE }, bg))
+    }
+
+    /// The Emperium among the buttons at the top: opens the page of the WoE clips.
+    pub(super) fn emperium_button(ui: &mut egui::Ui, active: bool) -> egui::Response {
+        let failed = deathclip::state().last_woe.is_some_and(|(_, f)| f);
+        let tip = tr!("WoE-Clips: Aufnahmen, wenn deine Chars im WoE einen Spieler umhauen oder daran beteiligt sind");
+        Self::page_button(ui, active, deathclip::woe_enabled(), failed, tip, |p, c, lit, _| paint_emperium(p, c + Vec2::new(0.0, -0.5), 0.95, lit))
+    }
+
+    /// Ends playing on the pages that are not open (each player's thread stops with it).
+    pub(super) fn clips_closed(&mut self) {
+        if !self.show_clips {
+            self.clips.close();
+        }
+        if !self.show_woe {
+            self.woe.close();
+        }
+    }
+
+    /// Ends playing on both pages.
+    pub(super) fn clips_close_all(&mut self) {
+        self.clips.close();
+        self.woe.close();
+    }
+
+    /// The switch of a page: a toggle (green with the knob on the right when on, grey with it on
+    /// the left when off) and the state as a word beside it.
+    pub(super) fn clips_switch(ui: &mut egui::Ui, on: bool) -> egui::Response {
+        let state = if on { tr!("An") } else { tr!("Aus") };
+        let galley = ui.painter().layout_no_wrap(state.to_string(), semi(13.0), Color32::PLACEHOLDER);
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(46.0 + 8.0 + galley.size().x + 4.0, 26.0), Sense::click());
+        if ui.is_rect_visible(r) {
+            let p = ui.painter();
+            let track = Rect::from_min_size(Pos2::new(r.left(), r.center().y - 12.0), Vec2::new(46.0, 24.0));
+            let hover = resp.hovered();
+            let (fill, edge) = if on {
+                (if hover { GOOD.gamma_multiply(1.1) } else { GOOD }, GOOD)
+            } else {
+                (if hover { Color32::from_rgb(92, 97, 140) } else { Color32::from_rgb(74, 79, 118) }, MUTED)
+            };
+            p.rect(track, CornerRadius::same(12), fill, Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+            let knob = if on { track.right() - 12.0 } else { track.left() + 12.0 };
+            p.circle_filled(Pos2::new(knob, track.center().y), 9.0, TEXT);
+            let color = if on { GOOD } else { TEXT };
+            p.galley(Pos2::new(track.right() + 8.0, r.center().y - galley.size().y / 2.0), galley, color);
+        }
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    }
+
+    /// The switch and its label in one row; true when it was clicked.
+    fn switch_row(ui: &mut egui::Ui, on: bool, label: &str) -> bool {
+        ui.horizontal(|ui| {
+            let a = Self::clips_switch(ui, on);
+            let b = ui.add(egui::Label::new(RichText::new(label).font(semi(13.0)).color(TEXT)).wrap().sense(Sense::click()));
+            a.clicked() || b.clicked()
+        })
+        .inner
+    }
+
+    /// How many seconds before the event a page's clips hold: a slider from `MIN_SECS` to
+    /// `MAX_SECS`, saved as it is moved.
+    fn length_row(ui: &mut egui::Ui, page: Page) {
+        let (death, woe) = deathclip::lengths();
+        let mut secs = if page == Page::Woe { woe } else { death };
+        ui.horizontal_wrapped(|ui| {
+            let label = if page == Page::Woe { tr!("Länge vor dem Kill:") } else { tr!("Länge vor dem Tod:") };
+            ui.label(RichText::new(label).font(reg(12.5)).color(TEXT));
+            let slider = egui::Slider::new(&mut secs, deathclip::MIN_SECS..=deathclip::MAX_SECS).suffix(" s").integer();
+            if ui.add(slider).changed() {
+                let (d, w) = if page == Page::Woe { (death, secs) } else { (secs, woe) };
+                deathclip::set_lengths(d, w);
+                let _ = grindwatch::config::save_clip_secs(&grindwatch::config::config_path(), d, w);
+            }
+            ui.label(RichText::new(trf!("und {} s danach", deathclip::AFTER_SECS as u32)).font(reg(12.0)).color(MUTED));
+        });
+    }
+
+    /// Whether the recording runs for this page, for how many windows and with how much memory, as
+    /// a line with its colour.
+    fn recording_line(on: bool) -> (String, Color32) {
+        if !on {
+            return (tr!("Aus: Hier wird nichts aufgenommen.").to_string(), MUTED);
+        }
+        match deathclip::recording() {
+            (0, _, Some(trouble)) => (trf!("Aufnahme an, aber kein Spielfenster wird mitgeschnitten: {}", trouble), WARN),
+            (0, _, None) => (tr!("Aufnahme an: Jedes Spielfenster wird mitgeschnitten, sobald eines offen ist.").to_string(), MUTED),
+            (n, bytes, _) => (trf!("Aufnahme läuft für {} Spielfenster, auch verdeckte; der Mitschnitt belegt {} MB Arbeitsspeicher.", n, (bytes + 512 * 1024) / (1024 * 1024)), GOOD),
+        }
+    }
+
+    /// The page of the death clips.
+    pub(super) fn clips_view(&mut self, ui: &mut egui::Ui) {
+        let st = deathclip::state();
+        self.clips.refresh(Page::Deaths, st.version);
+        ui.add_space(10.0);
+        card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
+                paint_skull(ui.painter(), r.center(), 0.95, BONE, SURFACE);
+                ui.label(RichText::new(tr!("Todes-Clips")).font(semi(14.5)).color(TEXT));
+            });
+            ui.add_space(8.0);
+            // The switch first, plain to see (the checkbox of 1.3.295 was a dark ring on the dark
+            // card, a player did not find it).
+            let on = deathclip::enabled();
+            if Self::switch_row(ui, on, tr!("Bei einem Tod automatisch aufnehmen")) {
+                deathclip::set_enabled(!on);
+                let _ = grindwatch::config::save_death_clips(&grindwatch::config::config_path(), !on);
+            }
+            ui.add_space(4.0);
+            Self::length_row(ui, Page::Deaths);
+            ui.add_space(4.0);
+            note(ui, tr!("Stirbt ein Char, speichert der Tracker die Sekunden vor seinem Tod als Clip, aus dem Fenster genau dieses Chars, auch wenn andere Fenster davor lagen. Die Clips bleiben auf diesem PC und lassen sich hier ansehen."), 12.5, MUTED);
+            ui.add_space(4.0);
+            let (text, color) = Self::recording_line(deathclip::enabled());
+            note(ui, &text, 12.5, color);
+            if let Some(b) = &st.busy {
+                note(ui, b, 12.5, WARN);
+                ui.ctx().request_repaint_after(Duration::from_millis(500));
+            } else if let Some((text, failed)) = &st.last {
+                note(ui, text, 12.5, if *failed { BAD } else { GOOD });
+            }
+            ui.add_space(2.0);
+            note(ui, &trf!("Minimierte Fenster zeigen nichts, Ton gibt es keinen. Es bleiben die letzten {} Clips.", deathclip::KEEP), 11.5, MUTED);
+        });
+        self.clips.player_card(ui);
+        ui.add_space(10.0);
+        self.clips.list_card(ui, Page::Deaths);
+    }
+
+    /// The page of the WoE clips.
+    pub(super) fn woe_view(&mut self, ui: &mut egui::Ui) {
+        let st = deathclip::state();
+        self.woe.refresh(Page::Woe, st.version);
+        ui.add_space(10.0);
+        card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
+                paint_emperium(ui.painter(), r.center(), 0.95, false);
+                ui.label(RichText::new(tr!("WoE-Clips")).font(semi(14.5)).color(TEXT));
+            });
+            ui.add_space(8.0);
+            let on = deathclip::woe_enabled();
+            if Self::switch_row(ui, on, tr!("Bei Kills automatisch aufnehmen")) {
+                deathclip::set_woe_enabled(!on);
+                let _ = grindwatch::config::save_woe_clips(&grindwatch::config::config_path(), !on);
+            }
+            ui.add_space(4.0);
+            Self::length_row(ui, Page::Woe);
+            ui.add_space(4.0);
+            note(
+                ui,
+                &trf!(
+                    "Haut einer deiner Chars einen Spieler um („Du hast … kampfunfähig gemacht“), speichert der Tracker die Sekunden davor als Clip: für diesen Char und für jeden deiner Chars, der demselben Spieler in den {} Sekunden davor Schaden gemacht hat. Jeder Clip zeigt das Fenster genau dieses Chars, auch wenn andere Fenster davor lagen.",
+                    deathclip::ASSIST_SECS as u32
+                ),
+                12.5,
+                MUTED,
+            );
+            ui.add_space(4.0);
+            note(ui, tr!("Damit die Beteiligung zählt, müssen im Spiel die Kampfmeldungen über zugefügten Schaden an sein. Fällt der Spieler durch jemanden, der nicht dein Char ist, meldet das Spiel seinen Tod nicht: dann gibt es keinen Clip."), 12.0, WARN);
+            ui.add_space(4.0);
+            let (text, color) = Self::recording_line(deathclip::woe_enabled());
+            note(ui, &text, 12.5, color);
+            if let Some(b) = &st.busy {
+                note(ui, b, 12.5, WARN);
+                ui.ctx().request_repaint_after(Duration::from_millis(500));
+            } else if let Some((text, failed)) = &st.last_woe {
+                note(ui, text, 12.5, if *failed { BAD } else { GOOD });
+            }
+            ui.add_space(2.0);
+            note(ui, &trf!("Minimierte Fenster zeigen nichts, Ton gibt es keinen. Es bleiben die letzten {} Clips.", deathclip::KEEP), 11.5, MUTED);
+        });
+        self.woe.player_card(ui);
+        ui.add_space(10.0);
+        self.woe.list_card(ui, Page::Woe);
     }
 }

@@ -8007,6 +8007,16 @@ impl Engine {
         }
         let mut chat = self.read_chats(id, now);
         let hits = std::mem::take(&mut chat.hits);
+        // WoE-Clips (when switched on): the character's hits on players and the players it knocked
+        // down; a kill makes a clip for it and for the characters that hit that player shortly
+        // before (see `deathclip::WoeWatch`).
+        let slain = std::mem::take(&mut chat.slain);
+        if let Some(c) = self.clients.get(&id).filter(|_| grindwatch::deathclip::woe_enabled()) {
+            if let Some(name) = c.name.clone() {
+                let unix = self.wall(now).timestamp_millis() as f64 / 1000.0;
+                grindwatch::deathclip::woe_lines(&name, c.map.as_deref(), id, unix, &hits, &slain);
+            }
+        }
         // Alone on its map (among the clients here), a character shares EXP with nobody.
         let solo = self.clients.get(&id).and_then(|c| c.map.clone()).map_or(false, |m| {
             !self.clients.iter().any(|(o, oc)| *o != id && !oc.out_of_game() && oc.map.as_ref().map_or(false, |om| same_map(om, &m)))

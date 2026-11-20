@@ -155,6 +155,77 @@ pub fn parse_hit(line: &str) -> Option<Hit> {
     Some(Hit { monster: monster(name), dmg, taken: got < gave })
 }
 
+/// The words before and after the name in the line of a player the own character knocked down
+/// (`MSI_SLAIN`), letters only as `letters` gives them. Not its sister `MSI_SLAINBY` ("You have
+/// been knocked down by %s."), whose words differ by far more than the edits allowed.
+const SLAIN: [(&str, &str); 8] = [
+    // English "You have knocked down %s."
+    ("youhaveknockeddown", ""),
+    // German "Du hast %s kampfunfähig gemacht."
+    ("duhast", "kampfunfahiggemacht"),
+    // French "Vous avez mis %s hors de combat."
+    ("vousavezmis", "horsdecombat"),
+    // Spanish (two tables) "Has dejado fuera de combate a %s.", "Derribaste a %s."
+    ("hasdejadofueradecombatea", ""),
+    ("derribastea", ""),
+    // Portuguese "Você foi derrubado %s." (the one knocked down by someone ends in "por %s")
+    ("vocefoiderrubado", ""),
+    // Indonesian "%s telah dibuat tidak dapat bertarung."
+    ("", "telahdibuattidakdapatbertarung"),
+    // Turkish "%s'yi savaş dışı bıraktınız."
+    ("", "savasdisibiraktiniz"),
+];
+
+/// The player a battle log or chat line says the own character knocked down (the game's line when
+/// it kills a player, in PvP and the War of Emperium), as read.
+pub fn parse_slain(line: &str) -> Option<String> {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    // Every split of the line into fixed words, name and fixed words is tried; the one closest to
+    // a form wins (the first one within the edits allowed took "a Mateo" for the Spanish "… de
+    // combate a Mateo", one edit from the words without the "a").
+    let mut best: Option<(usize, String)> = None;
+    for (pre, post) in SLAIN {
+        for p in 0..=words.len() {
+            if pre.is_empty() && p > 0 {
+                break;
+            }
+            let dp = strsim::osa_distance(&letters(&words[..p].join(" ")), pre);
+            if dp > MAX_EDITS.min(pre.len() / 4) {
+                continue;
+            }
+            for q in 0..words.len().saturating_sub(p) {
+                if post.is_empty() && q > 0 {
+                    break;
+                }
+                let dq = strsim::osa_distance(&letters(&words[words.len() - q..].join(" ")), post);
+                if dq > MAX_EDITS.min(post.len() / 4) {
+                    continue;
+                }
+                let mut name = words[p..words.len() - q].join(" ");
+                // The sentence's full stop, and the Turkish suffix after the name ("'yi").
+                name = name.trim_end_matches(['.', ',', '!']).to_string();
+                if post.starts_with("savas") {
+                    if let Some(i) = name.rfind(['\'', '’', '`']) {
+                        name.truncate(i);
+                    }
+                }
+                let name = name.trim().to_string();
+                // Portuguese: "Você foi derrubado por %s." is the own character knocked down.
+                if pre == "vocefoiderrubado" && name.split_whitespace().next().is_some_and(|w| letters(w) == "por") {
+                    continue;
+                }
+                if name.chars().filter(|c| c.is_alphanumeric()).count() < 2 {
+                    continue;
+                }
+                if best.as_ref().is_none_or(|b| dp + dq < b.0) {
+                    best = Some((dp + dq, name));
+                }
+            }
+        }
+    }
+    best.map(|b| b.1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,5 +294,40 @@ mod tests {
         assert_eq!(parse_hit("[Orc Archer] inflicted '074' damage."), None);
         assert_eq!(parse_hit("[Orc Archer] inflicted '0' damage."), None);
         assert_eq!(parse_hit("[Orc Archer] inflicted '12' '34' damage."), None);
+    }
+    #[test]
+    fn the_player_the_own_character_knocked_down_in_every_language() {
+        let slain = |l: &str| parse_slain(l);
+        assert_eq!(slain("You have knocked down Lisel_Hexe."), Some("Lisel_Hexe".into()));
+        assert_eq!(slain("Du hast -Sandra- kampfunfähig gemacht."), Some("-Sandra-".into()));
+        assert_eq!(slain("Vous avez mis Big Boss hors de combat."), Some("Big Boss".into()));
+        assert_eq!(slain("Has dejado fuera de combate a Mateo."), Some("Mateo".into()));
+        assert_eq!(slain("Derribaste a Mateo."), Some("Mateo".into()));
+        assert_eq!(slain("Você foi derrubado Mateo."), Some("Mateo".into()));
+        assert_eq!(slain("Mateo telah dibuat tidak dapat bertarung."), Some("Mateo".into()));
+        assert_eq!(slain("Mateo'yi savaş dışı bıraktınız."), Some("Mateo".into()));
+        // OCR slips in the words.
+        assert_eq!(slain("You have knocked dovvn Lisel_Hexe"), Some("Lisel_Hexe".into()));
+        assert_eq!(slain("Du hast -Sandra- kampfunfahig gemacht"), Some("-Sandra-".into()));
+    }
+
+    #[test]
+    fn being_knocked_down_and_other_lines_are_no_kill() {
+        for l in [
+            "You have been knocked down by Lisel_Hexe.",
+            "Du wurdest von -Sandra- kampfunfähig gemacht.",
+            "Vous avez été mis hors de combat par Big Boss.",
+            "Has quedado fuera de combate a manos de Mateo.",
+            "Te derribó Mateo.",
+            "Você foi derrubado por Mateo.",
+            "Menjadi tidak dapat bertarung oleh Mateo.",
+            "Mateo tarafından savaş dışı bırakıldınız.",
+            "You are incapacitated. Press the ESC key to open the selection window.",
+            "[Lisel_Hexe] received '5940' damage.",
+            "You got Fly Wing (1).",
+            "1056' EXP received",
+        ] {
+            assert_eq!(parse_slain(l), None, "{l}");
+        }
     }
 }
