@@ -371,6 +371,8 @@ fn main() {
     if cfg.game_priority {
         platform::game_priority_on(false);
     }
+    // Todes-Clips: the switch on the page with the skull at the top.
+    grindwatch::deathclip::set_enabled(cfg.death_clips);
 
     // Data that earlier versions kept under misread character names joins the real names (or
     // goes, when the name was no name at all) before anything reads the files; on the first
