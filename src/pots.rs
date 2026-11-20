@@ -234,17 +234,61 @@ pub(crate) fn read_digits(f: &Rgba, x0: i32, y0: i32, next_x: i32, rows: usize) 
     text.parse().ok().filter(|n| *n > 0)
 }
 
+/// Row of a slot from which the pale shadow under its icon lies, and the shine in its place.
+const SHINE_TOP: i32 = 12;
+/// Pixels of the shine in the lower part of a slot from which it counts as shining (a slot with
+/// it showed 143 of them; an icon with a few pixels of these colours does not make one).
+const SHINE_MIN: u32 = 24;
+
+/// A pixel of the pink shine the client lays behind an item the character got since the player
+/// last pointed at it, where the slot's pale shadow lies otherwise: full red, nearly full blue,
+/// the less green the deeper it is ((255, 132, 247) in its middle, (255, 222, 255) at its edge).
+fn shine(p: [u8; 4]) -> bool {
+    p[0] >= 250 && p[2] >= 240 && p[1] < 240 && p[0] - p[1] >= 12
+}
+
+/// Whether the slot at (bx, by) shows the shine behind its icon.
+fn shines(f: &Rgba, bx: i32, by: i32) -> bool {
+    let mut n = 0;
+    for y in by + SHINE_TOP..by + 28 {
+        for x in bx + 4..bx + 30 {
+            if px(f, x, y).is_some_and(shine) {
+                n += 1;
+            }
+        }
+    }
+    n >= SHINE_MIN
+}
+
+/// The pale shadow that lies where a pixel of the shine is, by how deep the shine is there: the
+/// shadow's deepest colour is (206, 214, 231) under the shine's (255, 132, 247), white where the
+/// shine fades out (measured on two slots of the same item, one with the shine and one without,
+/// pixel for pixel, 20.11.2026).
+fn under_shine(p: [u8; 4]) -> [u8; 4] {
+    let t = (255 - p[1] as u32) * 11;
+    let c = |deep: u32| (255 - (deep * t / 1230).min(255)) as u8;
+    [c(49), c(41), c(24), p[3]]
+}
+
 /// The signature of the slot whose top-left corner is (bx, by): its icon is drawn at (bx + 4,
-/// by + 2), the signature covers the 18 x 18 px from 2 px into the icon.
+/// by + 2), the signature covers the 18 x 18 px from 2 px into the icon. A slot with the pink
+/// shine of a new item reads as the same slot without it: the shine alone moved the signature of
+/// an item by 114 (the same chalice in two inventories of the user, 20.11.2026, all of it in the
+/// lowest third), and a known item is only known within `KNOWN_NEAR` = 120 of its entry, so a
+/// stack of Cheese bought a moment ago was no Cheese for the tracker, not put to the SP potions
+/// and its weight not known, until the player pointed at it.
 pub(crate) fn signature(f: &Rgba, bx: i32, by: i32) -> Sig {
     let mut sig = [0u8; 27];
     let b = SIG_SIDE / 3;
+    let shining = shines(f, bx, by);
     for by3 in 0..3 {
         for bx3 in 0..3 {
             let mut sum = [0u32; 3];
             for y in 0..b {
                 for x in 0..b {
-                    if let Some(p) = px(f, bx + SIG_X + bx3 * b + x, by + SIG_Y + by3 * b + y) {
+                    let row = by + SIG_Y + by3 * b + y;
+                    if let Some(p) = px(f, bx + SIG_X + bx3 * b + x, row) {
+                        let p = if shining && row >= by + SHINE_TOP && shine(p) { under_shine(p) } else { p };
                         for c in 0..3 {
                             sum[c] += p[c] as u32;
                         }
@@ -2408,6 +2452,53 @@ mod tests {
         let mut s = stock(0, 0.0, None);
         calibrate(&mut s, 2.0);
         assert_eq!(s.rate, None);
+    }
+
+    /// A slot as the inventory draws it: the pale shadow under the icon, or the pink shine of an
+    /// item got since the player last pointed at it in its place (colours as measured on the
+    /// user's clients, 20.11.2026), and a yellow icon with a dark outline over it.
+    fn slot_picture(shine: bool) -> Rgba {
+        let mut f = Rgba::new(40, 40);
+        f.data.fill(255);
+        let mut put = |x: u32, y: u32, c: [u8; 3]| {
+            let i = ((y * 40 + x) * 4) as usize;
+            f.data[i..i + 3].copy_from_slice(&c);
+        };
+        for y in 15..28 {
+            for x in 4..30 {
+                let edge = y == 15 || y == 27 || x < 6 || x > 27;
+                put(
+                    x,
+                    y,
+                    match (shine, edge) {
+                        (false, false) => [206, 214, 231],
+                        (false, true) => [231, 239, 247],
+                        (true, false) => [255, 132, 247],
+                        (true, true) => [255, 206, 255],
+                    },
+                );
+            }
+        }
+        for y in 4..22 {
+            for x in 10..22 {
+                put(x, y, if y == 4 || y == 21 || x == 10 || x == 21 { [60, 50, 40] } else { [250, 215, 170] });
+            }
+        }
+        f
+    }
+
+    /// The same item with and without the shine is one item, near enough to be known by its name
+    /// (`KNOWN_NEAR`); read as it is drawn, the shine alone moves it about as far as that limit.
+    #[test]
+    fn the_shine_behind_a_new_item_does_not_change_what_it_is() {
+        let (plain, shining) = (slot_picture(false), slot_picture(true));
+        assert!(!shines(&plain, 0, 0) && shines(&shining, 0, 0));
+        let apart = distance(&signature(&plain, 0, 0), &signature(&shining, 0, 0));
+        assert!(apart <= 30, "{apart}");
+        // What the shine does to the picture itself, without being taken out: the lowest third.
+        let raw = |f: &Rgba, x: u32, y: u32| f.px(x, y);
+        let moved: u32 = (14..20).flat_map(|y| (6..24).map(move |x| (x, y))).map(|(x, y)| (0..3).map(|c| raw(&plain, x, y)[c].abs_diff(raw(&shining, x, y)[c]) as u32).sum::<u32>()).sum::<u32>() / 36;
+        assert!(moved >= 90, "{moved}");
     }
 
     #[test]
