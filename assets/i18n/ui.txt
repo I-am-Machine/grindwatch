@@ -2590,16 +2590,6 @@ en: Death clips: the seconds before a char's death from its own window, to watch
 fr: Clips de mort : les secondes avant la mort d'un perso depuis sa propre fenêtre, à regarder ici
 es: Clips de muerte: los segundos antes de la muerte de un pj desde su propia ventana, para verlos aquí
 
-de: WoE-Clips: Aufnahmen, wenn deine Chars im WoE einen Spieler umhauen oder daran beteiligt sind
-en: WoE clips: recordings when your chars knock a player down in WoE or take part in it
-fr: Clips de WoE : enregistrements quand tes persos mettent un joueur hors de combat en WoE ou y participent
-es: Clips de WoE: grabaciones cuando tus pjs dejan fuera de combate a un jugador en la WoE o participan en ello
-
-de: Länge vor dem Kill:
-en: Length before the kill:
-fr: Durée avant le kill :
-es: Duración antes del kill:
-
 de: Länge vor dem Tod:
 en: Length before the death:
 fr: Durée avant la mort :
@@ -2620,16 +2610,6 @@ en: WoE clips
 fr: Clips de WoE
 es: Clips de WoE
 
-de: Bei Kills automatisch aufnehmen
-en: Record kills automatically
-fr: Enregistrer automatiquement les kills
-es: Grabar kills automáticamente
-
-de: Damit die Beteiligung zählt, müssen im Spiel die Kampfmeldungen über zugefügten Schaden an sein. Fällt der Spieler durch jemanden, der nicht dein Char ist, meldet das Spiel seinen Tod nicht: dann gibt es keinen Clip.
-en: For taking part to count, the battle messages about damage dealt must be on in the game. If the player falls to someone who is not one of your chars, the game doesn't report his death: then there is no clip.
-fr: Pour que la participation compte, les messages de combat sur les dégâts infligés doivent être activés dans le jeu. Si le joueur tombe sous les coups de quelqu'un qui n'est pas un de tes persos, le jeu ne signale pas sa mort : il n'y a alors pas de clip.
-es: Para que cuente la participación, los mensajes de combate sobre el daño infligido deben estar activados en el juego. Si el jugador cae ante alguien que no es uno de tus pjs, el juego no avisa de su muerte: entonces no hay clip.
-
 de: {}: Kill an {}
 en: {}: kill on {}
 fr: {} : kill sur {}
@@ -2649,11 +2629,6 @@ de: Aufnahme läuft für {} Spielfenster, auch verdeckte; der Mitschnitt belegt 
 en: Recording {} game windows, also covered ones; the recording takes {} MB of memory.
 fr: Enregistrement de {} fenêtres de jeu, même cachées ; l'enregistrement occupe {} Mo de mémoire.
 es: Grabando {} ventanas del juego, también las tapadas; la grabación ocupa {} MB de memoria.
-
-de: Haut einer deiner Chars einen Spieler um („Du hast … kampfunfähig gemacht“), speichert der Tracker die Sekunden davor als Clip: für diesen Char und für jeden deiner Chars, der demselben Spieler in den {} Sekunden davor Schaden gemacht hat. Jeder Clip zeigt das Fenster genau dieses Chars, auch wenn andere Fenster davor lagen.
-en: When one of your chars knocks a player down ("You have knocked down …"), the tracker keeps the seconds before it as a clip: for that char and for each of your chars that damaged the same player in the {} seconds before. Each clip shows exactly that char's window, even when other windows lay over it.
-fr: Quand un de tes persos met un joueur hors de combat (« Vous avez mis … hors de combat »), le tracker garde les secondes d'avant en clip : pour ce perso et pour chacun de tes persos qui a infligé des dégâts au même joueur dans les {} secondes précédentes. Chaque clip montre la fenêtre de ce perso précisément, même si d'autres fenêtres la recouvraient.
-es: Cuando uno de tus pjs deja fuera de combate a un jugador («Has dejado fuera de combate a …»), el tracker guarda los segundos anteriores como clip: para ese pj y para cada uno de tus pjs que hizo daño al mismo jugador en los {} segundos anteriores. Cada clip muestra la ventana de ese pj exactamente, aunque otras ventanas estuvieran encima.
 
 de: Kill von {} an {}
 en: Kill of {} on {}
@@ -2679,3 +2654,38 @@ de: Kein Clip ({}): {}
 en: No clip ({}): {}
 fr: Pas de clip ({}) : {}
 es: Sin clip ({}): {}
+
+de: WoE-Clips: jeder Kampf deiner Chars gegen einen Spieler im WoE, aus dem Fenster des Chars
+en: WoE clips: every fight of your chars against a player in WoE, from the char's window
+fr: Clips de WoE : chaque combat de tes persos contre un joueur en WoE, depuis la fenêtre du perso
+es: Clips de WoE: cada combate de tus pjs contra un jugador en la WoE, desde la ventana del pj
+
+de: Länge vor dem letzten Treffer:
+en: Length before the last hit:
+fr: Durée avant le dernier coup :
+es: Duración antes del último golpe:
+
+de: Kämpfe gegen Spieler im WoE automatisch aufnehmen
+en: Record fights against players in WoE automatically
+fr: Enregistrer automatiquement les combats contre des joueurs en WoE
+es: Grabar automáticamente los combates contra jugadores en la WoE
+
+de: Ob der Spieler wirklich umgefallen ist, schreibt das Spiel nicht zuverlässig in den Chat. Darum entsteht für jeden Kampf ein Clip, auch wenn er entkommt. Damit die Treffer zählen, müssen im Spiel die Kampfmeldungen über zugefügten Schaden an sein. Treffer auf Emperium und Wächter zählen nicht.
+en: Whether the player really fell is not written reliably to the chat by the game. That's why every fight makes a clip, even if he gets away. For the hits to count, the battle messages about damage dealt must be on in the game. Hits on the Emperium and guardians don't count.
+fr: Le jeu n'écrit pas de façon fiable dans le chat si le joueur est vraiment tombé. C'est pourquoi chaque combat donne un clip, même s'il s'échappe. Pour que les coups comptent, les messages de combat sur les dégâts infligés doivent être activés dans le jeu. Les coups sur l'Emperium et les gardiens ne comptent pas.
+es: El juego no escribe de forma fiable en el chat si el jugador cayó de verdad. Por eso cada combate da un clip, aunque escape. Para que cuenten los golpes, los mensajes de combate sobre el daño infligido deben estar activados en el juego. Los golpes al Emperium y a los guardianes no cuentan.
+
+de: {}: Kampf gegen {}
+en: {}: fight against {}
+fr: {} : combat contre {}
+es: {}: combate contra {}
+
+de: Macht einer deiner Chars auf einer WoE-Map einem Spieler Schaden, zählt das als Kampf. Trifft er ihn {} Sekunden lang nicht mehr, ist der Kampf vorbei und der Tracker speichert einen Clip aus dem Fenster genau dieses Chars: die eingestellten Sekunden vor dem letzten Treffer und {} danach. Fällt der Spieler durch deinen Treffer oder kurz danach durch jemand anderen, siehst du es im Clip.
+en: When one of your chars damages a player on a WoE map, that counts as a fight. Once it hasn't hit him for {} seconds, the fight is over and the tracker keeps a clip from exactly that char's window: the set seconds before the last hit and {} after. If the player falls to your hit or shortly after to someone else, you see it in the clip.
+fr: Quand un de tes persos inflige des dégâts à un joueur sur une carte de WoE, cela compte comme un combat. S'il ne le touche plus pendant {} secondes, le combat est terminé et le tracker garde un clip depuis la fenêtre de ce perso précisément : les secondes réglées avant le dernier coup et {} après. Si le joueur tombe sous ton coup ou peu après sous celui de quelqu'un d'autre, tu le vois dans le clip.
+es: Cuando uno de tus pjs hace daño a un jugador en un mapa de WoE, eso cuenta como combate. Si deja de golpearle durante {} segundos, el combate termina y el tracker guarda un clip de la ventana de ese pj exactamente: los segundos ajustados antes del último golpe y {} después. Si el jugador cae por tu golpe o poco después por otro, lo ves en el clip.
+
+de: {} gegen {}
+en: {} against {}
+fr: {} contre {}
+es: {} contra {}
