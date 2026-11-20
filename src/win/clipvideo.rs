@@ -1,17 +1,15 @@
-//! The Windows side of the death clips (`crate::deathclip`): where NVIDIA puts its replays, the
-//! length of a video, the cut through the transcoder of Windows, the frames of a video one by one
-//! (Media Foundation), and where a game window lay on the screen. All of it reads; only `cut`
-//! writes, the clip's own file.
+//! The Windows side of the death clips (`crate::deathclip`): pictures of the recording packed as
+//! JPEG and back (the image codecs of Windows), the clip written as MP4 (H.264, the sink writer of
+//! Media Foundation, with the graphics card's encoder where there is one), its length, and its
+//! frames one by one for the player. The recording itself is `cliprec`.
 
-use crate::deathclip::{Area, Place};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::OnceLock;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use windows::core::{Interface, GUID, HSTRING};
-use windows::Foundation::TimeSpan;
-use windows::Media::MediaProperties::{MediaEncodingProfile, VideoEncodingQuality};
-use windows::Media::Transcoding::MediaTranscoder;
-use windows::Storage::StorageFile;
+use windows::core::{Array, Interface, GUID, HSTRING};
+use windows::Foundation::{PropertyType, PropertyValue};
+use windows::Graphics::Imaging::{BitmapAlphaMode, BitmapDecoder, BitmapEncoder, BitmapPixelFormat, BitmapPropertySet, BitmapTransform, BitmapTypedValue, ColorManagementMode, ExifOrientationMode};
+use windows::Security::Cryptography::CryptographicBuffer;
+use windows::Storage::Streams::{Buffer, InMemoryRandomAccessStream, InputStreamOptions};
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Variant::{VT_I8, VT_UI8};
@@ -38,114 +36,132 @@ fn mf() -> Result<(), String> {
     STARTED.get_or_init(|| unsafe { MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET).map_err(err) }).clone()
 }
 
-/// Where the game window `hwnd` lies, its monitor and how much of it is to be seen. Read-only.
-pub fn place(hwnd: isize) -> Option<Place> {
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
-    let a = super::capture::client_area(hwnd)?;
-    if a.minimized {
-        return None;
+/// A picture (BGRA rows, `pitch` bytes apart) packed as JPEG at `quality` (0..1).
+pub fn jpeg_encode(bgra: &[u8], w: u32, h: u32, pitch: usize, quality: f32) -> Result<Vec<u8>, String> {
+    let row = w as usize * 4;
+    let tight: std::borrow::Cow<[u8]> = if pitch == row {
+        std::borrow::Cow::Borrowed(&bgra[..row * h as usize])
+    } else {
+        std::borrow::Cow::Owned((0..h as usize).flat_map(|y| bgra[y * pitch..y * pitch + row].iter().copied()).collect())
+    };
+    let run = || -> windows::core::Result<Vec<u8>> {
+        let stream = InMemoryRandomAccessStream::new()?;
+        let opts = BitmapPropertySet::new()?;
+        opts.Insert(&HSTRING::from("ImageQuality"), &BitmapTypedValue::Create(&PropertyValue::CreateSingle(quality)?, PropertyType::Single)?)?;
+        let enc = BitmapEncoder::CreateWithEncodingOptionsAsync(BitmapEncoder::JpegEncoderId()?, &stream, &opts)?.join()?;
+        enc.SetPixelData(BitmapPixelFormat::Bgra8, BitmapAlphaMode::Ignore, w, h, 96.0, 96.0, &tight)?;
+        enc.FlushAsync()?.join()?;
+        let n = stream.Size()? as u32;
+        let buf = Buffer::Create(n)?;
+        let got = stream.GetInputStreamAt(0)?.ReadAsync(&buf, n, InputStreamOptions::None)?.join()?;
+        let mut out = Array::<u8>::new();
+        CryptographicBuffer::CopyToByteArray(&got, &mut out)?;
+        Ok(out.to_vec())
+    };
+    run().map_err(err)
+}
+
+/// A JPEG unpacked: its size and its pixels as BGRA, top row first.
+pub fn jpeg_decode(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    let run = || -> windows::core::Result<(u32, u32, Vec<u8>)> {
+        let stream = InMemoryRandomAccessStream::new()?;
+        stream.WriteAsync(&CryptographicBuffer::CreateFromByteArray(bytes)?)?.join()?;
+        stream.Seek(0)?;
+        let dec = BitmapDecoder::CreateAsync(&stream)?.join()?;
+        let (w, h) = (dec.PixelWidth()?, dec.PixelHeight()?);
+        let px = dec
+            .GetPixelDataTransformedAsync(BitmapPixelFormat::Bgra8, BitmapAlphaMode::Ignore, &BitmapTransform::new()?, ExifOrientationMode::IgnoreExifOrientation, ColorManagementMode::DoNotColorManage)?
+            .join()?
+            .DetachPixelData()?;
+        Ok((w, h, px.to_vec()))
+    };
+    run().map_err(err)
+}
+
+/// One picture of the recording for `write_clip`: unix seconds and the JPEG.
+pub struct Still<'a> {
+    pub t: f64,
+    pub jpeg: &'a [u8],
+}
+
+/// Writes the pictures as an MP4 clip into `dst`: H.264 at about 3 Mbit/s, each picture shown
+/// until the next one comes (the recording's own timing). Pictures of another size than the first
+/// (the window was resized meanwhile) are left out. Returns the clip's length in seconds.
+pub fn write_clip(stills: &[Still], dst: &Path) -> Result<f64, String> {
+    mf()?;
+    let first = stills.first().ok_or("keine Bilder")?;
+    let (w0, h0, _) = jpeg_decode(first.jpeg)?;
+    // The encoder wants even sizes.
+    let (w, h) = (w0 & !1, h0 & !1);
+    if w < 16 || h < 16 {
+        return Err("Bild zu klein".into());
     }
-    let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let t0 = first.t;
+    let size = ((w as u64) << 32) | h as u64;
+    let rate = (10u64 << 32) | 1;
+    let square = (1u64 << 32) | 1;
     unsafe {
-        let m = MonitorFromWindow(HWND(hwnd as *mut _), MONITOR_DEFAULTTONEAREST);
-        if !GetMonitorInfoW(m, &mut info).as_bool() {
-            return None;
-        }
-    }
-    let r = info.rcMonitor;
-    let visible = super::capture::visible_shares(&[hwnd]).first().map_or(0.0, |v| v.1);
-    Some(Place {
-        window: Area { x: a.x, y: a.y, w: a.w, h: a.h },
-        monitor: Area { x: r.left, y: r.top, w: (r.right - r.left).max(0) as u32, h: (r.bottom - r.top).max(0) as u32 },
-        primary: info.dwFlags & 1 != 0,
-        visible,
-    })
-}
-
-/// NVIDIA's folder for its videos, as the NVIDIA App keeps it (`DefaultPathW`, UTF-16).
-fn nvidia_folder() -> Option<PathBuf> {
-    use windows::Win32::Foundation::ERROR_SUCCESS;
-    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RRF_RT_REG_SZ};
-    let key = HSTRING::from("Software\\NVIDIA Corporation\\Global\\ShadowPlay\\NVSPCAPS");
-    let name = HSTRING::from("DefaultPathW");
-    let mut buf = vec![0u8; 4096];
-    let mut len = buf.len() as u32;
-    let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, &key, &name, RRF_RT_REG_BINARY | RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut len)) };
-    if r != ERROR_SUCCESS {
-        return None;
-    }
-    let wide: Vec<u16> = buf[..(len as usize).min(buf.len())].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
-    let s = String::from_utf16_lossy(&wide).trim().to_string();
-    (!s.is_empty()).then(|| PathBuf::from(s))
-}
-
-/// The folders a replay may land in, with how deep to look: NVIDIA's own (a folder per game in
-/// it), and the user's video folder.
-fn save_folders() -> Vec<(PathBuf, u32)> {
-    let mut v = Vec::new();
-    if let Some(d) = nvidia_folder() {
-        v.push((d, 2));
-    }
-    if let Some(home) = std::env::var_os("USERPROFILE") {
-        let videos = Path::new(&home).join("Videos");
-        if !v.iter().any(|(d, _)| d.starts_with(&videos)) {
-            v.push((videos, 3));
-        }
-    }
-    v
-}
-
-fn videos_since(dir: &Path, depth: u32, since: SystemTime, skip: &Path, out: &mut Vec<(SystemTime, PathBuf)>) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    for e in rd.flatten() {
-        let p = e.path();
-        let Ok(m) = e.metadata() else { continue };
-        if m.is_dir() {
-            if depth > 0 && p != skip {
-                videos_since(&p, depth - 1, since, skip, out);
+        let mut attrs: Option<IMFAttributes> = None;
+        MFCreateAttributes(&mut attrs, 2).map_err(err)?;
+        let attrs = attrs.ok_or("keine Attribute")?;
+        attrs.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1).map_err(err)?;
+        attrs.SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, 1).map_err(err)?;
+        let _ = std::fs::remove_file(dst);
+        let writer = MFCreateSinkWriterFromURL(&HSTRING::from(dst.as_os_str()), None::<&IMFByteStream>, &attrs).map_err(err)?;
+        let out = MFCreateMediaType().map_err(err)?;
+        out.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(err)?;
+        out.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264).map_err(err)?;
+        out.SetUINT32(&MF_MT_AVG_BITRATE, 3_000_000).map_err(err)?;
+        out.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32).map_err(err)?;
+        out.SetUINT64(&MF_MT_FRAME_SIZE, size).map_err(err)?;
+        out.SetUINT64(&MF_MT_FRAME_RATE, rate).map_err(err)?;
+        out.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, square).map_err(err)?;
+        let stream = writer.AddStream(&out).map_err(err)?;
+        let input = MFCreateMediaType().map_err(err)?;
+        input.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(err)?;
+        input.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32).map_err(err)?;
+        input.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32).map_err(err)?;
+        input.SetUINT64(&MF_MT_FRAME_SIZE, size).map_err(err)?;
+        input.SetUINT64(&MF_MT_FRAME_RATE, rate).map_err(err)?;
+        input.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, square).map_err(err)?;
+        // Top row first: without a positive stride Media Foundation takes RGB as bottom-up.
+        input.SetUINT32(&MF_MT_DEFAULT_STRIDE, w * 4).map_err(err)?;
+        writer.SetInputMediaType(stream, &input, None::<&IMFAttributes>).map_err(err)?;
+        writer.BeginWriting().map_err(err)?;
+        let row = w as usize * 4;
+        let mut end = 0.0;
+        let mut written = 0;
+        for (i, s) in stills.iter().enumerate() {
+            let Ok((sw, sh, px)) = jpeg_decode(s.jpeg) else { continue };
+            if sw != w0 || sh != h0 {
+                continue;
             }
-            continue;
-        }
-        if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("mp4")) {
-            let t = m.modified().unwrap_or(UNIX_EPOCH).max(m.created().unwrap_or(UNIX_EPOCH));
-            if t >= since {
-                out.push((t, p));
+            let at = s.t - t0;
+            let next = stills.get(i + 1).map_or(at + 0.1, |n| n.t - t0);
+            // A window that drew nothing new for a while (Windows sends no picture then) keeps its
+            // last one that long, up to 5 s.
+            let dur = (next - at).clamp(0.01, 5.0);
+            let buf = MFCreateMemoryBuffer((row * h as usize) as u32).map_err(err)?;
+            let mut p = std::ptr::null_mut::<u8>();
+            buf.Lock(&mut p, None, None).map_err(err)?;
+            for y in 0..h as usize {
+                std::ptr::copy_nonoverlapping(px.as_ptr().add(y * sw as usize * 4), p.add(y * row), row);
             }
+            buf.Unlock().map_err(err)?;
+            buf.SetCurrentLength((row * h as usize) as u32).map_err(err)?;
+            let sample = MFCreateSample().map_err(err)?;
+            sample.AddBuffer(&buf).map_err(err)?;
+            sample.SetSampleTime((at * 1e7) as i64).map_err(err)?;
+            sample.SetSampleDuration((dur * 1e7) as i64).map_err(err)?;
+            writer.WriteSample(stream, &sample).map_err(err)?;
+            end = at + dur;
+            written += 1;
         }
-    }
-}
-
-/// Nobody else has the file open any more: NVIDIA finished writing it.
-fn let_go(p: &Path) -> bool {
-    use std::os::windows::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new().read(true).share_mode(0).open(p).is_ok()
-}
-
-/// The replay NVIDIA saves after `since`, once it is written whole (the same size for a second,
-/// and NVIDIA let go of it); None when none came within `wait`. `skip`: the clips' own folder.
-pub fn wait_replay(since: SystemTime, wait: Duration, skip: &Path) -> Option<PathBuf> {
-    let folders = save_folders();
-    let until = Instant::now() + wait;
-    let mut last: Option<(PathBuf, u64)> = None;
-    loop {
-        let mut found = Vec::new();
-        for (d, depth) in &folders {
-            videos_since(d, *depth, since, skip, &mut found);
+        if written == 0 {
+            return Err("kein Bild lesbar".into());
         }
-        found.sort();
-        if let Some((_, p)) = found.pop() {
-            let len = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
-            let now = (p.clone(), len);
-            if len > 0 && last.as_ref() == Some(&now) && let_go(&p) {
-                return Some(p);
-            }
-            last = Some(now);
-        }
-        if Instant::now() >= until {
-            return None;
-        }
-        std::thread::sleep(Duration::from_secs(1));
+        writer.Finalize().map_err(err)?;
+        Ok(end)
     }
 }
 
@@ -165,85 +181,6 @@ unsafe fn reader_duration(reader: &IMFSourceReader) -> Result<f64, String> {
         return Err("keine Länge".into());
     }
     Ok(inner.Anonymous.uhVal as f64 / 1e7)
-}
-
-fn span(secs: f64) -> TimeSpan {
-    TimeSpan { Duration: (secs.max(0.0) * 1e7) as i64 }
-}
-
-/// Cuts the seconds `from` to `to` of `src` into `dst`: H.264 at 30 frames a second, at most 1920
-/// wide, with its sound. Through the transcoder of Windows, with the graphics card's encoder where
-/// there is one. Its `TrimStopTime` is where the cut ends, counted from the start (measured on
-/// 20.11.2026: 2 to 3.07 s of a 9.07 s video gave 1.07 s), not what is cut off at the end as its
-/// documentation reads.
-pub fn cut(src: &Path, dst: &Path, from: f64, to: f64) -> Result<(), String> {
-    let input = StorageFile::GetFileFromPathAsync(&HSTRING::from(src.as_os_str())).and_then(|a| a.join()).map_err(err)?;
-    // The source's own streams first (its sound tracks), then the plain profile of Windows.
-    let mut last = String::new();
-    for attempt in 0..3 {
-        let profile = match attempt {
-            0 => MediaEncodingProfile::CreateFromFileAsync(&input).and_then(|a| a.join()),
-            1 => MediaEncodingProfile::CreateMp4(VideoEncodingQuality::HD1080p),
-            _ => MediaEncodingProfile::CreateMp4(VideoEncodingQuality::HD720p),
-        };
-        let profile = match profile.and_then(|p| shape(&p, attempt == 0).map(|_| p)) {
-            Ok(p) => p,
-            Err(e) => {
-                last = err(e);
-                continue;
-            }
-        };
-        // The clip's file, empty, for the transcoder to write into.
-        std::fs::write(dst, b"").map_err(|e| e.to_string())?;
-        let output = StorageFile::GetFileFromPathAsync(&HSTRING::from(dst.as_os_str())).and_then(|a| a.join()).map_err(err)?;
-        let run = || -> windows::core::Result<Result<(), String>> {
-            let tc = MediaTranscoder::new()?;
-            tc.SetTrimStartTime(span(from))?;
-            tc.SetTrimStopTime(span(to))?;
-            tc.SetHardwareAccelerationEnabled(true)?;
-            tc.SetAlwaysReencode(true)?;
-            let prep = tc.PrepareFileTranscodeAsync(&input, &output, &profile)?.join()?;
-            if !prep.CanTranscode()? {
-                return Ok(Err(format!("Windows kann das nicht umwandeln (Grund {})", prep.FailureReason()?.0)));
-            }
-            prep.TranscodeAsync()?.join()?;
-            Ok(Ok(()))
-        };
-        match run() {
-            Ok(Ok(())) if std::fs::metadata(dst).is_ok_and(|m| m.len() > 0) => return Ok(()),
-            Ok(Ok(())) => last = "leere Datei".into(),
-            Ok(Err(e)) => last = e,
-            Err(e) => last = err(e),
-        }
-        let _ = std::fs::remove_file(dst);
-    }
-    Err(last)
-}
-
-/// The clip's video: H.264, 30 frames a second, 6 Mbit/s, at most 1920 wide; the sound AAC.
-/// `from_source`: the profile came from the source, its size is the source's.
-fn shape(p: &MediaEncodingProfile, from_source: bool) -> windows::core::Result<()> {
-    if let Ok(c) = p.Container() {
-        c.SetSubtype(&HSTRING::from("MPEG4"))?;
-    }
-    let v = p.Video()?;
-    v.SetSubtype(&HSTRING::from("H264"))?;
-    v.SetBitrate(6_000_000)?;
-    let fr = v.FrameRate()?;
-    fr.SetNumerator(30)?;
-    fr.SetDenominator(1)?;
-    if from_source {
-        let (w, h) = (v.Width()?, v.Height()?);
-        if w > 1920 && h > 0 {
-            v.SetWidth(1920)?;
-            v.SetHeight(((h as f64 * 1920.0 / w as f64 / 2.0).round() as u32 * 2).max(2))?;
-        }
-    }
-    if let Ok(a) = p.Audio() {
-        a.SetSubtype(&HSTRING::from("AAC"))?;
-        a.SetBitrate(128_000)?;
-    }
-    Ok(())
 }
 
 /// The frames of a video, one after the other as BGRA (top row first, 4 bytes a pixel), through
