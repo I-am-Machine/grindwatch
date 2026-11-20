@@ -1,14 +1,14 @@
 //! Clips of the game windows, written by themselves when something happens (each kind off until
 //! the player turns it on on its page):
 //! - Todes-Clips (the skull at the top): when a character dies, the seconds before it.
-//! - WoE-Clips (the Emperium at the top): when one of the player's characters knocks a player down
-//!   (the game's line "Du hast X kampfunfähig gemacht" / "You have knocked down X"), the seconds
-//!   before it, for that character and for each other one of the player's characters that hit the
-//!   same player in the `ASSIST_SECS` before ("beteiligt": its battle log showed its damage to
-//!   him). A player who falls to someone else is not told by the game, so that gives no clip.
+//! - WoE-Clips (the Emperium at the top): every fight of one of the player's characters with a
+//!   player on a map of the War of Emperium, see `WoeWatch`: the seconds before its last hit on him
+//!   and `FIGHT_AFTER` after it, where his fall shows when he fell. The game does not tell reliably
+//!   whether a player fell (its line "Du hast X kampfunfähig gemacht" may never come, and nothing
+//!   tells of a player who falls to someone else), so the fight and not the fall makes the clip.
 //!
 //! How many seconds before the event a clip holds is set on each page (`MIN_SECS` to `MAX_SECS`);
-//! `AFTER_SECS` after it come along. The clips go to `todesclips\` and `woeclips\` in the data
+//! `AFTER_SECS` (a death) or `FIGHT_AFTER` (a fight) after it come along. The clips go to `todesclips\` and `woeclips\` in the data
 //! folder; each page lists and plays its own. Nothing of it is sent anywhere.
 //!
 //! The pictures come from the tracker's own recording of every game window while either switch is
@@ -32,12 +32,20 @@ pub const MIN_SECS: u32 = 5;
 pub const MAX_SECS: u32 = 60;
 pub const DEATH_SECS_DEFAULT: u32 = 15;
 pub const WOE_SECS_DEFAULT: u32 = 20;
-/// And after it: the event itself is read a moment after it happened.
+/// And after a death: it is read a moment after it happened.
 pub const AFTER_SECS: f64 = 2.0;
-/// Seconds before a kill in which a character's hit on the same player counts as taking part.
-pub const ASSIST_SECS: f64 = 10.0;
-/// Clips kept per page; older ones go when a new one comes (a few MB each).
+/// A fight with a player is over when the character has not hit him for this long (the user's
+/// choice, 20.11.2026: "eher 10 sekunden ohne treffer").
+pub const FIGHT_GAP: f64 = 10.0;
+/// A fight's clip goes on this long after the last hit: a player who falls to it or to someone
+/// else right after falls in the clip.
+pub const FIGHT_AFTER: f64 = 5.0;
+/// Fights of one character that end this close together make one clip.
+pub const FIGHT_MERGE: f64 = 3.0;
+/// Clips kept of the deaths and of the fights; older ones go when a new one comes (a few MB each;
+/// a War of Emperium brings many fights).
 pub const KEEP: usize = 100;
+pub const KEEP_WOE: usize = 200;
 /// Pictures a clip needs at least (half a second).
 #[cfg_attr(not(windows), allow(dead_code))]
 const MIN_PICTURES: usize = 5;
@@ -49,7 +57,9 @@ static WOE_SECS: AtomicU32 = AtomicU32::new(WOE_SECS_DEFAULT);
 
 /// The recording runs while either switch is on, keeping what the longest clip needs.
 fn update_recording() {
-    let keep = DEATH_SECS.load(Ordering::Relaxed).max(WOE_SECS.load(Ordering::Relaxed)) as f64 + AFTER_SECS + 3.0;
+    // A fight's end is seen `FIGHT_GAP` after its last hit and its clip reaches `FIGHT_AFTER` past
+    // it; 5 s more for a tick that comes late.
+    let keep = DEATH_SECS.load(Ordering::Relaxed).max(WOE_SECS.load(Ordering::Relaxed)) as f64 + FIGHT_GAP + FIGHT_AFTER + 5.0;
     os::set_keep(keep);
     os::set_running(enabled() || woe_enabled());
 }
@@ -100,10 +110,12 @@ pub enum Kind {
     /// The character died.
     #[default]
     Tod,
-    /// The character knocked a player down.
+    /// The character knocked a player down (the game said so).
     Kill,
-    /// The character hit a player another of the player's characters knocked down right after.
+    /// Clips of 1.3.297: the character hit a player another one of the characters knocked down.
     Beteiligt,
+    /// The character fought a player (hit him) until the last hit, on a WoE map.
+    Kampf,
 }
 
 impl Kind {
@@ -123,7 +135,7 @@ pub struct Clip {
     /// What the tracker saw right before a death ("HP 0/2781 gelesen, …").
     pub cause: Option<String>,
     pub kind: Kind,
-    /// The player knocked down (WoE clips).
+    /// The player knocked down or fought (WoE clips; several fought at once: "A, B").
     pub victim: Option<String>,
     /// The video: a file name in the clip's folder (or a whole path).
     pub video: String,
@@ -219,8 +231,9 @@ struct Event {
     cause: Option<String>,
     victim: Option<String>,
     hwnd: Option<isize>,
-    /// Seconds before the event the clip holds.
+    /// Seconds before and after the event the clip holds.
     before: f64,
+    after: f64,
 }
 
 fn send(e: Event) {
@@ -240,16 +253,48 @@ pub fn died(char: &str, map: Option<&str>, unix: f64, cause: Option<&str>, hwnd:
         return;
     }
     let before = DEATH_SECS.load(Ordering::Relaxed) as f64;
-    send(Event { kind: Kind::Tod, char: char.to_string(), map: map.map(String::from), unix, cause: cause.map(String::from), victim: None, hwnd, before });
+    send(Event { kind: Kind::Tod, char: char.to_string(), map: map.map(String::from), unix, cause: cause.map(String::from), victim: None, hwnd, before, after: AFTER_SECS });
 }
 
-/// The hits on players of the player's characters, for telling who took part in a kill.
+/// One fight of a character with a player: its window, the player as read and as a key, when it
+/// last hit him.
+struct Fight {
+    char: String,
+    hwnd: isize,
+    victim: String,
+    key: String,
+    last: f64,
+}
+
+/// A clip a fight or a kill asks for: the character, its window, the kind, the player (several
+/// joined with ", "), and the moment the clip is anchored at (the last hit, the kill line).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Made {
+    pub char: String,
+    pub hwnd: isize,
+    pub kind: Kind,
+    pub victims: String,
+    pub at: f64,
+}
+
+/// The fights of the player's characters with players, from their own battle log lines.
+///
+/// - A fight starts with a character's first line of damage it dealt to a player ("Sie haben [X]
+///   '1234' Schaden zugefügt"), on a map of the War of Emperium (`mapnames::is_siege`); hits on
+///   monsters (the Emperium, the guardians: their names are in the client's monster table) count
+///   not. Each further such line on the same player (the same name, or one OCR slip apart in a
+///   name of more than five letters) carries it on.
+/// - It is over when the character has not hit that player for `FIGHT_GAP` seconds (he fell, ran,
+///   or the character turned to someone else): a clip of the character's window from the set
+///   seconds before the last hit up to `FIGHT_AFTER` after it.
+/// - Fights of one character that end in the same tick make one clip naming all those players.
+/// - Should the game write the kill line ("Du hast X kampfunfähig gemacht"), that makes a clip
+///   marked as a kill at once, and the fight with X ends without one of its own.
 #[derive(Default)]
 pub struct WoeWatch {
-    /// Victim (as `lootmap::key` gives it), the character that hit, its window and when.
-    hits: Vec<(String, String, isize, f64)>,
-    /// Clips asked for lately: character, victim key, time (a kill shown twice makes one).
-    made: Vec<(String, String, f64)>,
+    fights: Vec<Fight>,
+    /// Kills already made a clip of: character, player key, time (one kill shown twice, once).
+    killed: Vec<(String, String, f64)>,
 }
 
 /// Two reads of a player's name are the same player: the same letters and digits, or one OCR
@@ -259,53 +304,78 @@ fn same_player(a: &str, b: &str) -> bool {
 }
 
 impl WoeWatch {
-    /// One tick of a character (window `hwnd`) at `unix`: its hits (only those it dealt to
-    /// players count) and the players it knocked down. Returns the clips to make: character,
-    /// window, kind and the victim as read.
-    pub fn tick(&mut self, char: &str, hwnd: isize, unix: f64, hits: &[Hit], slain: &[String], is_monster: impl Fn(&str) -> bool) -> Vec<(String, isize, Kind, String)> {
-        self.hits.retain(|h| unix - h.3 <= ASSIST_SECS);
-        self.made.retain(|m| unix - m.2 <= 30.0);
-        for h in hits.iter().filter(|h| !h.taken && !is_monster(&h.monster)) {
-            self.hits.push((crate::lootmap::key(&h.monster), char.to_string(), hwnd, unix));
-        }
+    /// One tick of a character (window `hwnd`) at `unix`: its hits and the players it knocked
+    /// down; `siege`: it stands on a map of the War of Emperium. Returns the clips to make.
+    pub fn tick(&mut self, char: &str, hwnd: isize, unix: f64, siege: bool, hits: &[Hit], slain: &[String], is_monster: impl Fn(&str) -> bool) -> Vec<Made> {
         let mut out = Vec::new();
-        for victim in slain {
-            let key = crate::lootmap::key(victim);
-            if key.len() < 2 {
-                continue;
-            }
-            let mut add = |c: &str, w: isize, kind: Kind, made: &mut Vec<(String, String, f64)>| {
-                if made.iter().any(|m| m.0 == c && same_player(&m.1, &key)) {
-                    return;
+        self.killed.retain(|k| unix - k.2 <= 30.0);
+        if siege {
+            for h in hits.iter().filter(|h| !h.taken && !is_monster(&h.monster)) {
+                let key = crate::lootmap::key(&h.monster);
+                if key.len() < 2 {
+                    continue;
                 }
-                made.push((c.to_string(), key.clone(), unix));
-                out.push((c.to_string(), w, kind, victim.clone()));
-            };
-            add(char, hwnd, Kind::Kill, &mut self.made);
-            let helpers: Vec<(String, isize)> = self.hits.iter().filter(|h| h.1 != char && same_player(&h.0, &key)).map(|h| (h.1.clone(), h.2)).collect();
-            for (c, w) in helpers {
-                add(&c, w, Kind::Beteiligt, &mut self.made);
+                match self.fights.iter_mut().find(|f| f.char == char && same_player(&f.key, &key)) {
+                    Some(f) => f.last = unix,
+                    None => self.fights.push(Fight { char: char.to_string(), hwnd, victim: h.monster.clone(), key, last: unix }),
+                }
             }
+            for victim in slain {
+                let key = crate::lootmap::key(victim);
+                if key.len() < 2 || self.killed.iter().any(|k| k.0 == char && same_player(&k.1, &key)) {
+                    continue;
+                }
+                self.killed.push((char.to_string(), key.clone(), unix));
+                self.fights.retain(|f| !(f.char == char && same_player(&f.key, &key)));
+                out.push(Made { char: char.to_string(), hwnd, kind: Kind::Kill, victims: victim.clone(), at: unix });
+            }
+        }
+        // The character's fights that are over: one clip for those ending now.
+        let (over, open): (Vec<Fight>, Vec<Fight>) = std::mem::take(&mut self.fights).into_iter().partition(|f| f.char == char && unix - f.last >= FIGHT_GAP);
+        self.fights = open;
+        if let Some(last) = over.iter().map(|f| f.last).reduce(f64::max) {
+            let victims = over.iter().map(|f| f.victim.as_str()).collect::<Vec<_>>().join(", ");
+            out.push(Made { char: char.to_string(), hwnd: over[0].hwnd, kind: Kind::Kampf, victims, at: last });
         }
         out
     }
 }
 
 /// The lines of one tick of a character's chat windows (its hits and the players it knocked
-/// down): with the WoE switch on, kills and the characters taking part become clips.
+/// down) and its map: with the WoE switch on, its fights become clips (`WoeWatch`). Called every
+/// tick of every character while the switch is on, so a fight ends also when no line comes.
 pub fn woe_lines(char: &str, map: Option<&str>, hwnd: isize, unix: f64, hits: &[Hit], slain: &[String]) {
-    if !woe_enabled() || (hits.is_empty() && slain.is_empty()) {
+    if !woe_enabled() {
         return;
     }
     static WATCH: Mutex<Option<WoeWatch>> = Mutex::new(None);
+    let siege = map.is_some_and(crate::mapnames::is_siege);
     let made = {
         let mut w = WATCH.lock().unwrap_or_else(|e| e.into_inner());
-        w.get_or_insert_with(WoeWatch::default).tick(char, hwnd, unix, hits, slain, |name| crate::lootmap::monster_names().iter().any(|m| m.eq_ignore_ascii_case(name)))
+        w.get_or_insert_with(WoeWatch::default).tick(char, hwnd, unix, siege, hits, slain, |name| crate::lootmap::monster_names().iter().any(|m| m.eq_ignore_ascii_case(name)))
     };
     let before = WOE_SECS.load(Ordering::Relaxed) as f64;
-    for (c, w, kind, victim) in made {
-        send(Event { kind, char: c, map: map.map(String::from), unix, cause: None, victim: Some(victim), hwnd: Some(w), before });
+    for m in made {
+        let after = if m.kind == Kind::Kill { AFTER_SECS } else { FIGHT_AFTER };
+        send(Event { kind: m.kind, char: m.char, map: map.map(String::from), unix: m.at, cause: None, victim: Some(m.victims), hwnd: Some(m.hwnd), before, after });
     }
+}
+
+/// Fights of one character that end within `FIGHT_MERGE` seconds of each other: one clip.
+fn merge(mut batch: Vec<Event>) -> Vec<Event> {
+    batch.sort_by(|a, b| a.char.cmp(&b.char).then(a.unix.total_cmp(&b.unix)));
+    let mut out: Vec<Event> = Vec::new();
+    for e in batch {
+        if let Some(prev) = out.last_mut().filter(|p| p.kind == Kind::Kampf && e.kind == Kind::Kampf && p.char == e.char && e.unix - p.unix <= FIGHT_MERGE) {
+            if let (Some(a), Some(b)) = (&mut prev.victim, &e.victim) {
+                *a = format!("{a}, {b}");
+            }
+            prev.unix = e.unix;
+            continue;
+        }
+        out.push(e);
+    }
+    out
 }
 
 fn run(rx: Receiver<Event>) {
@@ -315,7 +385,7 @@ fn run(rx: Receiver<Event>) {
         if gather(&rx, &mut batch) {
             return;
         }
-        for e in batch {
+        for e in merge(batch) {
             record(e);
         }
         set(|s| s.busy = None);
@@ -326,8 +396,8 @@ fn run(rx: Receiver<Event>) {
 /// come meanwhile along. True when the channel is gone.
 fn gather(rx: &Receiver<Event>, batch: &mut Vec<Event>) -> bool {
     loop {
-        let newest = batch.iter().map(|e| e.unix).fold(f64::MIN, f64::max);
-        let left = newest + AFTER_SECS + 0.5 - unix_now();
+        let newest = batch.iter().map(|e| e.unix + e.after).fold(f64::MIN, f64::max);
+        let left = newest + 0.5 - unix_now();
         if left <= 0.0 {
             return false;
         }
@@ -368,6 +438,7 @@ fn record(e: Event) {
     let names = match (&e.kind, &e.victim) {
         (Kind::Kill, Some(v)) => format!("{}_Kill_{}", e.char, v),
         (Kind::Beteiligt, Some(v)) => format!("{}_beteiligt_{}", e.char, v),
+        (Kind::Kampf, Some(v)) => format!("{}_Kampf_{}", e.char, v),
         _ => e.char.clone(),
     };
     let mut stem = clip_stem(e.unix, &names);
@@ -377,7 +448,7 @@ fn record(e: Event) {
         n += 1;
     }
     let video = format!("{stem}.mp4");
-    let (from, to) = (e.unix - e.before, e.unix + AFTER_SECS);
+    let (from, to) = (e.unix - e.before, e.unix + e.after);
     let made = match e.hwnd {
         None => Err(os::ClipError::NoPictures(0)),
         Some(hwnd) => os::clip_from(hwnd, from, to, &folder.join(&video)),
@@ -385,6 +456,7 @@ fn record(e: Event) {
     let what = match (&e.kind, &e.victim) {
         (Kind::Kill, Some(v)) => trf!("Kill von {} an {}", e.char, v),
         (Kind::Beteiligt, Some(v)) => trf!("{} beteiligt an {}", e.char, v),
+        (Kind::Kampf, Some(v)) => trf!("{} gegen {}", e.char, v),
         _ => e.char.clone(),
     };
     match made {
@@ -393,7 +465,7 @@ fn record(e: Event) {
             if let Ok(text) = serde_json::to_string_pretty(&clip) {
                 let _ = std::fs::write(folder.join(format!("{stem}.json")), text);
             }
-            prune(&folder);
+            prune(&folder, if woe { KEEP_WOE } else { KEEP });
             outcome(&folder, woe, trf!("Clip gespeichert: {} ({})", what, chrono::Local::now().format("%H:%M")), false);
         }
         Err(os::ClipError::NoPictures(n)) => {
@@ -449,10 +521,10 @@ fn remove(folder: &Path, clip: &Clip, all: &[Clip]) {
     let _ = std::fs::remove_file(folder.join(&clip.file));
 }
 
-/// Keeps the newest `KEEP` clips of a folder.
-fn prune(folder: &Path) {
+/// Keeps the newest `keep` clips of a folder.
+fn prune(folder: &Path, keep: usize) {
     let all = clips_in(folder);
-    for c in all.iter().skip(KEEP) {
+    for c in all.iter().skip(keep) {
         remove(folder, c, &all);
     }
 }
@@ -782,31 +854,77 @@ mod tests {
         false
     }
 
-    #[test]
-    fn a_kill_makes_clips_for_the_killer_and_who_hit_the_player_shortly_before() {
-        let mut w = WoeWatch::default();
-        // Fiese_Hexe hits Mateo at 100, Holycashcow hits him at 104 and knocks him down at 106.
-        assert!(w.tick("Fiese_Hexe", 1, 100.0, &[dealt("Mateo_WoE")], &[], no_monster).is_empty());
-        assert!(w.tick("Holycashcow", 2, 104.0, &[dealt("Mateo_WoE")], &[], no_monster).is_empty());
-        let made = w.tick("Holycashcow", 2, 106.0, &[], &["Mateo_WoE".into()], no_monster);
-        assert_eq!(made, vec![("Holycashcow".into(), 2, Kind::Kill, "Mateo_WoE".into()), ("Fiese_Hexe".into(), 1, Kind::Beteiligt, "Mateo_WoE".into())]);
-        // The same kill shown again (a second chat window, the next read): no second clip.
-        assert!(w.tick("Holycashcow", 2, 107.0, &[], &["Mateo_WoE.".into()], no_monster).is_empty());
+    fn kampf(char: &str, hwnd: isize, victims: &str, at: f64) -> Made {
+        Made { char: char.into(), hwnd, kind: Kind::Kampf, victims: victims.into(), at }
     }
 
     #[test]
-    fn hits_long_before_on_other_players_or_on_monsters_take_no_part() {
+    fn a_fight_makes_a_clip_once_its_hits_stop_for_ten_seconds() {
         let mut w = WoeWatch::default();
-        w.tick("Fiese_Hexe", 1, 100.0, &[dealt("Mateo_WoE")], &[], no_monster);
-        w.tick("Mafioso", 3, 110.0, &[dealt("Lisel_Hexe")], &[], no_monster);
-        w.tick("Khabib", 4, 110.0, &[dealt("Emperium")], &[], |m| m == "Emperium");
-        // 11 s after Fiese_Hexe's hit: too long ago; Mafioso hit someone else.
-        let made = w.tick("Holycashcow", 2, 111.0, &[], &["Mateo_WoE".into()], no_monster);
-        assert_eq!(made, vec![("Holycashcow".into(), 2, Kind::Kill, "Mateo_WoE".into())]);
-        // An OCR slip in the name still counts as the same player.
+        // Holycashcow hits Mateo at 100, 101.5, 103 and 112.5 (gaps under 10 s: one fight).
+        for t in [100.0, 101.5, 103.0, 112.5] {
+            assert!(w.tick("Holycashcow", 2, t, true, &[dealt("Mateo_WoE")], &[], no_monster).is_empty());
+        }
+        // 9.9 s after the last hit: not over yet; 10 s after it: the clip, anchored at the last hit.
+        assert!(w.tick("Holycashcow", 2, 122.4, true, &[], &[], no_monster).is_empty());
+        assert_eq!(w.tick("Holycashcow", 2, 122.5, true, &[], &[], no_monster), vec![kampf("Holycashcow", 2, "Mateo_WoE", 112.5)]);
+        // Over is over: no second clip for it.
+        assert!(w.tick("Holycashcow", 2, 140.0, true, &[], &[], no_monster).is_empty());
+    }
+
+    #[test]
+    fn each_character_has_its_own_fights_and_players_ending_together_share_a_clip() {
         let mut w = WoeWatch::default();
-        w.tick("Fiese_Hexe", 1, 100.0, &[dealt("Mateo_W0E")], &[], no_monster);
-        let made = w.tick("Holycashcow", 2, 102.0, &[], &["Mateo_WoE".into()], no_monster);
-        assert_eq!(made.len(), 2, "{made:?}");
+        w.tick("Holycashcow", 2, 100.0, true, &[dealt("Mateo_WoE"), dealt("Lisel_Hexe")], &[], no_monster);
+        w.tick("Fiese_Hexe", 1, 101.0, true, &[dealt("Mateo_WoE")], &[], no_monster);
+        // Another character's tick ends nothing of Holycashcow's.
+        assert!(w.tick("Fiese_Hexe", 1, 110.5, true, &[], &[], no_monster).is_empty());
+        assert_eq!(w.tick("Holycashcow", 2, 110.5, true, &[], &[], no_monster), vec![kampf("Holycashcow", 2, "Mateo_WoE, Lisel_Hexe", 100.0)]);
+        assert_eq!(w.tick("Fiese_Hexe", 1, 111.0, true, &[], &[], no_monster), vec![kampf("Fiese_Hexe", 1, "Mateo_WoE", 101.0)]);
+    }
+
+    #[test]
+    fn monsters_other_maps_and_reading_slips() {
+        let mut w = WoeWatch::default();
+        // The Emperium and guardians are monsters; outside the War of Emperium nothing counts.
+        w.tick("Khabib", 4, 100.0, true, &[dealt("Emperium")], &[], |m| m == "Emperium");
+        w.tick("Mafioso", 3, 100.0, false, &[dealt("Mateo_WoE")], &[], no_monster);
+        assert!(w.tick("Khabib", 4, 110.0, true, &[], &[], no_monster).is_empty());
+        assert!(w.tick("Mafioso", 3, 110.0, true, &[], &[], no_monster).is_empty());
+        // Hits taken are no fight of the character's.
+        w.tick("Khabib", 4, 120.0, true, &[Hit { monster: "Mateo_WoE".into(), dmg: 9, taken: true }], &[], no_monster);
+        assert!(w.tick("Khabib", 4, 130.0, true, &[], &[], no_monster).is_empty());
+        // One OCR slip in the name: the same fight.
+        w.tick("Mafioso", 3, 200.0, true, &[dealt("Mateo_WoE")], &[], no_monster);
+        w.tick("Mafioso", 3, 202.0, true, &[dealt("Mateo_W0E")], &[], no_monster);
+        assert!(w.tick("Mafioso", 3, 211.9, true, &[], &[], no_monster).is_empty());
+        assert_eq!(w.tick("Mafioso", 3, 212.0, true, &[], &[], no_monster), vec![kampf("Mafioso", 3, "Mateo_WoE", 202.0)]);
+    }
+
+    #[test]
+    fn the_kill_line_when_it_comes_marks_a_kill_and_ends_the_fight() {
+        let mut w = WoeWatch::default();
+        w.tick("Holycashcow", 2, 100.0, true, &[dealt("Mateo_WoE")], &[], no_monster);
+        let made = w.tick("Holycashcow", 2, 101.0, true, &[], &["Mateo_WoE".into()], no_monster);
+        assert_eq!(made, vec![Made { char: "Holycashcow".into(), hwnd: 2, kind: Kind::Kill, victims: "Mateo_WoE".into(), at: 101.0 }]);
+        // The same kill read again, and the fight's end: nothing more.
+        assert!(w.tick("Holycashcow", 2, 102.0, true, &[], &["Mateo_WoE.".into()], no_monster).is_empty());
+        assert!(w.tick("Holycashcow", 2, 115.0, true, &[], &[], no_monster).is_empty());
+    }
+
+    #[test]
+    fn fights_ending_close_together_in_the_worker_make_one_clip() {
+        let e = |char: &str, kind: Kind, victim: &str, unix: f64| Event { kind, char: char.into(), map: None, unix, cause: None, victim: Some(victim.into()), hwnd: Some(1), before: 20.0, after: FIGHT_AFTER };
+        let merged = merge(vec![e("A", Kind::Kampf, "X", 100.0), e("B", Kind::Kampf, "Y", 101.0), e("A", Kind::Kampf, "Z", 102.5), e("A", Kind::Kampf, "W", 110.0), e("A", Kind::Kill, "V", 110.5)]);
+        let got: Vec<(String, Kind, Option<String>, f64)> = merged.into_iter().map(|e| (e.char, e.kind, e.victim, e.unix)).collect();
+        assert_eq!(
+            got,
+            vec![
+                ("A".into(), Kind::Kampf, Some("X, Z".into()), 102.5),
+                ("A".into(), Kind::Kampf, Some("W".into()), 110.0),
+                ("A".into(), Kind::Kill, Some("V".into()), 110.5),
+                ("B".into(), Kind::Kampf, Some("Y".into()), 101.0),
+            ]
+        );
     }
 }

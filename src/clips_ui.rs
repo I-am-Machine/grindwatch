@@ -131,6 +131,7 @@ impl ClipsUi {
         match (clip.kind, &clip.victim) {
             (Kind::Kill, Some(v)) => trf!("{}: Kill an {}", clip.char, v),
             (Kind::Beteiligt, Some(v)) => trf!("{}: beteiligt an {}", clip.char, v),
+            (Kind::Kampf, Some(v)) => trf!("{}: Kampf gegen {}", clip.char, v),
             _ => clip.char.clone(),
         }
     }
@@ -344,7 +345,7 @@ impl App {
     /// The Emperium among the buttons at the top: opens the page of the WoE clips.
     pub(super) fn emperium_button(ui: &mut egui::Ui, active: bool) -> egui::Response {
         let failed = deathclip::state().last_woe.is_some_and(|(_, f)| f);
-        let tip = tr!("WoE-Clips: Aufnahmen, wenn deine Chars im WoE einen Spieler umhauen oder daran beteiligt sind");
+        let tip = tr!("WoE-Clips: jeder Kampf deiner Chars gegen einen Spieler im WoE, aus dem Fenster des Chars");
         Self::page_button(ui, active, deathclip::woe_enabled(), failed, tip, |p, c, lit, _| paint_emperium(p, c + Vec2::new(0.0, -0.5), 0.95, lit))
     }
 
@@ -404,7 +405,7 @@ impl App {
         let (death, woe) = deathclip::lengths();
         let mut secs = if page == Page::Woe { woe } else { death };
         ui.horizontal_wrapped(|ui| {
-            let label = if page == Page::Woe { tr!("Länge vor dem Kill:") } else { tr!("Länge vor dem Tod:") };
+            let label = if page == Page::Woe { tr!("Länge vor dem letzten Treffer:") } else { tr!("Länge vor dem Tod:") };
             ui.label(RichText::new(label).font(reg(12.5)).color(TEXT));
             let slider = egui::Slider::new(&mut secs, deathclip::MIN_SECS..=deathclip::MAX_SECS).suffix(" s").integer();
             if ui.add(slider).changed() {
@@ -412,7 +413,8 @@ impl App {
                 deathclip::set_lengths(d, w);
                 let _ = grindwatch::config::save_clip_secs(&grindwatch::config::config_path(), d, w);
             }
-            ui.label(RichText::new(trf!("und {} s danach", deathclip::AFTER_SECS as u32)).font(reg(12.0)).color(MUTED));
+            let after = if page == Page::Woe { deathclip::FIGHT_AFTER } else { deathclip::AFTER_SECS };
+            ui.label(RichText::new(trf!("und {} s danach", after as u32)).font(reg(12.0)).color(MUTED));
         });
     }
 
@@ -484,7 +486,7 @@ impl App {
             });
             ui.add_space(8.0);
             let on = deathclip::woe_enabled();
-            if Self::switch_row(ui, on, tr!("Bei Kills automatisch aufnehmen")) {
+            if Self::switch_row(ui, on, tr!("Kämpfe gegen Spieler im WoE automatisch aufnehmen")) {
                 deathclip::set_woe_enabled(!on);
                 let _ = grindwatch::config::save_woe_clips(&grindwatch::config::config_path(), !on);
             }
@@ -494,14 +496,15 @@ impl App {
             note(
                 ui,
                 &trf!(
-                    "Haut einer deiner Chars einen Spieler um („Du hast … kampfunfähig gemacht“), speichert der Tracker die Sekunden davor als Clip: für diesen Char und für jeden deiner Chars, der demselben Spieler in den {} Sekunden davor Schaden gemacht hat. Jeder Clip zeigt das Fenster genau dieses Chars, auch wenn andere Fenster davor lagen.",
-                    deathclip::ASSIST_SECS as u32
+                    "Macht einer deiner Chars auf einer WoE-Map einem Spieler Schaden, zählt das als Kampf. Trifft er ihn {} Sekunden lang nicht mehr, ist der Kampf vorbei und der Tracker speichert einen Clip aus dem Fenster genau dieses Chars: die eingestellten Sekunden vor dem letzten Treffer und {} danach. Fällt der Spieler durch deinen Treffer oder kurz danach durch jemand anderen, siehst du es im Clip.",
+                    deathclip::FIGHT_GAP as u32,
+                    deathclip::FIGHT_AFTER as u32
                 ),
                 12.5,
                 MUTED,
             );
             ui.add_space(4.0);
-            note(ui, tr!("Damit die Beteiligung zählt, müssen im Spiel die Kampfmeldungen über zugefügten Schaden an sein. Fällt der Spieler durch jemanden, der nicht dein Char ist, meldet das Spiel seinen Tod nicht: dann gibt es keinen Clip."), 12.0, WARN);
+            note(ui, tr!("Ob der Spieler wirklich umgefallen ist, schreibt das Spiel nicht zuverlässig in den Chat. Darum entsteht für jeden Kampf ein Clip, auch wenn er entkommt. Damit die Treffer zählen, müssen im Spiel die Kampfmeldungen über zugefügten Schaden an sein. Treffer auf Emperium und Wächter zählen nicht."), 12.0, WARN);
             ui.add_space(4.0);
             let (text, color) = Self::recording_line(deathclip::woe_enabled());
             note(ui, &text, 12.5, color);
@@ -512,7 +515,7 @@ impl App {
                 note(ui, text, 12.5, if *failed { BAD } else { GOOD });
             }
             ui.add_space(2.0);
-            note(ui, &trf!("Minimierte Fenster zeigen nichts, Ton gibt es keinen. Es bleiben die letzten {} Clips.", deathclip::KEEP), 11.5, MUTED);
+            note(ui, &trf!("Minimierte Fenster zeigen nichts, Ton gibt es keinen. Es bleiben die letzten {} Clips.", deathclip::KEEP_WOE), 11.5, MUTED);
         });
         self.woe.player_card(ui);
         ui.add_space(10.0);

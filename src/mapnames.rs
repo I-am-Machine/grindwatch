@@ -358,6 +358,12 @@ pub fn kind(name: &str) -> &'static str {
     maps().by_key.get(&key(base(name))).map_or("", |&i| maps().names[i].2)
 }
 
+/// Whether the map `name` (a read, slips and all) belongs to the War of Emperium: its 20 castles
+/// and the 3 guild realms around them (kind "siege" in the client's table).
+pub fn is_siege(name: &str) -> bool {
+    canonical(name).is_some_and(|full| kind(&full) == "siege")
+}
+
 /// Whether the map is a town (Prontera, Prontera Market Street, Morroc, ...).
 pub fn is_town(name: &str) -> bool {
     kind(name) == "village"
@@ -650,6 +656,18 @@ mod tests {
         }
         for m in ["Nordfeld Defense Battle", "Nordfeld Cave 2F", "Geffen Dungeon B3F", "Prontera Field (prt_fild08)", "Sograt Desert", "Northern Cave Luanda", "", "Nirgendwo"] {
             assert!(!no_hunting(m), "{m}");
+        }
+    }
+
+    /// The maps of the War of Emperium: the castles by their names in the client, the guild
+    /// realms; nothing else.
+    #[test]
+    fn maps_of_the_war_of_emperium() {
+        for m in ["Neuschwanstein", "Bright Arbor", "Repherion", "Mersetzdeitz", "Kriemhild", "Greenwood Lake"] {
+            assert!(is_siege(m), "{m}");
+        }
+        for m in ["Prontera", "Glast Heim Castle 1F", "Prontera Castle B1F", "Nordfeld Cave 2F", "Sograt Desert", "", "Nirgendwo"] {
+            assert!(!is_siege(m), "{m}");
         }
     }
 
