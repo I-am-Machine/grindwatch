@@ -49,10 +49,16 @@
 //!   PC). Why: on 2026-11-11 a new player with three clients at 250 % UI scaling (install
 //!   20209f8c) sent no market data; 1.3.277 fixed it, but the tracker had automatic updates off
 //!   and stayed on 1.3.276 reading nothing, and nothing the server said could change that.
+//! * Held by the operator (`crate::updateblock`, from the server of 1.3.299): an installation the
+//!   operator names in `update-sperre.json` next to the market server's database hears of no
+//!   release; its check and the download page give it its own version. The check names the
+//!   installation from 1.3.299 (`Checker::set_install`), so another tracker at the same address
+//!   is not held with it.
 //! * Notes: every step and failure, with its time, goes to `update-verlauf.txt` in the data
 //!   folder (`Options::log`), for the day a player says the update does not work.
 //!
-//! Only reads from the server; nothing is ever sent but the request itself.
+//! Only reads from the server; nothing is ever sent but the request itself, with the
+//! installation's random id on the update line and (from 1.3.299) the check.
 
 pub mod http;
 pub mod sha256;
@@ -560,15 +566,33 @@ pub struct Checker {
     cached: Option<Release>,
     /// No request before this Unix time (rate limit).
     blocked_until: Option<u64>,
+    /// The installation's random id, named to a market server (`set_install`).
+    install: Option<String>,
 }
 
 impl Checker {
     pub fn new(url: &str, current: Version) -> Checker {
-        Checker { url: url.to_string(), current, etag: None, cached: None, blocked_until: None }
+        Checker { url: url.to_string(), current, etag: None, cached: None, blocked_until: None, install: None }
     }
 
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    /// The installation's random id, as the update line names it (`State::report`): from 1.3.299
+    /// the check names it to a market server too (`?install=`), so the operator's update block
+    /// (`crate::updateblock`) tells this tracker from another at the same address. Never to
+    /// another source (a release repository).
+    pub fn set_install(&mut self, install: Option<String>) {
+        self.install = install;
+    }
+
+    /// The address of one check: the release's, with the installation for a market server.
+    fn ask_url(&self) -> String {
+        match self.install.as_deref().filter(|_| line_url(&self.url).is_some()) {
+            Some(i) => format!("{}?install={}", self.url, crate::market_net::enc(i)),
+            None => self.url.clone(),
+        }
     }
 
     pub fn check(&mut self) -> Result<Found, UpdError> {
@@ -584,7 +608,7 @@ impl Checker {
             headers.push(("If-None-Match", e.as_str()));
         }
         let mut body = Vec::new();
-        let reply = http::get(&self.url, &headers, TIMEOUT, MAX_JSON, &mut |b| {
+        let reply = http::get(&self.ask_url(), &headers, TIMEOUT, MAX_JSON, &mut |b| {
             body.extend_from_slice(b);
             Ok(())
         })?;
@@ -1414,7 +1438,12 @@ pub fn hint(offered: &str) -> bool {
 /// One check, the way the hourly cycle does it: the state follows (`checking`, `available`,
 /// `checked`), the window is woken, the notes get a line.
 fn check<'a>(checker: &mut Checker, lock: &impl Fn() -> MutexGuard<'a, State>, wake: &impl Fn(), log: &impl Fn(String)) -> Result<Found, UpdError> {
-    lock().checking = true;
+    let install = {
+        let mut s = lock();
+        s.checking = true;
+        s.report.as_ref().map(|(install, _)| install.clone())
+    };
+    checker.set_install(install);
     wake();
     let r = checker.check();
     let mut s = lock();
@@ -1647,6 +1676,21 @@ mod tests {
         );
         assert!(line_query(url, &v("1.3.108"), None, &v("1.3.108"), Some(("b382af66".into(), false)), true, None, true).ends_with("&auto=0&debug=1&wanted=1"));
         assert!(line_query(url, &v("1.3.108"), None, &v("1.3.108"), Some(("b382af66".into(), true)), false, Some(61), false).ends_with("&auto=1&debug=0&wanted=0&window=61"));
+    }
+
+    /// The check names the installation to a market server (from 1.3.299, for the operator's
+    /// update block, `crate::updateblock`), never to another source, and only once it is known.
+    #[test]
+    fn the_check_names_the_installation_to_a_market_server_only() {
+        let v = Version::parse("1.3.299").unwrap();
+        let mut market = Checker::new("https://x.example/api/v1/update", v.clone());
+        assert_eq!(market.ask_url(), "https://x.example/api/v1/update");
+        market.set_install(Some("b382af6668ba9c4b".into()));
+        assert_eq!(market.ask_url(), "https://x.example/api/v1/update?install=b382af6668ba9c4b");
+        assert_eq!(market.url(), "https://x.example/api/v1/update", "the release's own address stays");
+        let mut repo = Checker::new("https://api.github.com/repos/x/grindwatch/releases/latest", v);
+        repo.set_install(Some("b382af6668ba9c4b".into()));
+        assert_eq!(repo.ask_url(), "https://api.github.com/repos/x/grindwatch/releases/latest");
     }
 
     /// 1.3.109 and 1.3.110 are taken back, the versions around them are not.

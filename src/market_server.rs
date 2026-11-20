@@ -51,6 +51,10 @@
 //!   (same form as `fehlersuche.json`); the update line tells the tracker in `X-Grindwatch-Update`,
 //!   and from 1.3.280 it installs the tested version also with automatic updates off (see
 //!   `crate::update`).
+//! - The operator holds installations at their version in `update-sperre.json` next to the
+//!   database (same form; see [`crate::updateblock`]): their update line hears of no release,
+//!   no answer to them names the version on offer, and the check and the download page give them
+//!   their own version (`held_release`, `held_answer`). They are not told.
 //! - `GET /api/v1/health`.
 //! - Not asked for but sent: every offer stored, changed or removed goes to the sites listed in
 //!   `markt-weitergabe.json` next to the database (see [`crate::partnerfeed`], `docs/weitergabe.md`).
@@ -73,7 +77,8 @@
 //!
 //! Nobody is identified: the server keeps the random installation id of the tracker that sent a
 //! price (to remove a spammer's prices if it ever comes to that), never an IP address. Addresses
-//! live only in memory for the rate limits.
+//! live only in memory for the rate limits; of an installation the operator holds at its version
+//! the server keeps a salted mark of its addresses, not the addresses (`crate::updateblock`).
 
 use crate::i18n::Lang;
 use crate::loot::Prices;
@@ -2905,6 +2910,8 @@ struct Shared {
     debug: crate::debugreq::Book,
     /// Whom the operator asks to update (`update::WANTED_FILE` next to the database).
     update_wanted: crate::debugreq::Book,
+    /// Whom the operator holds at their version (`updateblock::FILE` next to the database).
+    update_block: crate::updateblock::Block,
     debug_lines: Mutex<HashMap<String, Instant>>,
     debug_bodies: AtomicUsize,
     /// The program on offer packed for the clients that take it (`PackedExe`).
@@ -2961,6 +2968,7 @@ impl Server {
             diag_dir: opts.db.parent().map(|d| d.join(crate::diagreport::DIR)),
             debug: crate::debugreq::Book::new(opts.db.parent()),
             update_wanted: crate::debugreq::Book::named(opts.db.parent(), crate::update::WANTED_FILE),
+            update_block: crate::updateblock::Block::new(opts.db.parent()),
             debug_lines: Mutex::new(HashMap::new()),
             debug_bodies: AtomicUsize::new(0),
             packed_exe: PackedExe::default(),
@@ -3149,17 +3157,12 @@ const EXE_TYPE: &str = "application/vnd.microsoft.portable-executable";
 const PATCH_TYPE: &str = "application/x-grindwatch-patch";
 const PATCH_WAIT: Duration = Duration::from_secs(20);
 
-/// The source code of a version, as `git archive` of its tag, which `tools/release-local.ps1`
-/// puts next to the exe. Named with its version: a zip left from an older release is never
-/// offered as the code of the current one.
-fn source_asset(version: &str) -> String {
-    format!("grindwatch-{version}-source.zip")
-}
-
 /// The version on offer: `release/` next to the database holds `Grindwatch.exe`,
-/// `version.txt` ("1.3.3"), `notizen.md` (what is new) and the source code
-/// (`source_asset`), put there by
-/// `tools/release-local.ps1`. The text files are read as their bytes say (`textfile::read`: a
+/// `version.txt` ("1.3.3") and `notizen.md` (what is new), put there by `tools/vm/release.sh`
+/// (`tools/release-local.ps1` on the PC). From 1.3.213 to 1.3.298 the source code of the version
+/// lay beside it (`grindwatch-<version>-source.zip`) and the download page linked it; since
+/// 2026-11-20 it is no longer shared (the user: "Quellcode nicht mehr teilen im release"), and a
+/// zip left there is neither linked nor served. The text files are read as their bytes say (`textfile::read`: a
 /// byte order mark, UTF-16 or ANSI from PowerShell would otherwise make the version unreadable or
 /// the notes empty), and notes that went through a console's code page get their umlauts back
 /// (`textfile::unmangle`; up to 1.3.57 every release's notes came out so).
@@ -3169,22 +3172,18 @@ struct ReleaseFiles {
     size: u64,
     sha256: String,
     notes: String,
-    /// The zip of the source code and its size; releases up to 1.3.212 have none.
-    source: Option<(PathBuf, u64)>,
 }
 
 fn release_files(dir: &std::path::Path) -> Option<ReleaseFiles> {
     use crate::textfile;
     let version = textfile::read(&dir.join("version.txt")).ok()?.trim().to_string();
     // A version taken back is offered neither as update nor as download.
-    let parsed = crate::update::Version::parse(&version).filter(|v| !v.banned())?;
+    crate::update::Version::parse(&version).filter(|v| !v.banned())?;
     let exe = dir.join(crate::update::EXE_ASSET);
     let size = std::fs::metadata(&exe).ok()?.len();
     let sha256 = crate::update::find_sha256(&textfile::read(&dir.join(crate::update::SHA_ASSET)).ok()?)?;
     let notes = textfile::unmangle(&textfile::read(&dir.join("notizen.md")).unwrap_or_default());
-    let source = dir.join(source_asset(&parsed.to_string()));
-    let source = std::fs::metadata(&source).ok().filter(|m| m.is_file()).map(|m| (source, m.len()));
-    Some(ReleaseFiles { version, exe, size, sha256, notes, source })
+    Some(ReleaseFiles { version, exe, size, sha256, notes })
 }
 
 /// How long the version on offer is kept for the header before `release_files` reads it again;
@@ -3328,13 +3327,16 @@ impl Drop for Line<'_> {
 /// `update::READY_HEADER`. Every answer names the seconds the tracker sends its debug data in
 /// `debugreq::HEADER` while the operator asks for them; a tracker that says whether it sends them
 /// (`debug`, from 1.3.226) is answered as soon as that should change. The same for the operator's
-/// request to update (`update::WANTED_HEADER`, `wanted` from 1.3.280).
-fn wait_for_release(req: &Request, shared: &Shared) -> Response {
+/// request to update (`update::WANTED_HEADER`, `wanted` from 1.3.280). An installation the
+/// operator holds at its version (`updateblock`) hears of no release, no tested version and no
+/// request to update; its version and address are noted for its checks and downloads.
+fn wait_for_release(req: &Request, ip: IpAddr, shared: &Shared) -> Response {
     let have = req.param("have").and_then(crate::update::Version::parse).map(|v| v.to_string());
     let knows_tested = req.param("tested").map(|t| crate::update::Version::parse(t).map(|v| v.to_string()));
+    let held = req.param("install").and_then(|i| shared.update_block.note(i, req.param("mine"), ip, chrono::Utc::now().timestamp())).is_some();
     let debug = || req.param("install").and_then(|i| shared.debug.left(i));
     let sends = req.param("debug").map(|d| d == "1");
-    let wanted = || req.param("install").and_then(|i| shared.update_wanted.left(i));
+    let wanted = || req.param("install").filter(|_| !held).and_then(|i| shared.update_wanted.left(i));
     let believes_wanted = req.param("wanted").map(|w| w == "1");
     // An asked tracker counts for the budget's split while its line is held.
     let share = || req.param("install").and_then(|i| shared.debug_for(i));
@@ -3362,10 +3364,10 @@ fn wait_for_release(req: &Request, shared: &Shared) -> Response {
     let Some(_line) = Line::open(shared) else { return Response::error(503, "busy") };
     let until = Instant::now() + crate::update::LINE_HOLD;
     while Instant::now() < until && !shared.stop.load(Ordering::SeqCst) {
-        if shared.offered().is_some_and(|v| Some(v) != have) {
+        if !held && shared.offered().is_some_and(|v| Some(v) != have) {
             break;
         }
-        if knows_tested.as_ref().is_some_and(|k| *k != shared.tested()) {
+        if !held && knows_tested.as_ref().is_some_and(|k| *k != shared.tested()) {
             break;
         }
         if sends.is_some_and(|s| s != debug().is_some()) {
@@ -3574,7 +3576,61 @@ fn public_base(req: &Request) -> String {
 /// User-Agent ("Grindwatch/1.3.13"). Browsers and anything else count as new.
 fn installs_stale_release(user_agent: Option<&str>) -> bool {
     let fixed = crate::update::Version::parse("1.3.28").expect("version");
-    user_agent.and_then(|ua| ua.trim().strip_prefix("Grindwatch/")).and_then(|v| crate::update::Version::parse(v.split_whitespace().next().unwrap_or(""))).is_some_and(|v| v < fixed)
+    tracker_version(user_agent).is_some_and(|v| v < fixed)
+}
+
+/// The asking tracker's version by its User-Agent ("Grindwatch/1.3.13"); none for a browser and
+/// for the market traffic ("Grindwatch").
+fn tracker_version(user_agent: Option<&str>) -> Option<crate::update::Version> {
+    user_agent.and_then(|ua| ua.trim().strip_prefix("Grindwatch/")).and_then(|v| crate::update::Version::parse(v.split_whitespace().next().unwrap_or("")))
+}
+
+/// Whether a question for the release (the check, the download page and its files) is held at
+/// its version by the operator (`updateblock`): a check naming its installation (from 1.3.299,
+/// and its downloads through the addresses `update_json` names) by that one, anything else by
+/// the address.
+fn held_release(req: &Request, ip: IpAddr, shared: &Shared, unix: i64) -> Option<crate::updateblock::Held> {
+    let path = req.path.trim_end_matches('/');
+    if req.method != "GET" || !(path == "/api/v1/update" || path == "/download" || path.starts_with("/download/")) {
+        return None;
+    }
+    match req.param("install") {
+        Some(install) => shared.update_block.note(install, tracker_version(req.header("user-agent")).map(|v| v.to_string()).as_deref(), ip, unix),
+        None => shared.update_block.held(None, ip, unix),
+    }
+}
+
+/// What a request held at its version (`held_release`) gets: that version (the asking tracker's,
+/// else the one its update line named) as the one on offer, its program from the archive of
+/// versions offered before (`delta::Store::kept`), no difference to the version on offer.
+/// Without a kept copy the download page says what it says without a release; the
+/// check still names the version, so the tracker finds itself the newest.
+fn held_answer(req: &Request, held: &crate::updateblock::Held, shared: &Shared) -> Response {
+    use crate::update::{EXE_ASSET, PATCH_ASSET, SHA_ASSET};
+    let version = tracker_version(req.header("user-agent")).map(|v| v.to_string()).or_else(|| held.version.clone());
+    let kept = version.as_ref().and_then(|v| {
+        let (exe, sha256) = shared.delta.as_ref()?.kept(v)?;
+        let size = std::fs::metadata(&exe).ok()?.len();
+        Some(ReleaseFiles { version: v.clone(), exe, size, sha256, notes: String::new() })
+    });
+    match req.path.trim_end_matches('/') {
+        "/api/v1/update" => match (&kept, &version) {
+            (Some(r), _) => Response::json(200, &update_json(r, &public_base(req), installs_stale_release(req.header("user-agent")), req.param("install"))),
+            (None, Some(v)) => Response::json(200, &serde_json::json!({ "tag_name": format!("v{v}"), "name": format!("Grindwatch {v}"), "body": "", "html_url": format!("{}/download", public_base(req)), "draft": false, "assets": [] })),
+            (None, None) => Response::error(404, "no release"),
+        },
+        "/download" => Response::file(download_page(kept.as_ref(), page_lang(req)).into_bytes(), "text/html; charset=utf-8"),
+        p if p == format!("/download/{EXE_ASSET}") => match kept.and_then(|r| std::fs::read(&r.exe).ok()) {
+            Some(bytes) => Response::file(bytes, EXE_TYPE),
+            None => Response::error(404, "no release"),
+        },
+        p if p == format!("/download/{SHA_ASSET}") => match kept {
+            Some(r) => Response::file(format!("{}  {}\n", r.sha256, EXE_ASSET).into_bytes(), "text/plain; charset=utf-8"),
+            None => Response::error(404, "no release"),
+        },
+        p if p == format!("/download/{PATCH_ASSET}") => Response::error(404, "not the version on offer"),
+        _ => Response::error(404, "not found"),
+    }
 }
 
 /// The version on offer in the form of a GitHub release (`update::parse_release` reads both).
@@ -3588,8 +3644,13 @@ fn installs_stale_release(user_agent: Option<&str>) -> bool {
 /// fresh checksum alone, which still refuses any wrong byte; their progress shows "Lade
 /// herunter …" without megabytes. From 1.3.28 on the tracker checks again before installing
 /// and gets the size for its progress bar.
-fn update_json(r: &ReleaseFiles, base: &str, stale_safe: bool) -> serde_json::Value {
+///
+/// A check that names its installation (`install`, from 1.3.299) gets the addresses of the files
+/// with it: the download then names it too, so a tracker at the address of one the operator
+/// holds at its version (`updateblock`, one household) gets the version on offer.
+fn update_json(r: &ReleaseFiles, base: &str, stale_safe: bool, install: Option<&str>) -> serde_json::Value {
     use crate::update::{EXE_ASSET, PATCH_ASSET, SHA_ASSET};
+    let tail = install.filter(|i| valid_install(i)).map_or(String::new(), |i| format!("?install={i}"));
     serde_json::json!({
         "tag_name": format!("v{}", r.version),
         "name": format!("Grindwatch {}", r.version),
@@ -3597,9 +3658,9 @@ fn update_json(r: &ReleaseFiles, base: &str, stale_safe: bool) -> serde_json::Va
         "html_url": format!("{}/download", base),
         "draft": false,
         "assets": [
-            { "name": EXE_ASSET, "browser_download_url": format!("{}/download/{}", base, EXE_ASSET), "size": if stale_safe { 0 } else { r.size }, "state": "uploaded", "digest": format!("sha256:{}", r.sha256) },
-            { "name": SHA_ASSET, "browser_download_url": format!("{}/download/{}", base, SHA_ASSET), "size": 82, "state": "uploaded" },
-            { "name": PATCH_ASSET, "browser_download_url": format!("{}/download/{}", base, PATCH_ASSET), "size": 0, "state": "uploaded" },
+            { "name": EXE_ASSET, "browser_download_url": format!("{}/download/{}{}", base, EXE_ASSET, tail), "size": if stale_safe { 0 } else { r.size }, "state": "uploaded", "digest": format!("sha256:{}", r.sha256) },
+            { "name": SHA_ASSET, "browser_download_url": format!("{}/download/{}{}", base, SHA_ASSET, tail), "size": 82, "state": "uploaded" },
+            { "name": PATCH_ASSET, "browser_download_url": format!("{}/download/{}{}", base, PATCH_ASSET, tail), "size": 0, "state": "uploaded" },
         ],
     })
 }
@@ -3615,7 +3676,6 @@ struct PageTexts {
     /// Megabytes.
     mb: &'static str,
     system: &'static str,
-    source: &'static str,
     new: &'static str,
     none: &'static str,
 }
@@ -3628,7 +3688,6 @@ fn page_texts(l: Lang) -> PageTexts {
             button: "Grindwatch.exe herunterladen",
             mb: "MB",
             system: "Windows 10 und 11 · Doppelklick startet und installiert, Updates kommen danach über den Knopf im Programm.",
-            source: "Quellcode dieser Version:",
             new: "Neu",
             none: "Gerade ist keine Version bereitgestellt. Bitte später noch mal versuchen.",
         },
@@ -3638,7 +3697,6 @@ fn page_texts(l: Lang) -> PageTexts {
             button: "Download Grindwatch.exe",
             mb: "MB",
             system: "Windows 10 and 11 · A double-click starts and installs it, after that updates come through the button in the program.",
-            source: "Source code of this version:",
             new: "What's new",
             none: "No version is on offer right now. Please try again later.",
         },
@@ -3648,7 +3706,6 @@ fn page_texts(l: Lang) -> PageTexts {
             button: "Télécharger Grindwatch.exe",
             mb: "Mo",
             system: "Windows 10 et 11 · Un double-clic le lance et l'installe, ensuite les mises à jour arrivent par le bouton dans le programme.",
-            source: "Code source de cette version\u{a0}:",
             new: "Nouveautés",
             none: "Aucune version n'est proposée pour le moment. Réessayez plus tard.",
         },
@@ -3658,7 +3715,6 @@ fn page_texts(l: Lang) -> PageTexts {
             button: "Descargar Grindwatch.exe",
             mb: "MB",
             system: "Windows 10 y 11 · Un doble clic lo inicia y lo instala; después, las actualizaciones llegan con el botón del programa.",
-            source: "Código fuente de esta versión:",
             new: "Novedades",
             none: "Ahora mismo no hay ninguna versión disponible. Vuelve a intentarlo más tarde.",
         },
@@ -3691,7 +3747,7 @@ fn page_lang(req: &Request) -> Lang {
 }
 
 /// The download page for new players in their language (`page_lang`): the newest version, its
-/// checksum, its source code and what is new, and links to the other languages.
+/// checksum and what is new, and links to the other languages.
 fn download_page(r: Option<&ReleaseFiles>, l: Lang) -> String {
     let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     let t = page_texts(l);
@@ -3709,8 +3765,7 @@ fn download_page(r: Option<&ReleaseFiles>, l: Lang) -> String {
             "<p class=v>{version} {v}</p>\
              <a class=btn href=\"/download/{exe}\">{button}</a>\
              <p class=m>{size} {unit} · {system}</p>\
-             <p class=m>SHA-256: <code>{sha}</code></p>{source}\
-             <h2>{new}</h2><pre>{notes}</pre>",
+             <p class=m>SHA-256: <code>{sha}</code></p>{notes}",
             version = t.version,
             v = esc(&r.version),
             exe = crate::update::EXE_ASSET,
@@ -3719,15 +3774,8 @@ fn download_page(r: Option<&ReleaseFiles>, l: Lang) -> String {
             unit = t.mb,
             system = t.system,
             sha = r.sha256,
-            source = r.source.as_ref().map_or(String::new(), |(zip, len)| format!(
-                "<p class=m>{label} <a href=\"/download/{name}\">{name}</a> ({size} {unit})</p>",
-                label = t.source,
-                name = esc(&zip.file_name().unwrap_or_default().to_string_lossy()),
-                size = mb(*len),
-                unit = t.mb,
-            )),
-            new = t.new,
-            notes = esc(&crate::update::notes_plain(&r.notes)),
+            // A version kept from before (`held_answer`) has no notes: no empty heading.
+            notes = if r.notes.trim().is_empty() { String::new() } else { format!("<h2>{}</h2><pre>{}</pre>", t.new, esc(&crate::update::notes_plain(&r.notes))) },
         ),
         None => format!("<p class=m>{}</p>", t.none),
     };
@@ -3932,6 +3980,9 @@ fn handle_conn(mut stream: TcpStream, shared: &Shared) {
     let Ok(peer) = stream.peer_addr() else { return };
     let mut seen = None;
     let mut counted = None;
+    // An answer to an installation held at its version (`updateblock`), or to its address, names
+    // no version on offer: the header would start a check (`update::hint`).
+    let mut held = false;
     let resp = match read_request(&mut stream, shared) {
         Ok(req) => {
             let ip = client_ip(peer.ip(), &req);
@@ -3941,11 +3992,13 @@ fn handle_conn(mut stream: TcpStream, shared: &Shared) {
             counted = Some((crate::traffic::kind(&req.method, &req.path), peer.ip().is_loopback() && req.header("x-forwarded-for").is_some(), req.size));
             let mut resp = route(&req, ip, shared, Instant::now(), chrono::Utc::now().timestamp());
             resp.pack_for(&req);
+            held = shared.update_block.held(req.param("install"), ip, chrono::Utc::now().timestamp()).is_some();
             resp
         }
         Err(r) => r,
     };
-    let written = write_response(&mut stream, &resp, shared.offered().as_deref(), shared.tested().as_deref());
+    let (offered, tested) = if held { (None, None) } else { (shared.offered(), shared.tested()) };
+    let written = write_response(&mut stream, &resp, offered.as_deref(), tested.as_deref());
     let sent = written.is_ok();
     if let (Some(t), Some((kind, outside, size))) = (&shared.traffic, counted) {
         t.count(chrono::Utc::now().timestamp(), &kind, outside, size, written.unwrap_or(0));
@@ -3980,6 +4033,9 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
     let server = req.param("server").unwrap_or("").trim().to_lowercase();
     // The operator's own market page (see `owner_key`): it is told who sent each price.
     let owner = req.header(&OWNER_HEADER.to_ascii_lowercase()).is_some_and(|k| same_key(k, owner_key()));
+    if let Some(held) = held_release(req, ip, shared, unix) {
+        return held_answer(req, &held, shared);
+    }
     match (req.method.as_str(), req.path.trim_end_matches('/')) {
         ("POST", "/api/v1/observations") => {
             if !shared.key.is_empty() && !req.header("x-market-key").is_some_and(|k| same_key(k, &shared.key)) {
@@ -4319,7 +4375,7 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                 Err(_) => Response::error(500, "storage failed"),
             }
         }
-        ("GET", "/api/v1/update/wait") => wait_for_release(req, shared),
+        ("GET", "/api/v1/update/wait") => wait_for_release(req, ip, shared),
         // Where the common market server is (`market::DEFAULT_SERVER_FILE`): `markt.json` next
         // to the database, `{"server_url": "https://…"}`, so the trackers follow a move without a
         // new version; nothing there means the built-in address.
@@ -4328,7 +4384,7 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
             None => Response::error(404, "no markt.json"),
         },
         ("GET", "/api/v1/update") => match shared.release_dir.as_deref().and_then(release_files) {
-            Some(r) => Response::json(200, &update_json(&r, &public_base(req), installs_stale_release(req.header("user-agent")))),
+            Some(r) => Response::json(200, &update_json(&r, &public_base(req), installs_stale_release(req.header("user-agent")), req.param("install"))),
             None => Response::error(404, "no release"),
         },
         ("GET", "/download" | "/download/") => Response::file(download_page(shared.release_dir.as_deref().and_then(release_files).as_ref(), page_lang(req)).into_bytes(), "text/html; charset=utf-8"),
@@ -4353,14 +4409,6 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
             Some(r) => Response::file(format!("{}  {}\n", r.sha256, crate::update::EXE_ASSET).into_bytes(), "text/plain; charset=utf-8"),
             None => Response::error(404, "no release"),
         },
-        // Only the zip of the version on offer, by its exact name.
-        ("GET", p) if p.starts_with("/download/") && p.ends_with("-source.zip") => {
-            let zip = shared.release_dir.as_deref().and_then(release_files).and_then(|r| r.source).map(|(zip, _)| zip);
-            match zip.filter(|z| z.file_name().is_some_and(|n| p["/download/".len()..] == *n.to_string_lossy())).and_then(|z| std::fs::read(z).ok()) {
-                Some(bytes) => Response::file(bytes, "application/zip"),
-                None => Response::error(404, "no source"),
-            }
-        }
         ("GET", "/api/v1/health") | ("GET", "") => {
             let (stored, hunts, c) = shared.db.lock().map_or((0, 0, Counts::default()), |d| (d.count(), d.hunt_count(), d.counts));
             Response::json(
@@ -5671,19 +5719,13 @@ mod tests {
         assert!(page.contains("Version 9.9.9") && page.contains(&sha) && page.contains("Markt als Tabelle"), "{}", page);
         assert!(get(&url, "/download/Grindwatch.exe.sha256").body.starts_with(&sha));
 
-        // The source code goes with the version it is of: without its zip neither link nor file,
-        // and the zip of another version is never offered as this one's.
-        assert!(!page.contains("Quellcode"), "{}", page);
-        assert_eq!(get(&url, "/download/grindwatch-9.9.9-source.zip").status, 404);
-        std::fs::write(rel.join("grindwatch-9.9.8-source.zip"), "PK 9.9.8").unwrap();
-        assert!(!page_in(&url, "/download", "de-DE,de;q=0.9").contains("Quellcode"));
-        assert_eq!(get(&url, "/download/grindwatch-9.9.8-source.zip").status, 404);
+        // No source code since 2026-11-20: a zip left in the release folder (1.3.213 to 1.3.298
+        // put one there) is neither linked nor served.
+        assert!(!page.contains("Quellcode") && !page.contains("source.zip"), "{}", page);
         std::fs::write(rel.join("grindwatch-9.9.9-source.zip"), "PK 9.9.9").unwrap();
         let page = page_in(&url, "/download", "de-DE,de;q=0.9");
-        assert!(page.contains("Quellcode dieser Version: <a href=\"/download/grindwatch-9.9.9-source.zip\">grindwatch-9.9.9-source.zip</a>"), "{}", page);
-        let zip = get(&url, "/download/grindwatch-9.9.9-source.zip");
-        assert_eq!((zip.status, zip.body.as_str()), (200, "PK 9.9.9"));
-        assert_eq!(get(&url, "/download/grindwatch-9.9.8-source.zip").status, 404);
+        assert!(!page.contains("Quellcode") && !page.contains("source.zip"), "{}", page);
+        assert_eq!(get(&url, "/download/grindwatch-9.9.9-source.zip").status, 404);
         assert_eq!(get(&url, "/download/..%2Fversion.txt-source.zip").status, 404);
 
         // A tracker up to 1.3.27 installs the release its last check found. It gets no size, so
@@ -5819,7 +5861,6 @@ mod tests {
         std::fs::write(rel.join(update::SHA_ASSET), format!("{}  Grindwatch.exe\n", update::sha256::digest_hex(&exe))).unwrap();
         std::fs::write(rel.join("version.txt"), "9.9.9\n").unwrap();
         std::fs::write(rel.join("notizen.md"), "## Neu in 9.9.9\n\n- Markt als Tabelle · Market as a table\n").unwrap();
-        std::fs::write(rel.join("grindwatch-9.9.9-source.zip"), "PK 9.9.9").unwrap();
 
         let en = page_in(&url, "/download", "en-US,en;q=0.9");
         for t in [
@@ -5828,7 +5869,6 @@ mod tests {
             "Version 9.9.9",
             ">Download Grindwatch.exe</a>",
             "1.5 MB · Windows 10 and 11 · A double-click",
-            "Source code of this version: <a href=\"/download/grindwatch-9.9.9-source.zip\">grindwatch-9.9.9-source.zip</a> (0.0 MB)",
             "<h2>What's new</h2>",
             "• Markt als Tabelle · Market as a table",
             "<b>English</b>",
@@ -5846,7 +5886,6 @@ mod tests {
             "Version 9.9.9",
             ">Grindwatch.exe herunterladen</a>",
             "1,5 MB · Windows 10 und 11 · Doppelklick",
-            "Quellcode dieser Version: <a href=\"/download/grindwatch-9.9.9-source.zip\">",
             "<h2>Neu</h2>",
             "• Markt als Tabelle · Market as a table",
             "<b>Deutsch</b>",
@@ -5858,7 +5897,7 @@ mod tests {
             assert!(!de.contains(t), "{t}\n{de}");
         }
         let fr = page_in(&url, "/download", "fr-CH, fr;q=0.9, en;q=0.8, de;q=0.7, *;q=0.5");
-        assert!(fr.contains(">Télécharger Grindwatch.exe</a>") && fr.contains("1,5 Mo · Windows 10 et 11") && fr.contains("Code source de cette version\u{a0}:"), "{fr}");
+        assert!(fr.contains(">Télécharger Grindwatch.exe</a>") && fr.contains("1,5 Mo · Windows 10 et 11") && fr.contains("<h2>Nouveautés</h2>"), "{fr}");
         let es = page_in(&url, "/download", "es-MX");
         assert!(es.contains("Versión 9.9.9") && es.contains(">Descargar Grindwatch.exe</a>") && es.contains("<h2>Novedades</h2>"), "{es}");
 
@@ -6155,6 +6194,92 @@ mod tests {
         std::fs::write(rel.join(update::SHA_ASSET), format!("{}  Grindwatch.exe\n", update::sha256::digest_hex(&exe))).unwrap();
         std::fs::write(rel.join("version.txt"), format!("{version}\n")).unwrap();
         rel
+    }
+
+    /// The operator holds an installation at its version (`updateblock`; 2026-11-20): its update
+    /// line hears of no release, no tested version and no request to update; no answer to its
+    /// address names the version on offer; its check finds itself the newest (by its installation
+    /// with the tracker's own `update::Checker`, by its address without one); the download page
+    /// and its files give its address the version its line named, from the archive of versions
+    /// offered before, with no difference to the new one. Another tracker at the same address that
+    /// names itself, any other address and this PC's own (the proxy in front naming none) get the
+    /// version on offer; once the operator lifts the block, so does the held one.
+    #[test]
+    fn an_installation_held_at_its_version_hears_of_no_release() {
+        use crate::update;
+        let mut o = opts("updateblock", "", Limits::default());
+        o.version = "9.9.9".into();
+        let dir = o.db.parent().unwrap().to_path_buf();
+        let rel = offer_release(&o, "9.9.9");
+        // The version its tracker runs, as its line and its check (User-Agent) name it.
+        let mine = update::Version::current().to_string();
+        let old = format!("MZ Grindwatch {mine}").into_bytes();
+        let old_sha = update::sha256::digest_hex(&old);
+        std::fs::create_dir_all(rel.join(crate::delta::ARCHIVE)).unwrap();
+        std::fs::write(rel.join(crate::delta::ARCHIVE).join(format!("{mine}_{old_sha}.exe")), &old).unwrap();
+        std::fs::write(dir.join(crate::updateblock::FILE), r#"{"B382AF66": "2099-12-31 23:59"}"#).unwrap();
+        let s = Server::start(o).unwrap();
+        let url = format!("http://{}", s.addr());
+        // Behind Caddy every request comes from 127.0.0.1 and names the player's address.
+        let there = [("X-Forwarded-For", "203.0.113.7"), ("Accept-Language", "de-DE")];
+        let elsewhere = [("X-Forwarded-For", "198.51.100.1"), ("Accept-Language", "de-DE")];
+        let from = |path: &str, headers: &[(&str, &str)]| market_net::get(&format!("{url}{path}"), headers, Duration::from_secs(5)).unwrap();
+
+        // Its line: `debug=1` unasked and `wanted=1` have it answered at once, without the
+        // version on offer, a tested one or a request.
+        let t = Instant::now();
+        let line = from(&format!("/api/v1/update/wait?have={mine}&tested=&mine={mine}&install=b382af6668ba9c4b&auto=1&debug=1&wanted=1"), &there);
+        assert!(t.elapsed() < Duration::from_secs(5));
+        assert_eq!((line.status, line.version, line.tested, line.wanted), (204, None, None, None));
+        // Another installation elsewhere hears of 9.9.9 at once.
+        let t = Instant::now();
+        let other = from(&format!("/api/v1/update/wait?have={mine}&tested=&mine={mine}&install={INSTALL}&auto=1&debug=0"), &elsewhere);
+        assert!(t.elapsed() < Duration::from_secs(5));
+        assert_eq!(other.version.as_deref(), Some("9.9.9"));
+        assert_eq!(from("/api/v1/health", &there).version, None, "no answer to its address names the version");
+        assert_eq!(from("/api/v1/health", &elsewhere).version.as_deref(), Some("9.9.9"));
+        assert_eq!(from("/api/v1/health", &[]).version.as_deref(), Some("9.9.9"), "this PC is never held by its address");
+
+        // Its check up to 1.3.298 (no installation) by its address: its own version.
+        let anon = from("/api/v1/update", &there);
+        assert_eq!(update::parse_release(&anon.body).map(|r| r.version.to_string()), Ok(mine.clone()), "{}", anon.body);
+        assert_eq!(update::parse_release(&from("/api/v1/update", &elsewhere).body).map(|r| r.version.to_string()), Ok("9.9.9".into()));
+        // From 1.3.299 by its installation, wherever it asks from (the tracker's own check, from
+        // this PC): it finds itself the newest.
+        let api = format!("{url}/api/v1/update");
+        let mut check = update::Checker::new(&api, update::Version::current());
+        check.set_install(Some("b382af6668ba9c4b".into()));
+        assert_eq!(check.check(), Ok(update::Found::Current));
+        // Another tracker that names itself gets 9.9.9, and its downloads name it.
+        check.set_install(Some(INSTALL.into()));
+        match check.check() {
+            Ok(update::Found::Newer(r)) => {
+                assert_eq!(r.version.to_string(), "9.9.9");
+                assert!(r.exe.as_ref().unwrap().url.ends_with(&format!("/download/Grindwatch.exe?install={INSTALL}")), "{:?}", r.exe);
+            }
+            other => panic!("{other:?}"),
+        }
+
+        // The download link at its address: the version its line named, from the archive.
+        let page = from("/download", &there).body;
+        assert!(page.contains(&mine) && page.contains(&old_sha), "{page}");
+        assert!(!page.contains("9.9.9"), "{page}");
+        assert_eq!(from("/download/Grindwatch.exe", &there).body.as_bytes(), old.as_slice());
+        assert!(from("/download/Grindwatch.exe.sha256", &there).body.starts_with(&old_sha));
+        assert_eq!(from(&format!("/download/Grindwatch.exe.patch?von={old_sha}&zu=x"), &there).status, 404);
+        assert_eq!(from(&format!("/download/Grindwatch.exe?install={INSTALL}"), &there).body, "MZ Grindwatch 9.9.9");
+        assert!(from("/download", &elsewhere).body.contains("9.9.9"));
+        assert_eq!(from("/download/Grindwatch.exe", &elsewhere).body, "MZ Grindwatch 9.9.9");
+
+        // Lifted: everything as for anyone.
+        std::fs::write(dir.join(crate::updateblock::FILE), "{}").unwrap();
+        assert_eq!(from("/api/v1/health", &there).version.as_deref(), Some("9.9.9"));
+        assert!(from("/download", &there).body.contains("9.9.9"));
+        check.set_install(Some("b382af6668ba9c4b".into()));
+        assert!(matches!(check.check(), Ok(update::Found::Newer(_))));
+        let kept = std::fs::read_to_string(dir.join(crate::updateblock::STATE_FILE)).unwrap();
+        assert!(!kept.contains("203.0.113.7"), "no address kept: {kept}");
+        s.stop();
     }
 
     /// On the Linux VM no window runs the version on offer: the tracker on the operator's PC says

@@ -84,6 +84,7 @@ pub mod setup;
 pub mod uifont;
 pub mod uiscale;
 pub mod update;
+pub mod updateblock;
 pub mod util;
 pub mod vitals;
 pub mod weightlog;

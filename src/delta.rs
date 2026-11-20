@@ -162,6 +162,24 @@ impl Store {
         }
     }
 
+    /// The kept program of `version` and its checksum (of two builds of one version the newer
+    /// copy): what a tracker the operator holds at its version gets (`updateblock`).
+    pub fn kept(&self, version: &str) -> Option<(PathBuf, String)> {
+        let name: String = version.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.').collect();
+        let head = format!("{name}_");
+        std::fs::read_dir(&self.archive)
+            .ok()?
+            .flatten()
+            .filter_map(|e| {
+                let file = e.file_name().to_string_lossy().to_string();
+                let sha = file.strip_prefix(&head)?.strip_suffix(".exe")?.to_ascii_lowercase();
+                is_sha(&sha).then_some(())?;
+                Some((e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), e.path(), sha))
+            })
+            .max_by_key(|(t, _, _)| *t)
+            .map(|(_, path, sha)| (path, sha))
+    }
+
     /// The kept program with this checksum.
     fn find(&self, sha: &str) -> Option<PathBuf> {
         let tail = format!("_{}.exe", sha.to_ascii_lowercase());

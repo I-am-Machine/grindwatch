@@ -5,10 +5,10 @@
 #    existing one: the tag is the lock other runs wait on.
 # 2. The test gate (tools/vm/vm-gate.sh: every test program against fixtures and data.grf).
 # 3. The Windows program (cross-built, x86_64-pc-windows-gnu), checked to be a Windows exe.
-# 4. The files on offer into the server's release folder (/srv/grindwatch/release): the source
-#    zip of exactly this version, Grindwatch.exe, its SHA-256, notizen.md (the commit titles since
-#    the last version), version.txt last, so the server never offers a version whose exe is not
-#    there yet. The server picks it up within 2 s.
+# 4. The files on offer into the server's release folder (/srv/grindwatch/release):
+#    Grindwatch.exe, its SHA-256, notizen.md (the commit titles since the last version),
+#    version.txt last, so the server never offers a version whose exe is not there yet. The
+#    server picks it up within 2 s. No source code (since 2026-11-20).
 # No exe test in the market here (tests/market_exe.rs needs Windows OCR): the tracker on the
 # operator's PC tests the release before it goes out by itself (docs/marktserver.md, "Getestet").
 # Red: version commit and tag are taken back, nothing is offered.
@@ -68,18 +68,17 @@ cargo build --release --locked --target x86_64-pc-windows-gnu > /root/build-rele
 built="$REPO/target/x86_64-pc-windows-gnu/release/grindwatch.exe"
 [ "$(head -c 2 "$built")" = "MZ" ] || undo "$built ist kein Windows-Programm"
 
-# 4. The files on offer; version.txt last.
+# 4. The files on offer; version.txt last. No source code since 2026-11-20 (the user: "Quellcode
+#    nicht mehr teilen im release"); a zip left from a release before goes.
 mkdir -p "$REL"
-src="grindwatch-$V-source.zip"
-git archive --format=zip --prefix="grindwatch-$V/" -o "$REL/$src" "v$V" || undo "Quellcode-Zip nicht angelegt"
 cp "$built" "$REL/Grindwatch.exe"
 hash=$(sha256sum "$REL/Grindwatch.exe" | cut -d' ' -f1)
 printf '%s  Grindwatch.exe\n' "$hash" > "$REL/Grindwatch.exe.sha256"
 printf '%s' "$notes" > "$REL/notizen.md"
 printf '%s\n' "$V" > "$REL/version.txt"
-find "$REL" -maxdepth 1 -name 'grindwatch-*-source.zip' ! -name "$src" -delete
+find "$REL" -maxdepth 1 -name 'grindwatch-*-source.zip' -delete
 chown -R grindwatch:grindwatch "$REL"
-echo "Angeboten: Grindwatch $V (SHA-256 $hash), Quellcode $src, $(stat -c %s "$REL/Grindwatch.exe") Bytes, $(date +%T)"
+echo "Angeboten: Grindwatch $V (SHA-256 $hash), $(stat -c %s "$REL/Grindwatch.exe") Bytes, $(date +%T)"
 
 # 5. The server on this machine runs the same version: the Linux build and the service restart
 #    (tools/vm/install.sh; the update lines of the trackers come back by themselves).

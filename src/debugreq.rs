@@ -90,6 +90,11 @@ impl Wishes {
             .max()
             .map(|s| s.min(MAX_SECS) as u64)
     }
+
+    /// Whether anything is asked at `now`.
+    pub fn any(&self, now: i64) -> bool {
+        self.entries.iter().any(|(_, end)| *end > now)
+    }
 }
 
 /// "2026-10-20 04:30" (seconds may follow), local time, as Unix seconds.
@@ -126,6 +131,17 @@ impl Book {
     }
 
     pub fn left_at(&self, install: &str, now: i64) -> Option<u64> {
+        self.read(|w| w.left(install, now)).flatten()
+    }
+
+    /// Whether the list names anything not over at `now`: the update block (`updateblock`) asks
+    /// with every request, and an empty list must cost no more than a look at the file's entry.
+    pub fn any_at(&self, now: i64) -> bool {
+        self.read(|w| w.any(now)).unwrap_or(false)
+    }
+
+    /// `f` on the list as the file holds it now; `None` without a folder.
+    fn read<R>(&self, f: impl FnOnce(&Wishes) -> R) -> Option<R> {
         let path = self.path.as_ref()?;
         let changed = std::fs::metadata(path).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
@@ -133,7 +149,7 @@ impl Book {
             let wishes = changed.and_then(|_| crate::textfile::read(path).ok()).map(|t| Wishes::parse(&t)).unwrap_or_default();
             *seen = Some((changed, wishes));
         }
-        seen.as_ref().and_then(|(_, w)| w.left(install, now))
+        seen.as_ref().map(|(_, w)| f(w))
     }
 }
 

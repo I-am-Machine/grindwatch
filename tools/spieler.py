@@ -40,6 +40,15 @@ requests live in update-anfordern.json, same form; a tracker older than 1.3.280 
 
     python tools/spieler.py Pandaemonium --update       (24 hours)
     python tools/spieler.py alle --update 6
+
+Since 1.3.299 the operator can hold a tracker at the version it runs, without the player being
+told (src/updateblock.rs): its update line hears of no release, its check finds its own version
+the newest, and the download page gives its address that version too. The blocks live in
+update-sperre.json, same form; one installation at a time, never "alle":
+
+    python tools/spieler.py Zantetzu --sperren          (until further notice)
+    python tools/spieler.py Zantetzu --sperren 14       (14 days)
+    python tools/spieler.py Zantetzu --entsperren
 """
 
 import argparse
@@ -119,6 +128,25 @@ def sync_from_vm(days):
 
 WISHES = "fehlersuche.json"
 UPDATES = "update-anfordern.json"
+BLOCKS = "update-sperre.json"
+# What the server keeps of the blocked installations: their version, salted marks of their
+# addresses (src/updateblock.rs).
+BLOCK_STATE = "update-sperre-stand.json"
+# A block without an end: far ahead (the server reads only a time).
+FOR_GOOD = "2099-12-31 23:59"
+
+
+def load_block_state():
+    """update-sperre-stand.json as the server wrote it, {} without one."""
+    try:
+        if ON_VM:
+            text = ssh(f"cat {VM_HOME}/{BLOCK_STATE} 2>/dev/null; true").decode("utf-8-sig", "replace")
+        else:
+            with open(wishes_path(BLOCK_STATE), encoding="utf-8-sig") as f:
+                text = f.read()
+        return json.loads(text) if text.strip() else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def wishes_path(name=WISHES):
@@ -223,11 +251,17 @@ def main():
     ap.add_argument("--beenden", action="store_true", help="die Fehlersuche bei ihnen beenden")
     ap.add_argument("--update", type=float, nargs="?", const=24.0, metavar="STUNDEN",
                     help="ein Update dieser Installationen anfordern: die getestete Version kommt auch ohne Auto-Update (Standard 24 Stunden, ab 1.3.280)")
+    ap.add_argument("--sperren", type=float, nargs="?", const=0.0, metavar="TAGE",
+                    help="Updatesperre: diese Installationen bleiben unbemerkt auf ihrer Version, auch über den Download-Link (ohne TAGE bis auf Weiteres, ab Server 1.3.299)")
+    ap.add_argument("--entsperren", action="store_true", help="die Updatesperre dieser Installationen aufheben")
     ap.add_argument("--lokal", action="store_true", help="die Ordner dieses PCs lesen (Server bis 29.10.2026), nicht die VM")
     a = ap.parse_args()
     if a.lokal:
         ROOT, ON_VM = PC_ROOT, False
     want = a.name.lower()
+    if want == "alle" and (a.sperren is not None or a.entsperren):
+        print("Eine Updatesperre gilt nur für einzelne Installationen, nicht für „alle“.")
+        sys.exit(1)
     if want == "alle" and a.update:
         updates = load_wishes(UPDATES)
         updates["alle"] = (datetime.datetime.now() + datetime.timedelta(hours=a.update)).strftime(TIME)
@@ -298,6 +332,9 @@ def main():
         if a.anfordern:
             print("Nichts angefordert. Ohne Marktzeilen und alte Meldungen ist die Installation unbekannt:"
                   " kurz alle anfragen (python tools/spieler.py alle --anfordern 1) und dann erneut suchen.")
+        if a.sperren is not None or a.entsperren:
+            print("Nichts gesperrt oder entsperrt: ohne die Installation geht es nicht. Mit mehr --tage suchen,"
+                  " oder die Installation (ihre ersten 8 Zeichen reichen) selbst in update-sperre.json eintragen.")
         return
     wishes = load_wishes()
     if a.anfordern or a.beenden:
@@ -324,6 +361,27 @@ def main():
         print(f"Update angefordert bis {end} bei {len(installs)} Installation(en): ein Tracker ab 1.3.280 hört es"
               " auf seiner Update-Leitung binnen Sekunden und installiert die auf dem Server-PC getestete Version"
               " auch ohne Auto-Update, sobald kein Laden und keine Shop-Suche offen ist.")
+    blocks = load_wishes(BLOCKS)
+    if a.sperren is not None or a.entsperren:
+        end = FOR_GOOD if not a.sperren else (datetime.datetime.now() + datetime.timedelta(days=a.sperren)).strftime(TIME)
+        for install in installs:
+            if a.entsperren:
+                blocks.pop(install, None)
+            else:
+                blocks[install] = end
+        save_wishes(blocks, BLOCKS)
+        if a.entsperren:
+            print(f"Updatesperre aufgehoben bei {len(installs)} Installation(en): die Update-Leitung hört die"
+                  " angebotene Version beim nächsten Mal (spätestens nach einer Minute).")
+        else:
+            print(f"Updatesperre {'bis auf Weiteres' if end == FOR_GOOD else 'bis ' + end} bei {len(installs)}"
+                  " Installation(en): sie bleiben auf ihrer Version, ohne Hinweis. Ein Knopf, der schon da ist,"
+                  " geht mit der nächsten Prüfung weg (spätestens nach einer Stunde); ein Klick darauf"
+                  " installiert nichts mehr.")
+            if len(installs) > 1:
+                print("  Achtung: mehr als eine Installation passt zu diesem Namen, alle sind gesperrt."
+                      " Mit --entsperren und einem genaueren Namen lässt sich das zurücknehmen.")
+    block_state = None  # read at the first blocked installation
     for install, names in sorted(installs.items()):
         print("=" * 100)
         print(f"Installation {install}: {', '.join(sorted(names))}")
@@ -333,6 +391,20 @@ def main():
         up = wish_of(updates, install)
         if up:
             print(f"  Update: angefordert bis {up} (kommt ab 1.3.280 auch ohne Auto-Update)")
+        held = [v for k, v in blocks.items() if k != "alle" and install.lower().startswith(k.lower())]
+        if held:
+            print(f"  Updatesperre: {'bis auf Weiteres' if max(held) == FOR_GOOD else 'bis ' + max(held)} (bleibt auf seiner Version, --entsperren)")
+            if block_state is None:
+                block_state = load_block_state()
+            version = block_state.get("versions", {}).get(install.lower())
+            seen = [s.get("at", 0) for s in block_state.get("addresses", {}).values() if s.get("install") == install.lower()]
+            if seen:
+                at = datetime.datetime.fromtimestamp(max(seen)).strftime("%d.%m. %H:%M")
+                print(f"    Der Server kennt ihn: Version {version or '?'}, {len(seen)} Adresse(n), zuletzt dort {at}"
+                      " (auf 6 Stunden genau); der Download-Link gibt diesen Adressen seine Version.")
+            else:
+                print("    Seine Update-Leitung kam seit der Sperre noch nicht an (oder der Server ist älter als 1.3.299):"
+                      " bis dahin bekäme er über den Download-Link im Browser noch die angebotene Version.")
         if db:
             row = db.execute("SELECT version, auto, last_seen FROM installs WHERE install = ?", (install,)).fetchone()
             if row:

@@ -1,5 +1,5 @@
 ﻿# Publishes a new version of Grindwatch from this PC, the common market server: sets the version,
-# builds the exe, puts it with its SHA-256, the notes and the source code (a zip of the tag) into
+# builds the exe, puts it with its SHA-256 and the notes (no source code since 2026-11-20) into
 # %APPDATA%\Grindwatch\release (the
 # market server offers it there as update and download, see market_server::release_files),
 # commits and tags the version, installs it here and saves the code to OneDrive.
@@ -361,18 +361,15 @@ Write-Host "Die gebaute exe liefert Ladenzeilen an den Marktserver"
 #    not there yet.
 $notes = "## Neu in $Version`n`n" + (($log | Select-Object -First 20) -join "`n") + "`n"
 New-Item -ItemType Directory -Force $release | Out-Null
-# The source code of exactly this version, for the download page (market_server::source_asset);
-# first, so a failure leaves the version on offer as it was.
-$source = "grindwatch-$Version-source.zip"
-git archive --format=zip --prefix="grindwatch-$Version/" -o (Join-Path $release $source) "v$Version"
-if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $release $source))) { Undo-Version "Quellcode-Zip nicht angelegt: nichts angeboten, Version und Tag zurückgenommen" }
+# No source code since 2026-11-20 (the user: "Quellcode nicht mehr teilen im release"); a zip
+# left from a release before goes below.
 Copy-Item $built (Join-Path $release 'Grindwatch.exe') -Force
 $hash = (Get-FileHash (Join-Path $release 'Grindwatch.exe') -Algorithm SHA256).Hash.ToLower()
 [IO.File]::WriteAllText((Join-Path $release 'Grindwatch.exe.sha256'), "$hash  Grindwatch.exe`n", $utf8)
 [IO.File]::WriteAllText((Join-Path $release 'notizen.md'), $notes, $utf8)
 [IO.File]::WriteAllText($offered, "$Version`n", $utf8)
-Get-ChildItem $release -Filter 'grindwatch-*-source.zip' | Where-Object { $_.Name -ne $source } | Remove-Item -Force -ErrorAction SilentlyContinue
-Write-Host "Angeboten: Grindwatch $Version (SHA-256 $hash), Quellcode $source"
+Get-ChildItem $release -Filter 'grindwatch-*-source.zip' | Remove-Item -Force -ErrorAction SilentlyContinue
+Write-Host "Angeboten: Grindwatch $Version (SHA-256 $hash)"
 Write-Host $notes
 
 # 4. Install here: the running exe is set aside, the new one takes its place and takes over.
