@@ -111,6 +111,14 @@ pub struct AppConfig {
     /// death of the dead character's window as a clip (see `deathclip`). Off until the player
     /// turns it on (the skull at the top).
     pub death_clips: bool,
+    /// Seconds before the death a death clip holds (set on its page).
+    pub death_clip_secs: u32,
+    /// WoE-Clips: a clip when one of the characters knocks a player down, for it and the ones that
+    /// hit that player shortly before (see `deathclip`). Off until the player turns it on (the
+    /// Emperium at the top).
+    pub woe_clips: bool,
+    /// Seconds before the kill a WoE clip holds.
+    pub woe_clip_secs: u32,
 }
 
 /// Market prices read in player stores (see `market`). The keys are like passwords: they stay in
@@ -883,6 +891,9 @@ impl Default for AppConfig {
             game_priority: false,
             ui_language: "auto".into(),
             death_clips: false,
+            death_clip_secs: crate::deathclip::DEATH_SECS_DEFAULT,
+            woe_clips: false,
+            woe_clip_secs: crate::deathclip::WOE_SECS_DEFAULT,
         }
     }
 }
@@ -981,6 +992,24 @@ pub fn save_death_clips(path: &Path, on: bool) -> Result<(), String> {
     let _guard = PART_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut cfg = AppConfig::load(path);
     cfg.death_clips = on;
+    cfg.save(path)
+}
+
+/// Writes the switch of the WoE clips into `config.json` and leaves everything else in it as it is.
+pub fn save_woe_clips(path: &Path, on: bool) -> Result<(), String> {
+    let _guard = PART_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cfg = AppConfig::load(path);
+    cfg.woe_clips = on;
+    cfg.save(path)
+}
+
+/// Writes the lengths of the death clips and the WoE clips into `config.json` and leaves
+/// everything else in it as it is.
+pub fn save_clip_secs(path: &Path, death: u32, woe: u32) -> Result<(), String> {
+    let _guard = PART_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cfg = AppConfig::load(path);
+    cfg.death_clip_secs = death;
+    cfg.woe_clip_secs = woe;
     cfg.save(path)
 }
 
@@ -1304,6 +1333,14 @@ mod tests {
         let back = AppConfig::load(&p);
         assert!(back.death_clips);
         assert_eq!(back.poll_ms, 700);
+        // The WoE clips and both lengths, the same way.
+        assert!(!back.woe_clips);
+        assert_eq!((back.death_clip_secs, back.woe_clip_secs), (15, 20));
+        save_woe_clips(&p, true).unwrap();
+        save_clip_secs(&p, 30, 45).unwrap();
+        let back = AppConfig::load(&p);
+        assert!(back.death_clips && back.woe_clips);
+        assert_eq!((back.death_clip_secs, back.woe_clip_secs), (30, 45));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

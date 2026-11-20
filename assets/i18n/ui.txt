@@ -2495,16 +2495,6 @@ en: Calculation: what is still missing on the Job bar ÷ Job per hour. Comes aft
 fr: Calcul : ce qui manque encore sur la barre Job ÷ Job par heure. Arrive après 90 secondes de chasse, dès que la barre Job a grandi de quelques pixels.
 es: Cálculo: lo que aún falta en la barra Job ÷ Job por hora. Llega tras 90 segundos de caza, en cuanto la barra Job haya crecido unos píxeles.
 
-de: Kein Clip von {}: {}
-en: No clip of {}: {}
-fr: Pas de clip de {} : {}
-es: Sin clip de {}: {}
-
-de: Clip von {} gespeichert ({})
-en: Clip of {} saved ({})
-fr: Clip de {} enregistré ({})
-es: Clip de {} guardado ({})
-
 de: Der Clip lässt sich nicht abspielen: {}
 en: The clip can't be played: {}
 fr: Impossible de lire le clip : {}
@@ -2570,21 +2560,6 @@ en: How: {}
 fr: Comment : {}
 es: Cómo: {}
 
-de: Todes-Clips: die 15 Sekunden vor dem Tod eines Chars aus seinem eigenen Fenster, hier zum Ansehen
-en: Death clips: the 15 seconds before a char's death from its own window, to watch here
-fr: Clips de mort : les 15 secondes avant la mort d'un perso depuis sa propre fenêtre, à regarder ici
-es: Clips de muerte: los 15 segundos antes de la muerte de un pj desde su propia ventana, para verlos aquí
-
-de: Stirbt ein Char, speichert der Tracker die 15 Sekunden vor seinem Tod als Clip, aus dem Fenster genau dieses Chars, auch wenn andere Fenster davor lagen. Die Clips bleiben auf diesem PC und lassen sich hier ansehen.
-en: When a char dies, the tracker keeps the 15 seconds before its death as a clip, from exactly that char's window, even when other windows lay over it. The clips stay on this PC and can be watched here.
-fr: Quand un perso meurt, le tracker garde les 15 secondes avant sa mort en clip, depuis la fenêtre de ce perso précisément, même si d'autres fenêtres la recouvraient. Les clips restent sur ce PC et se regardent ici.
-es: Cuando muere un pj, el tracker guarda los 15 segundos antes de su muerte como clip, de la ventana de ese pj exactamente, aunque otras ventanas estuvieran encima. Los clips se quedan en este PC y se pueden ver aquí.
-
-de: Aus: Es wird nichts aufgenommen.
-en: Off: nothing is recorded.
-fr: Inactif : rien n'est enregistré.
-es: Inactivo: no se graba nada.
-
 de: Aufnahme an: Jedes Spielfenster wird mitgeschnitten, sobald eines offen ist.
 en: Recording on: every game window is recorded as soon as one is open.
 fr: Enregistrement actif : chaque fenêtre de jeu est enregistrée dès qu'il y en a une d'ouverte.
@@ -2594,11 +2569,6 @@ de: Aufnahme an, aber kein Spielfenster wird mitgeschnitten: {}
 en: Recording on, but no game window is being recorded: {}
 fr: Enregistrement actif, mais aucune fenêtre de jeu n'est enregistrée : {}
 es: Grabación activa, pero no se graba ninguna ventana del juego: {}
-
-de: Aufnahme läuft: Von {} Spielfenstern sind immer die letzten Sekunden bereit, auch von verdeckten.
-en: Recording: the last seconds of {} game windows are always ready, also of covered ones.
-fr: Enregistrement en cours : les dernières secondes de {} fenêtres de jeu sont toujours prêtes, même des fenêtres cachées.
-es: Grabando: los últimos segundos de {} ventanas del juego siempre están listos, también de las tapadas.
 
 de: Minimierte Fenster zeigen nichts, Ton gibt es keinen. Es bleiben die letzten {} Clips.
 en: Minimized windows show nothing, and there is no sound. The last {} clips are kept.
@@ -2615,7 +2585,97 @@ en: Writing the clip of {} …
 fr: Écriture du clip de {} …
 es: Escribiendo el clip de {} …
 
-de: Kein Clip von {}: von seinem Fenster gibt es keine Bilder (war es minimiert, oder lief die Aufnahme gerade erst an?)
-en: No clip of {}: there are no pictures of its window (was it minimized, or had the recording only just started?)
-fr: Pas de clip de {} : il n'y a aucune image de sa fenêtre (était-elle réduite, ou l'enregistrement venait-il de commencer ?)
-es: Sin clip de {}: no hay imágenes de su ventana (¿estaba minimizada, o la grabación acababa de empezar?)
+de: Todes-Clips: die Sekunden vor dem Tod eines Chars aus seinem eigenen Fenster, hier zum Ansehen
+en: Death clips: the seconds before a char's death from its own window, to watch here
+fr: Clips de mort : les secondes avant la mort d'un perso depuis sa propre fenêtre, à regarder ici
+es: Clips de muerte: los segundos antes de la muerte de un pj desde su propia ventana, para verlos aquí
+
+de: WoE-Clips: Aufnahmen, wenn deine Chars im WoE einen Spieler umhauen oder daran beteiligt sind
+en: WoE clips: recordings when your chars knock a player down in WoE or take part in it
+fr: Clips de WoE : enregistrements quand tes persos mettent un joueur hors de combat en WoE ou y participent
+es: Clips de WoE: grabaciones cuando tus pjs dejan fuera de combate a un jugador en la WoE o participan en ello
+
+de: Länge vor dem Kill:
+en: Length before the kill:
+fr: Durée avant le kill :
+es: Duración antes del kill:
+
+de: Länge vor dem Tod:
+en: Length before the death:
+fr: Durée avant la mort :
+es: Duración antes de la muerte:
+
+de: Aus: Hier wird nichts aufgenommen.
+en: Off: nothing is recorded here.
+fr: Inactif : rien n'est enregistré ici.
+es: Inactivo: aquí no se graba nada.
+
+de: Stirbt ein Char, speichert der Tracker die Sekunden vor seinem Tod als Clip, aus dem Fenster genau dieses Chars, auch wenn andere Fenster davor lagen. Die Clips bleiben auf diesem PC und lassen sich hier ansehen.
+en: When a char dies, the tracker keeps the seconds before its death as a clip, from exactly that char's window, even when other windows lay over it. The clips stay on this PC and can be watched here.
+fr: Quand un perso meurt, le tracker garde les secondes avant sa mort en clip, depuis la fenêtre de ce perso précisément, même si d'autres fenêtres la recouvraient. Les clips restent sur ce PC et se regardent ici.
+es: Cuando muere un pj, el tracker guarda los segundos antes de su muerte como clip, de la ventana de ese pj exactamente, aunque otras ventanas estuvieran encima. Los clips se quedan en este PC y se pueden ver aquí.
+
+de: WoE-Clips
+en: WoE clips
+fr: Clips de WoE
+es: Clips de WoE
+
+de: Bei Kills automatisch aufnehmen
+en: Record kills automatically
+fr: Enregistrer automatiquement les kills
+es: Grabar kills automáticamente
+
+de: Damit die Beteiligung zählt, müssen im Spiel die Kampfmeldungen über zugefügten Schaden an sein. Fällt der Spieler durch jemanden, der nicht dein Char ist, meldet das Spiel seinen Tod nicht: dann gibt es keinen Clip.
+en: For taking part to count, the battle messages about damage dealt must be on in the game. If the player falls to someone who is not one of your chars, the game doesn't report his death: then there is no clip.
+fr: Pour que la participation compte, les messages de combat sur les dégâts infligés doivent être activés dans le jeu. Si le joueur tombe sous les coups de quelqu'un qui n'est pas un de tes persos, le jeu ne signale pas sa mort : il n'y a alors pas de clip.
+es: Para que cuente la participación, los mensajes de combate sobre el daño infligido deben estar activados en el juego. Si el jugador cae ante alguien que no es uno de tus pjs, el juego no avisa de su muerte: entonces no hay clip.
+
+de: {}: Kill an {}
+en: {}: kill on {}
+fr: {} : kill sur {}
+es: {}: kill a {}
+
+de: {}: beteiligt an {}
+en: {}: took part in {}
+fr: {} : a participé à {}
+es: {}: participó en {}
+
+de: und {} s danach
+en: and {} s after
+fr: et {} s après
+es: y {} s después
+
+de: Aufnahme läuft für {} Spielfenster, auch verdeckte; der Mitschnitt belegt {} MB Arbeitsspeicher.
+en: Recording {} game windows, also covered ones; the recording takes {} MB of memory.
+fr: Enregistrement de {} fenêtres de jeu, même cachées ; l'enregistrement occupe {} Mo de mémoire.
+es: Grabando {} ventanas del juego, también las tapadas; la grabación ocupa {} MB de memoria.
+
+de: Haut einer deiner Chars einen Spieler um („Du hast … kampfunfähig gemacht“), speichert der Tracker die Sekunden davor als Clip: für diesen Char und für jeden deiner Chars, der demselben Spieler in den {} Sekunden davor Schaden gemacht hat. Jeder Clip zeigt das Fenster genau dieses Chars, auch wenn andere Fenster davor lagen.
+en: When one of your chars knocks a player down ("You have knocked down …"), the tracker keeps the seconds before it as a clip: for that char and for each of your chars that damaged the same player in the {} seconds before. Each clip shows exactly that char's window, even when other windows lay over it.
+fr: Quand un de tes persos met un joueur hors de combat (« Vous avez mis … hors de combat »), le tracker garde les secondes d'avant en clip : pour ce perso et pour chacun de tes persos qui a infligé des dégâts au même joueur dans les {} secondes précédentes. Chaque clip montre la fenêtre de ce perso précisément, même si d'autres fenêtres la recouvraient.
+es: Cuando uno de tus pjs deja fuera de combate a un jugador («Has dejado fuera de combate a …»), el tracker guarda los segundos anteriores como clip: para ese pj y para cada uno de tus pjs que hizo daño al mismo jugador en los {} segundos anteriores. Cada clip muestra la ventana de ese pj exactamente, aunque otras ventanas estuvieran encima.
+
+de: Kill von {} an {}
+en: Kill of {} on {}
+fr: Kill de {} sur {}
+es: Kill de {} a {}
+
+de: {} beteiligt an {}
+en: {} took part in {}
+fr: {} a participé à {}
+es: {} participó en {}
+
+de: Clip gespeichert: {} ({})
+en: Clip saved: {} ({})
+fr: Clip enregistré : {} ({})
+es: Clip guardado: {} ({})
+
+de: Kein Clip ({}): vom Fenster von {} gibt es keine Bilder (war es minimiert, oder lief die Aufnahme gerade erst an?)
+en: No clip ({}): there are no pictures of {}'s window (was it minimized, or had the recording only just started?)
+fr: Pas de clip ({}) : il n'y a aucune image de la fenêtre de {} (était-elle réduite, ou l'enregistrement venait-il de commencer ?)
+es: Sin clip ({}): no hay imágenes de la ventana de {} (¿estaba minimizada, o la grabación acababa de empezar?)
+
+de: Kein Clip ({}): {}
+en: No clip ({}): {}
+fr: Pas de clip ({}) : {}
+es: Sin clip ({}): {}

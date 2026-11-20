@@ -1,64 +1,131 @@
-//! Todes-Clips (the page with the skull at the top; off until the player turns it on there):
-//! when a character dies, the tracker writes the last `BEFORE_SECS` seconds before the death (and
-//! `AFTER_SECS` after it) of exactly that character's game window as a clip of its own in
-//! `todesclips\` in the data folder. The page lists the clips and plays them. Nothing of it is sent
-//! anywhere.
+//! Clips of the game windows, written by themselves when something happens (each kind off until
+//! the player turns it on on its page):
+//! - Todes-Clips (the skull at the top): when a character dies, the seconds before it.
+//! - WoE-Clips (the Emperium at the top): when one of the player's characters knocks a player down
+//!   (the game's line "Du hast X kampfunfähig gemacht" / "You have knocked down X"), the seconds
+//!   before it, for that character and for each other one of the player's characters that hit the
+//!   same player in the `ASSIST_SECS` before ("beteiligt": its battle log showed its damage to
+//!   him). A player who falls to someone else is not told by the game, so that gives no clip.
 //!
-//! The pictures come from the tracker's own recording of every game window while the switch is on
-//! (`win::cliprec`: Windows Graphics Capture takes each window's own picture, also when other
-//! windows lie over it, 10 a second, halved, kept as JPEG for the last 20 seconds). Up to 1.3.295
-//! NVIDIA Instant Replay recorded instead: it saw only the screen or one Ragnarok window of its
-//! own choice, with several clients mostly not the one of the character that died (20.11.2026).
-//! The clip is written as MP4 (H.264) through Media Foundation; minimized windows give no
-//! pictures.
+//! How many seconds before the event a clip holds is set on each page (`MIN_SECS` to `MAX_SECS`);
+//! `AFTER_SECS` after it come along. The clips go to `todesclips\` and `woeclips\` in the data
+//! folder; each page lists and plays its own. Nothing of it is sent anywhere.
+//!
+//! The pictures come from the tracker's own recording of every game window while either switch is
+//! on (`win::cliprec`: Windows Graphics Capture takes each window's own picture, also when other
+//! windows lie over it, 10 a second, halved, kept as JPEG in memory for as long as the longest clip
+//! needs). Up to 1.3.295 NVIDIA Instant Replay recorded instead: it saw only the screen or one
+//! Ragnarok window of its own choice (20.11.2026). The clip is written as MP4 (H.264) through Media
+//! Foundation; minimized windows give no pictures.
 
+use crate::hits::Hit;
 use crate::trf;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// Seconds before the death a clip holds.
-pub const BEFORE_SECS: f64 = 15.0;
-/// And after it: the death itself is read a moment after it happened.
+/// Seconds before the event a clip holds, as the pages allow to set it, and by default.
+pub const MIN_SECS: u32 = 5;
+pub const MAX_SECS: u32 = 60;
+pub const DEATH_SECS_DEFAULT: u32 = 15;
+pub const WOE_SECS_DEFAULT: u32 = 20;
+/// And after it: the event itself is read a moment after it happened.
 pub const AFTER_SECS: f64 = 2.0;
-/// Clips kept; older ones go when a new one comes (a few MB each).
+/// Seconds before a kill in which a character's hit on the same player counts as taking part.
+pub const ASSIST_SECS: f64 = 10.0;
+/// Clips kept per page; older ones go when a new one comes (a few MB each).
 pub const KEEP: usize = 100;
 /// Pictures a clip needs at least (half a second).
 #[cfg_attr(not(windows), allow(dead_code))]
 const MIN_PICTURES: usize = 5;
 
 static ON: AtomicBool = AtomicBool::new(false);
+static WOE_ON: AtomicBool = AtomicBool::new(false);
+static DEATH_SECS: AtomicU32 = AtomicU32::new(DEATH_SECS_DEFAULT);
+static WOE_SECS: AtomicU32 = AtomicU32::new(WOE_SECS_DEFAULT);
 
-/// The switch on the page (`AppConfig::death_clips`), set at the start and when it is clicked: it
-/// starts and stops the recording of the game windows.
+/// The recording runs while either switch is on, keeping what the longest clip needs.
+fn update_recording() {
+    let keep = DEATH_SECS.load(Ordering::Relaxed).max(WOE_SECS.load(Ordering::Relaxed)) as f64 + AFTER_SECS + 3.0;
+    os::set_keep(keep);
+    os::set_running(enabled() || woe_enabled());
+}
+
+/// The switch on the death clips' page (`AppConfig::death_clips`), set at the start and when it is
+/// clicked.
 pub fn set_enabled(on: bool) {
     ON.store(on, Ordering::Relaxed);
-    os::set_running(on);
+    update_recording();
 }
 
 pub fn enabled() -> bool {
     ON.load(Ordering::Relaxed)
 }
 
-/// How many game windows are being recorded right now, and what last went wrong with it.
-pub fn recording() -> (usize, Option<String>) {
+/// The switch on the WoE page (`AppConfig::woe_clips`).
+pub fn set_woe_enabled(on: bool) {
+    WOE_ON.store(on, Ordering::Relaxed);
+    update_recording();
+}
+
+pub fn woe_enabled() -> bool {
+    WOE_ON.load(Ordering::Relaxed)
+}
+
+/// Seconds before the event of a death clip and of a WoE clip (each clamped to what the pages
+/// allow).
+pub fn set_lengths(death: u32, woe: u32) {
+    DEATH_SECS.store(death.clamp(MIN_SECS, MAX_SECS), Ordering::Relaxed);
+    WOE_SECS.store(woe.clamp(MIN_SECS, MAX_SECS), Ordering::Relaxed);
+    update_recording();
+}
+
+pub fn lengths() -> (u32, u32) {
+    (DEATH_SECS.load(Ordering::Relaxed), WOE_SECS.load(Ordering::Relaxed))
+}
+
+/// How many game windows are being recorded right now, the memory the pictures take (bytes), and
+/// what last went wrong with it.
+pub fn recording() -> (usize, usize, Option<String>) {
     os::status()
 }
 
-/// One clip: its video next to it as `<name>.json` in `dir()`.
+/// What a clip shows.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// The character died.
+    #[default]
+    Tod,
+    /// The character knocked a player down.
+    Kill,
+    /// The character hit a player another of the player's characters knocked down right after.
+    Beteiligt,
+}
+
+impl Kind {
+    fn woe(self) -> bool {
+        self != Kind::Tod
+    }
+}
+
+/// One clip: its video next to it as `<name>.json` in its folder (`dir` or `woe_dir`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default)]
 pub struct Clip {
     pub char: String,
     pub map: Option<String>,
-    /// The death, unix seconds.
+    /// The event (the death, the kill), unix seconds.
     pub died: f64,
-    /// What the tracker saw right before it ("HP 0/2781 gelesen, …").
+    /// What the tracker saw right before a death ("HP 0/2781 gelesen, …").
     pub cause: Option<String>,
-    /// The video: a file name in `dir()` (or a whole path).
+    pub kind: Kind,
+    /// The player knocked down (WoE clips).
+    pub victim: Option<String>,
+    /// The video: a file name in the clip's folder (or a whole path).
     pub video: String,
     /// Where the clip's seconds start in the video (0 for the clips written here), and how long
     /// they are.
@@ -70,35 +137,44 @@ pub struct Clip {
 }
 
 impl Clip {
+    fn folder(&self) -> PathBuf {
+        if self.kind.woe() {
+            woe_dir()
+        } else {
+            dir()
+        }
+    }
+
     /// The video's path.
     pub fn video_path(&self) -> PathBuf {
         let p = PathBuf::from(&self.video);
         if p.is_absolute() {
             p
         } else {
-            dir().join(p)
+            self.folder().join(p)
         }
     }
 
-    /// The death in local time, "20.11. 14:32:05".
+    /// The event in local time, "20.11. 14:32:05".
     pub fn when(&self) -> String {
         let t = chrono::DateTime::from_timestamp_millis((self.died * 1000.0) as i64).map(|t| t.with_timezone(&chrono::Local));
         t.map_or_else(String::new, |t| t.format("%d.%m. %H:%M:%S").to_string())
     }
 }
 
-/// For the page.
+/// For the pages.
 #[derive(Clone, Debug, Default)]
 pub struct State {
     /// What is being done right now.
     pub busy: Option<String>,
-    /// How the last death went: the text and whether it failed.
+    /// How the last death went, and the last WoE event: the text and whether it failed.
     pub last: Option<(String, bool)>,
+    pub last_woe: Option<(String, bool)>,
     /// Goes up whenever clips came or went.
     pub version: u64,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { busy: None, last: None, version: 0 });
+static STATE: Mutex<State> = Mutex::new(State { busy: None, last: None, last_woe: None, version: 0 });
 
 pub fn state() -> State {
     STATE.lock().unwrap_or_else(|e| e.into_inner()).clone()
@@ -108,41 +184,53 @@ fn set(f: impl FnOnce(&mut State)) {
     f(&mut STATE.lock().unwrap_or_else(|e| e.into_inner()));
 }
 
-/// The folder of the clips, in the data folder.
+fn data() -> PathBuf {
+    crate::config::config_path().parent().map(Path::to_path_buf).unwrap_or_default()
+}
+
+/// The folder of the death clips, in the data folder.
 pub fn dir() -> PathBuf {
-    crate::config::config_path().parent().map(|p| p.join("todesclips")).unwrap_or_else(|| PathBuf::from("todesclips"))
+    data().join("todesclips")
+}
+
+/// The folder of the WoE clips, in the data folder.
+pub fn woe_dir() -> PathBuf {
+    data().join("woeclips")
 }
 
 fn unix_now() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
-/// A line in `todesclips\verlauf.txt`: what was done for each death, for when a clip is missing.
-fn note(text: &str) {
+/// A line in `verlauf.txt` of the folder: what was done for each event, for when a clip is missing.
+fn note(folder: &Path, text: &str) {
     use std::io::Write;
-    let d = dir();
-    let _ = std::fs::create_dir_all(&d);
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(d.join("verlauf.txt")) {
+    let _ = std::fs::create_dir_all(folder);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(folder.join("verlauf.txt")) {
         let _ = write!(f, "{}  {}\r\n", chrono::Local::now().format("%d.%m.%Y %H:%M:%S"), text);
     }
 }
 
-struct Death {
+struct Event {
+    kind: Kind,
     char: String,
     map: Option<String>,
     unix: f64,
     cause: Option<String>,
+    victim: Option<String>,
     hwnd: Option<isize>,
+    /// Seconds before the event the clip holds.
+    before: f64,
 }
 
-fn send(d: Death) {
-    static TX: OnceLock<Mutex<Sender<Death>>> = OnceLock::new();
+fn send(e: Event) {
+    static TX: OnceLock<Mutex<Sender<Event>>> = OnceLock::new();
     let tx = TX.get_or_init(|| {
         let (tx, rx) = mpsc::channel();
-        let _ = std::thread::Builder::new().name("todesclips".into()).spawn(move || run(rx));
+        let _ = std::thread::Builder::new().name("clips".into()).spawn(move || run(rx));
         Mutex::new(tx)
     });
-    let _ = tx.lock().unwrap_or_else(|e| e.into_inner()).send(d);
+    let _ = tx.lock().unwrap_or_else(|e| e.into_inner()).send(e);
 }
 
 /// A character died at `unix` in its window `hwnd`: with the switch on, its clip is made in the
@@ -151,97 +239,178 @@ pub fn died(char: &str, map: Option<&str>, unix: f64, cause: Option<&str>, hwnd:
     if !enabled() {
         return;
     }
-    send(Death { char: char.to_string(), map: map.map(String::from), unix, cause: cause.map(String::from), hwnd });
+    let before = DEATH_SECS.load(Ordering::Relaxed) as f64;
+    send(Event { kind: Kind::Tod, char: char.to_string(), map: map.map(String::from), unix, cause: cause.map(String::from), victim: None, hwnd, before });
 }
 
-fn run(rx: Receiver<Death>) {
+/// The hits on players of the player's characters, for telling who took part in a kill.
+#[derive(Default)]
+pub struct WoeWatch {
+    /// Victim (as `lootmap::key` gives it), the character that hit, its window and when.
+    hits: Vec<(String, String, isize, f64)>,
+    /// Clips asked for lately: character, victim key, time (a kill shown twice makes one).
+    made: Vec<(String, String, f64)>,
+}
+
+/// Two reads of a player's name are the same player: the same letters and digits, or one OCR
+/// slip apart in a name of more than five.
+fn same_player(a: &str, b: &str) -> bool {
+    a == b || (a.len().min(b.len()) > 5 && strsim::osa_distance(a, b) <= 1)
+}
+
+impl WoeWatch {
+    /// One tick of a character (window `hwnd`) at `unix`: its hits (only those it dealt to
+    /// players count) and the players it knocked down. Returns the clips to make: character,
+    /// window, kind and the victim as read.
+    pub fn tick(&mut self, char: &str, hwnd: isize, unix: f64, hits: &[Hit], slain: &[String], is_monster: impl Fn(&str) -> bool) -> Vec<(String, isize, Kind, String)> {
+        self.hits.retain(|h| unix - h.3 <= ASSIST_SECS);
+        self.made.retain(|m| unix - m.2 <= 30.0);
+        for h in hits.iter().filter(|h| !h.taken && !is_monster(&h.monster)) {
+            self.hits.push((crate::lootmap::key(&h.monster), char.to_string(), hwnd, unix));
+        }
+        let mut out = Vec::new();
+        for victim in slain {
+            let key = crate::lootmap::key(victim);
+            if key.len() < 2 {
+                continue;
+            }
+            let mut add = |c: &str, w: isize, kind: Kind, made: &mut Vec<(String, String, f64)>| {
+                if made.iter().any(|m| m.0 == c && same_player(&m.1, &key)) {
+                    return;
+                }
+                made.push((c.to_string(), key.clone(), unix));
+                out.push((c.to_string(), w, kind, victim.clone()));
+            };
+            add(char, hwnd, Kind::Kill, &mut self.made);
+            let helpers: Vec<(String, isize)> = self.hits.iter().filter(|h| h.1 != char && same_player(&h.0, &key)).map(|h| (h.1.clone(), h.2)).collect();
+            for (c, w) in helpers {
+                add(&c, w, Kind::Beteiligt, &mut self.made);
+            }
+        }
+        out
+    }
+}
+
+/// The lines of one tick of a character's chat windows (its hits and the players it knocked
+/// down): with the WoE switch on, kills and the characters taking part become clips.
+pub fn woe_lines(char: &str, map: Option<&str>, hwnd: isize, unix: f64, hits: &[Hit], slain: &[String]) {
+    if !woe_enabled() || (hits.is_empty() && slain.is_empty()) {
+        return;
+    }
+    static WATCH: Mutex<Option<WoeWatch>> = Mutex::new(None);
+    let made = {
+        let mut w = WATCH.lock().unwrap_or_else(|e| e.into_inner());
+        w.get_or_insert_with(WoeWatch::default).tick(char, hwnd, unix, hits, slain, |name| crate::lootmap::monster_names().iter().any(|m| m.eq_ignore_ascii_case(name)))
+    };
+    let before = WOE_SECS.load(Ordering::Relaxed) as f64;
+    for (c, w, kind, victim) in made {
+        send(Event { kind, char: c, map: map.map(String::from), unix, cause: None, victim: Some(victim), hwnd: Some(w), before });
+    }
+}
+
+fn run(rx: Receiver<Event>) {
     os::thread_start();
-    while let Ok(d) = rx.recv() {
-        let mut batch = vec![d];
+    while let Ok(e) = rx.recv() {
+        let mut batch = vec![e];
         if gather(&rx, &mut batch) {
             return;
         }
-        for d in batch {
-            record(d);
+        for e in batch {
+            record(e);
         }
         set(|s| s.busy = None);
     }
 }
 
-/// Waits until the seconds after the newest death of `batch` are recorded, taking the deaths that
+/// Waits until the seconds after the newest event of `batch` are recorded, taking the events that
 /// come meanwhile along. True when the channel is gone.
-fn gather(rx: &Receiver<Death>, batch: &mut Vec<Death>) -> bool {
+fn gather(rx: &Receiver<Event>, batch: &mut Vec<Event>) -> bool {
     loop {
-        let newest = batch.iter().map(|d| d.unix).fold(f64::MIN, f64::max);
+        let newest = batch.iter().map(|e| e.unix).fold(f64::MIN, f64::max);
         let left = newest + AFTER_SECS + 0.5 - unix_now();
         if left <= 0.0 {
             return false;
         }
         match rx.recv_timeout(Duration::from_secs_f64(left.min(10.0))) {
-            Ok(d) => batch.push(d),
+            Ok(e) => batch.push(e),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return true,
         }
     }
 }
 
-fn outcome(text: String, failed: bool) {
-    note(&text);
+fn outcome(folder: &Path, woe: bool, text: String, failed: bool) {
+    note(folder, &text);
     set(|s| {
-        s.last = Some((text, failed));
+        if woe {
+            s.last_woe = Some((text, failed));
+        } else {
+            s.last = Some((text, failed));
+        }
         s.version += 1;
     });
 }
 
-/// A file name for a clip: the time of the death and the character, only letters, digits, "-"
-/// and "_" ("2026-11-20_14-32-05_Lisel_Hexe").
+/// A file name for a clip: the time of the event and the names, only letters, digits, "-" and
+/// "_" ("2026-11-20_14-32-05_Lisel_Hexe").
 pub fn clip_stem(died: f64, char: &str) -> String {
     let t = chrono::DateTime::from_timestamp_millis((died * 1000.0) as i64).map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d_%H-%M-%S").to_string()).unwrap_or_default();
     let name: String = char.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
     format!("{}_{}", t, name.trim_matches('_'))
 }
 
-/// One death's clip out of the recording of its window.
-fn record(d: Death) {
-    set(|s| s.busy = Some(trf!("Clip von {} wird geschrieben …", d.char)));
-    let dir = dir();
-    let _ = std::fs::create_dir_all(&dir);
-    let mut stem = clip_stem(d.unix, &d.char);
+/// One event's clip out of the recording of its window.
+fn record(e: Event) {
+    let woe = e.kind.woe();
+    let folder = if woe { woe_dir() } else { dir() };
+    set(|s| s.busy = Some(trf!("Clip von {} wird geschrieben …", e.char)));
+    let _ = std::fs::create_dir_all(&folder);
+    let names = match (&e.kind, &e.victim) {
+        (Kind::Kill, Some(v)) => format!("{}_Kill_{}", e.char, v),
+        (Kind::Beteiligt, Some(v)) => format!("{}_beteiligt_{}", e.char, v),
+        _ => e.char.clone(),
+    };
+    let mut stem = clip_stem(e.unix, &names);
     let mut n = 2;
-    while dir.join(format!("{stem}.json")).exists() {
-        stem = format!("{}_{n}", clip_stem(d.unix, &d.char));
+    while folder.join(format!("{stem}.json")).exists() {
+        stem = format!("{}_{n}", clip_stem(e.unix, &names));
         n += 1;
     }
     let video = format!("{stem}.mp4");
-    let (from, to) = (d.unix - BEFORE_SECS, d.unix + AFTER_SECS);
-    let made = match d.hwnd {
+    let (from, to) = (e.unix - e.before, e.unix + AFTER_SECS);
+    let made = match e.hwnd {
         None => Err(os::ClipError::NoPictures(0)),
-        Some(hwnd) => os::clip_from(hwnd, from, to, &dir.join(&video)),
+        Some(hwnd) => os::clip_from(hwnd, from, to, &folder.join(&video)),
+    };
+    let what = match (&e.kind, &e.victim) {
+        (Kind::Kill, Some(v)) => trf!("Kill von {} an {}", e.char, v),
+        (Kind::Beteiligt, Some(v)) => trf!("{} beteiligt an {}", e.char, v),
+        _ => e.char.clone(),
     };
     match made {
         Ok(secs) => {
-            let clip = Clip { char: d.char.clone(), map: d.map.clone(), died: d.unix, cause: d.cause.clone(), video, start: 0.0, secs, file: String::new() };
+            let clip = Clip { char: e.char.clone(), map: e.map.clone(), died: e.unix, cause: e.cause.clone(), kind: e.kind, victim: e.victim.clone(), video, start: 0.0, secs, file: String::new() };
             if let Ok(text) = serde_json::to_string_pretty(&clip) {
-                let _ = std::fs::write(dir.join(format!("{stem}.json")), text);
+                let _ = std::fs::write(folder.join(format!("{stem}.json")), text);
             }
-            prune(&dir);
-            outcome(trf!("Clip von {} gespeichert ({})", d.char, chrono::Local::now().format("%H:%M")), false);
+            prune(&folder);
+            outcome(&folder, woe, trf!("Clip gespeichert: {} ({})", what, chrono::Local::now().format("%H:%M")), false);
         }
         Err(os::ClipError::NoPictures(n)) => {
-            note(&format!("{}: {} Bilder vom Fenster", d.char, n));
-            outcome(trf!("Kein Clip von {}: von seinem Fenster gibt es keine Bilder (war es minimiert, oder lief die Aufnahme gerade erst an?)", d.char), true);
+            note(&folder, &format!("{}: {} Bilder vom Fenster", e.char, n));
+            outcome(&folder, woe, trf!("Kein Clip ({}): vom Fenster von {} gibt es keine Bilder (war es minimiert, oder lief die Aufnahme gerade erst an?)", what, e.char), true);
         }
-        Err(os::ClipError::Write(e)) => {
-            let _ = std::fs::remove_file(dir.join(&video));
-            outcome(trf!("Kein Clip von {}: {}", d.char, e), true);
+        Err(os::ClipError::Write(err)) => {
+            let _ = std::fs::remove_file(folder.join(&video));
+            outcome(&folder, woe, trf!("Kein Clip ({}): {}", what, err), true);
         }
     }
 }
 
-/// All clips, newest first.
-pub fn clips() -> Vec<Clip> {
+/// The clips of a folder, newest first.
+fn clips_in(folder: &Path) -> Vec<Clip> {
     let mut out = Vec::new();
-    let Ok(rd) = std::fs::read_dir(dir()) else { return out };
+    let Ok(rd) = std::fs::read_dir(folder) else { return out };
     for e in rd.flatten() {
         let p = e.path();
         if p.extension().is_some_and(|x| x == "json") {
@@ -255,25 +424,36 @@ pub fn clips() -> Vec<Clip> {
     out
 }
 
+/// The death clips, newest first.
+pub fn clips() -> Vec<Clip> {
+    clips_in(&dir())
+}
+
+/// The WoE clips, newest first.
+pub fn woe_clips() -> Vec<Clip> {
+    clips_in(&woe_dir())
+}
+
 /// Removes a clip: its json and its video (unless another clip plays out of the same video).
 pub fn delete(clip: &Clip) {
-    remove(&dir(), clip, &clips());
+    let folder = clip.folder();
+    remove(&folder, clip, &clips_in(&folder));
     set(|s| s.version += 1);
 }
 
-fn remove(dir: &Path, clip: &Clip, all: &[Clip]) {
+fn remove(folder: &Path, clip: &Clip, all: &[Clip]) {
     let others = all.iter().any(|c| c.file != clip.file && c.video == clip.video);
     if !others {
         let _ = std::fs::remove_file(clip.video_path());
     }
-    let _ = std::fs::remove_file(dir.join(&clip.file));
+    let _ = std::fs::remove_file(folder.join(&clip.file));
 }
 
-/// Keeps the newest `KEEP` clips.
-fn prune(dir: &Path) {
-    let all = clips();
+/// Keeps the newest `KEEP` clips of a folder.
+fn prune(folder: &Path) {
+    let all = clips_in(folder);
     for c in all.iter().skip(KEEP) {
-        remove(dir, c, &all);
+        remove(folder, c, &all);
     }
 }
 
@@ -504,7 +684,7 @@ fn publish(shared: &Mutex<Shown>, dec: &os::Decoder, bgra: &[u8], crop: Option<(
 
 #[cfg(windows)]
 mod os {
-    pub use crate::win::cliprec::{set_running, status};
+    pub use crate::win::cliprec::{set_keep, set_running, status};
     pub use crate::win::clipvideo::{thread_start, Decoder};
     use std::path::Path;
 
@@ -541,8 +721,10 @@ mod os {
 
     pub fn set_running(_on: bool) {}
 
-    pub fn status() -> (usize, Option<String>) {
-        (0, None)
+    pub fn set_keep(_secs: f64) {}
+
+    pub fn status() -> (usize, usize, Option<String>) {
+        (0, 0, None)
     }
 
     pub fn clip_from(_hwnd: isize, _from: f64, _to: f64, _dst: &Path) -> Result<f64, ClipError> {
@@ -583,11 +765,48 @@ mod tests {
 
     #[test]
     fn a_clip_is_read_back_as_written() {
-        let c = Clip { char: "Lisel_Hexe".into(), map: Some("Nordfeld Cave 2F".into()), died: 1_763_650_325.5, cause: Some("HP 0/3121 gelesen".into()), video: "x.mp4".into(), start: 0.0, secs: 17.0, file: "x.json".into() };
+        let c = Clip { char: "Lisel_Hexe".into(), map: Some("Nordfeld Cave 2F".into()), died: 1_763_650_325.5, cause: Some("HP 0/3121 gelesen".into()), kind: Kind::Kill, victim: Some("Mateo".into()), video: "x.mp4".into(), start: 0.0, secs: 17.0, file: "x.json".into() };
         let back: Clip = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
         assert_eq!(back, Clip { file: String::new(), ..c });
-        // A clip of 1.3.295 (NVIDIA, with the window's place) is read all the same.
+        // A clip of 1.3.295 (NVIDIA, with the window's place) and of 1.3.296 (no kind) is a death.
         let old = r#"{"char":"A","map":null,"died":1.0,"cause":null,"video":"a.mp4","start":0.0,"secs":17.0,"place":{"window":{"x":0,"y":0,"w":1,"h":1},"monitor":{"x":0,"y":0,"w":1,"h":1},"primary":true,"visible":1.0}}"#;
-        assert_eq!(serde_json::from_str::<Clip>(old).unwrap().char, "A");
+        let old: Clip = serde_json::from_str(old).unwrap();
+        assert_eq!((old.char.as_str(), old.kind), ("A", Kind::Tod));
+    }
+
+    fn dealt(victim: &str) -> Hit {
+        Hit { monster: victim.into(), dmg: 1000, taken: false }
+    }
+
+    fn no_monster(_: &str) -> bool {
+        false
+    }
+
+    #[test]
+    fn a_kill_makes_clips_for_the_killer_and_who_hit_the_player_shortly_before() {
+        let mut w = WoeWatch::default();
+        // Fiese_Hexe hits Mateo at 100, Holycashcow hits him at 104 and knocks him down at 106.
+        assert!(w.tick("Fiese_Hexe", 1, 100.0, &[dealt("Mateo_WoE")], &[], no_monster).is_empty());
+        assert!(w.tick("Holycashcow", 2, 104.0, &[dealt("Mateo_WoE")], &[], no_monster).is_empty());
+        let made = w.tick("Holycashcow", 2, 106.0, &[], &["Mateo_WoE".into()], no_monster);
+        assert_eq!(made, vec![("Holycashcow".into(), 2, Kind::Kill, "Mateo_WoE".into()), ("Fiese_Hexe".into(), 1, Kind::Beteiligt, "Mateo_WoE".into())]);
+        // The same kill shown again (a second chat window, the next read): no second clip.
+        assert!(w.tick("Holycashcow", 2, 107.0, &[], &["Mateo_WoE.".into()], no_monster).is_empty());
+    }
+
+    #[test]
+    fn hits_long_before_on_other_players_or_on_monsters_take_no_part() {
+        let mut w = WoeWatch::default();
+        w.tick("Fiese_Hexe", 1, 100.0, &[dealt("Mateo_WoE")], &[], no_monster);
+        w.tick("Mafioso", 3, 110.0, &[dealt("Lisel_Hexe")], &[], no_monster);
+        w.tick("Khabib", 4, 110.0, &[dealt("Emperium")], &[], |m| m == "Emperium");
+        // 11 s after Fiese_Hexe's hit: too long ago; Mafioso hit someone else.
+        let made = w.tick("Holycashcow", 2, 111.0, &[], &["Mateo_WoE".into()], no_monster);
+        assert_eq!(made, vec![("Holycashcow".into(), 2, Kind::Kill, "Mateo_WoE".into())]);
+        // An OCR slip in the name still counts as the same player.
+        let mut w = WoeWatch::default();
+        w.tick("Fiese_Hexe", 1, 100.0, &[dealt("Mateo_W0E")], &[], no_monster);
+        let made = w.tick("Holycashcow", 2, 102.0, &[], &["Mateo_WoE".into()], no_monster);
+        assert_eq!(made.len(), 2, "{made:?}");
     }
 }

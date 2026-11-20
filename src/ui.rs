@@ -69,7 +69,7 @@ fn shown_name(name: &str) -> &str {
 }
 
 /// Width the buttons and the character list on the right of the header take, with some space.
-const HEADER_RIGHT: f32 = 580.0;
+const HEADER_RIGHT: f32 = 616.0;
 const REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.otf");
 const SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.otf");
 const ICON: &[u8] = include_bytes!("../assets/icon_128.png");
@@ -1485,6 +1485,9 @@ pub struct App {
     /// The page of the death clips is open (skull at the top), and its state.
     show_clips: bool,
     clips: clips_ui::ClipsUi,
+    /// The page of the WoE clips is open (Emperium at the top), and its state.
+    show_woe: bool,
+    woe: clips_ui::ClipsUi,
 }
 
 /// Fonts of Windows for what Inter and egui's own fonts lack: the scripts that names in the game
@@ -1614,6 +1617,8 @@ impl App {
             market: Default::default(),
             show_clips: false,
             clips: Default::default(),
+            show_woe: false,
+            woe: Default::default(),
         }
     }
 
@@ -4248,6 +4253,7 @@ impl eframe::App for App {
             self.show_plan = false;
             self.show_market = false;
             self.show_clips = false;
+            self.show_woe = false;
         }
         // Hidden behind the tray icon (closed with "×"), the page is not laid out: Windows never
         // tells a hidden window that it is unseen, so eframe went on laying out and painting the
@@ -4255,8 +4261,8 @@ impl eframe::App for App {
         // questions to the server too (27.10.2026). The overview over the game, the panels and a
         // picture for Telegram go on.
         if platform::window_hidden() && self.capture.is_none() && self.shared.lock().unwrap().status_request.is_none() {
-            // A clip playing on the death clips page stops: nobody sees it.
-            self.clips_closed();
+            // A clip playing on a clips page stops: nobody sees it.
+            self.clips_close_all();
             self.overlay_window(&ctx, &views);
             ctx.request_repaint_after(Duration::from_millis(500));
             return;
@@ -4320,6 +4326,7 @@ impl eframe::App for App {
                         self.notify = None;
                         self.show_market = false;
                         self.show_clips = false;
+                        self.show_woe = false;
                     }
                     self.selected = sel;
                     ui.add_space(4.0);
@@ -4334,15 +4341,25 @@ impl eframe::App for App {
                         self.notify = None;
                         self.show_market = false;
                         self.show_clips = false;
+                        self.show_woe = false;
                     }
                     if Self::market_button(ui, self.show_market).on_hover_text(tr!("Markt: Preise aus Verkaufsständen und Kauf-Shops")).clicked() {
                         self.show_market = !self.show_market;
                         self.show_prices = false;
                         self.notify = None;
                         self.show_clips = false;
+                        self.show_woe = false;
                     }
                     if Self::skull_button(ui, self.show_clips).clicked() {
                         self.show_clips = !self.show_clips;
+                        self.show_woe = false;
+                        self.show_prices = false;
+                        self.notify = None;
+                        self.show_market = false;
+                    }
+                    if Self::emperium_button(ui, self.show_woe).clicked() {
+                        self.show_woe = !self.show_woe;
+                        self.show_clips = false;
                         self.show_prices = false;
                         self.notify = None;
                         self.show_market = false;
@@ -4363,6 +4380,7 @@ impl eframe::App for App {
                         self.show_prices = false;
                         self.show_market = false;
                         self.show_clips = false;
+                        self.show_woe = false;
                     }
                     let (dot, tip) = match (wa_connected, wa_failed) {
                         (true, true) => (Some(BAD), tr!("WhatsApp: die letzte Nachricht kam nicht an, Details hier")),
@@ -4375,6 +4393,7 @@ impl eframe::App for App {
                         self.show_prices = false;
                         self.show_market = false;
                         self.show_clips = false;
+                        self.show_woe = false;
                     }
                     self.overlay_button(ui);
                     // The storage plan and the update, in the same row as every other button.
@@ -4432,9 +4451,7 @@ impl eframe::App for App {
             ctx.request_repaint();
         }
         let capturing = self.capture.is_some();
-        if !self.show_clips {
-            self.clips_closed();
-        }
+        self.clips_closed();
         egui::CentralPanel::no_frame().frame(egui::Frame::NONE.fill(BG).inner_margin(egui::Margin { left: 14, right: 14, top: 0, bottom: 2 })).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
                 if capturing && !views.is_empty() {
@@ -4443,6 +4460,10 @@ impl eframe::App for App {
                 }
                 if self.show_clips {
                     self.clips_view(ui);
+                    return;
+                }
+                if self.show_woe {
+                    self.woe_view(ui);
                     return;
                 }
                 if self.show_market {

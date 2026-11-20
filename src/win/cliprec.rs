@@ -12,7 +12,7 @@
 //! pictures (Windows draws nothing for them).
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use windows::core::{IInspectable, Interface};
@@ -35,8 +35,8 @@ use windows::Win32::UI::WindowsAndMessaging::IsIconic;
 
 /// Pictures a second of each window.
 pub const FPS: f64 = 10.0;
-/// Seconds kept of each window: the clip's 15 before and 2 after the death, and the 2.5 the clip
-/// waits for after the death to spare.
+/// Seconds kept of each window unless `set_keep` says otherwise: a clip's 15 before and 2 after
+/// the event, and the 2.5 the clip waits for after it to spare.
 pub const KEEP_SECS: f64 = 20.0;
 /// JPEG quality of the pictures (0..1).
 const QUALITY: f32 = 0.72;
@@ -56,6 +56,8 @@ struct Shared {
     on: AtomicBool,
     started: AtomicBool,
     windows: AtomicUsize,
+    /// Seconds kept, in thousandths (`set_keep`).
+    keep_ms: AtomicU64,
     shots: Mutex<HashMap<isize, VecDeque<Shot>>>,
     /// The last thing that went wrong, for the page.
     trouble: Mutex<Option<String>>,
@@ -63,7 +65,23 @@ struct Shared {
 
 fn shared() -> &'static Shared {
     static S: OnceLock<Shared> = OnceLock::new();
-    S.get_or_init(|| Shared { on: AtomicBool::new(false), started: AtomicBool::new(false), windows: AtomicUsize::new(0), shots: Mutex::new(HashMap::new()), trouble: Mutex::new(None) })
+    S.get_or_init(|| Shared {
+        on: AtomicBool::new(false),
+        started: AtomicBool::new(false),
+        windows: AtomicUsize::new(0),
+        keep_ms: AtomicU64::new((KEEP_SECS * 1000.0) as u64),
+        shots: Mutex::new(HashMap::new()),
+        trouble: Mutex::new(None),
+    })
+}
+
+/// How many seconds of each window are kept: as many as the longest clip needs.
+pub fn set_keep(secs: f64) {
+    shared().keep_ms.store((secs.clamp(5.0, 120.0) * 1000.0) as u64, Ordering::Relaxed);
+}
+
+fn keep_secs() -> f64 {
+    shared().keep_ms.load(Ordering::Relaxed) as f64 / 1000.0
 }
 
 fn unix_now() -> f64 {
@@ -84,10 +102,12 @@ pub fn set_running(on: bool) {
     }
 }
 
-/// How many game windows are being recorded right now, and what last went wrong.
-pub fn status() -> (usize, Option<String>) {
+/// How many game windows are being recorded right now, the memory their pictures take (bytes),
+/// and what last went wrong.
+pub fn status() -> (usize, usize, Option<String>) {
     let s = shared();
-    (s.windows.load(Ordering::Relaxed), s.trouble.lock().unwrap_or_else(|e| e.into_inner()).clone())
+    let bytes = s.shots.lock().unwrap_or_else(|e| e.into_inner()).values().flat_map(|q| q.iter()).map(|p| p.jpeg.len()).sum();
+    (s.windows.load(Ordering::Relaxed), bytes, s.trouble.lock().unwrap_or_else(|e| e.into_inner()).clone())
 }
 
 /// The pictures of window `hwnd` taken from `from` to `to` (unix seconds), oldest first.
@@ -181,7 +201,8 @@ impl Rec {
                 let mut all = shared().shots.lock().unwrap_or_else(|e| e.into_inner());
                 let q = all.entry(hwnd).or_default();
                 q.push_back(shot);
-                while q.front().is_some_and(|s| s.t < now - KEEP_SECS) {
+                let keep = keep_secs();
+                while q.front().is_some_and(|s| s.t < now - keep) {
                     q.pop_front();
                 }
             }

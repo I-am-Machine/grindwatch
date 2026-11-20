@@ -278,6 +278,8 @@ mod tests {
             lang: super::super::super::lang_ui::LangUi::new(),
             show_clips: false,
             clips: Default::default(),
+            show_woe: false,
+            woe: Default::default(),
         }
     }
 

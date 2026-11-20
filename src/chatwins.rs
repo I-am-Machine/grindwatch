@@ -32,7 +32,7 @@
 
 use crate::character::vote;
 use crate::chatbox::{line_slots, READ_SLOTS, READ_W};
-use crate::hits::{parse_hit, Hit};
+use crate::hits::{parse_hit, parse_slain, Hit};
 use crate::lines::{Finalized, LineTracker, Picture, UpdateOut};
 use crate::loot;
 use crate::parser::ExpParser;
@@ -148,6 +148,8 @@ struct Read {
     kills: usize,
     /// Hits the character took that its new lines tell (see `hits::parse_hit`).
     hits: Vec<Hit>,
+    /// Players its new lines say the character knocked down (see `hits::parse_slain`).
+    slain: Vec<String>,
 }
 
 pub struct ChatWin {
@@ -312,6 +314,8 @@ pub struct ChatTick {
     pub items: Vec<(String, u32)>,
     /// Hits the character took, from the new lines of the window that shows them.
     pub hits: Vec<Hit>,
+    /// Players the character knocked down, from the new lines of any window (each once).
+    pub slain: Vec<String>,
     /// Some window went through the OCR.
     pub read: bool,
 }
@@ -600,6 +604,7 @@ impl ChatWins {
         w.raw = raw.clone();
         let kills = kills_in(&out.fresh, parser, &w.known);
         let hits: Vec<Hit> = out.fresh.iter().filter_map(|l| parse_hit(l)).collect();
+        let slain: Vec<String> = out.fresh.iter().filter_map(|l| parse_slain(l)).collect();
         if !hits.is_empty() {
             w.hits_seen = Some(now);
             w.hit_lines.extend(std::iter::repeat_n(now, hits.len()));
@@ -635,7 +640,7 @@ impl ChatWins {
                 v.pop_front();
             }
         }
-        w.read = Some(Read { raw, out, kinds, kills, hits });
+        w.read = Some(Read { raw, out, kinds, kills, hits, slain });
     }
 
     /// Chooses the windows EXP and pickups count from and hands out what they brought this tick.
@@ -649,7 +654,13 @@ impl ChatWins {
         let mut kills = 0;
         let mut tick = ChatTick::default();
         for w in &mut self.wins {
-            let Some(Read { raw, mut out, kinds, kills: k, hits }) = w.read.take() else { continue };
+            let Some(Read { raw, mut out, kinds, kills: k, hits, slain }) = w.read.take() else { continue };
+            // A kill may show in more than one window (battle log and chat): each player once.
+            for v in slain {
+                if !tick.slain.iter().any(|t| crate::lootmap::key(t) == crate::lootmap::key(&v)) {
+                    tick.slain.push(v);
+                }
+            }
             kills = match counting {
                 Some(id) if id == w.id => k,
                 Some(_) => kills,
