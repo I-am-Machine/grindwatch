@@ -2689,3 +2689,48 @@ de: {} gegen {}
 en: {} against {}
 fr: {} contre {}
 es: {} contra {}
+
+de: \nKlick: EXP/h dieses Chars aus dem EXP-Balken messen statt aus der Kampfmeldung. Für Jagden, die viele gleiche Monster auf einmal töten: Deren Zeilen sind alle gleich, und die Kampfmeldung zeigt nur so viele davon, wie sie Zeilen hat.
+en: \nClick: measure this char's EXP/h from the EXP bar instead of the battle log. For hunts that kill many monsters of one kind at once: their lines are all alike, and the battle log shows only as many of them as it has lines.
+fr: \nClic : mesurer l'EXP/h de ce perso avec la barre d'EXP au lieu du journal de combat. Pour les chasses qui tuent beaucoup de monstres identiques d'un coup : leurs lignes sont toutes pareilles, et le journal de combat n'en montre qu'autant qu'il a de lignes.
+es: \nClic: medir la EXP/h de este pj con la barra de EXP en vez del registro de combate. Para cacerías que matan muchos monstruos iguales a la vez: sus líneas son todas iguales, y el registro de combate solo muestra tantas como líneas tiene.
+
+de: 0,1 % im kleinen Charakterfenster
+en: 0.1 % in the small character window
+fr: 0,1 % dans la petite fenêtre du personnage
+es: 0,1 % en la ventana pequeña del personaje
+
+de: ein Pixel des Balkens ({} Pixel lang)
+en: one pixel of the bar ({} pixels long)
+fr: un pixel de la barre ({} pixels de long)
+es: un píxel de la barra ({} píxeles de largo)
+
+de: ein Pixel des Balkens oder 0,1 % im kleinen Charakterfenster
+en: one pixel of the bar or 0.1 % in the small character window
+fr: un pixel de la barre ou 0,1 % dans la petite fenêtre du personnage
+es: un píxel de la barra o 0,1 % en la ventana pequeña del personaje
+
+de: aus %
+en: from %
+fr: depuis %
+es: desde %
+
+de: vom Balken
+en: from bar
+fr: barre
+es: de la barra
+
+de: Rechnung: {} Schritte × {} EXP = {} EXP. {}.
+en: Calculation: {} steps × {} EXP = {} EXP. {}.
+fr: Calcul : {} pas × {} EXP = {} EXP. {}.
+es: Cálculo: {} pasos × {} EXP = {} EXP. {}.
+
+de: Misst noch: bisher {} von {} nötigen Schritten gesehen.
+en: Still measuring: {} of the {} needed steps seen so far.
+fr: Mesure en cours : {} des {} pas nécessaires vus jusqu'ici.
+es: Midiendo: hasta ahora {} de los {} pasos necesarios.
+
+de: Base EXP pro Stunde aus dem EXP-Balken (für diesen Char eingeschaltet).\n{}\nEin Schritt ist {}: die EXP, die das ganze Level braucht, geteilt durch die Zahl der Schritte. Von einem Schritt zum nächsten ist genau so viel EXP dazugekommen, ganz gleich, wie viele Monster auf einmal gestorben sind; die Zeit läuft vom ersten bis zum letzten gesehenen Schritt. Mit dem kleinen Charakterfenster (der Knopf oben links im Charakterfenster, es zeigt „Exp. 45.3 %“) ist ein Schritt 0,1 %, mit dem großen ein Pixel des Balkens (etwa 0,9 %): Je kleiner der Schritt, desto schneller und genauer die Zahl.\nKlick: zurück zur Kampfmeldung.
+en: Base EXP per hour from the EXP bar (switched on for this char).\n{}\nOne step is {}: the EXP the whole level needs divided by the number of steps. From one step to the next exactly that much EXP came in, however many monsters died at once; the time runs from the first to the last step seen. With the small character window (the button at the top left of the character window, it shows “Exp. 45.3 %”) a step is 0.1 %, with the big one a pixel of the bar (about 0.9 %): the smaller the step, the sooner and more exact the number.\nClick: back to the battle log.
+fr: EXP de base par heure depuis la barre d'EXP (activé pour ce perso).\n{}\nUn pas vaut {} : l'EXP nécessaire pour tout le niveau divisée par le nombre de pas. D'un pas au suivant, exactement autant d'EXP est arrivé, peu importe combien de monstres sont morts d'un coup ; le temps court du premier au dernier pas vu. Avec la petite fenêtre du personnage (le bouton en haut à gauche de la fenêtre du personnage, elle affiche « Exp. 45.3 % ») un pas vaut 0,1 %, avec la grande un pixel de la barre (environ 0,9 %) : plus le pas est petit, plus le nombre est rapide et précis.\nClic : retour au journal de combat.
+es: EXP de base por hora desde la barra de EXP (activado para este pj).\n{}\nUn paso es {}: la EXP que necesita todo el nivel dividida por el número de pasos. De un paso al siguiente entró exactamente esa EXP, da igual cuántos monstruos murieran a la vez; el tiempo va del primer al último paso visto. Con la ventana pequeña del personaje (el botón arriba a la izquierda de la ventana del personaje, muestra «Exp. 45.3 %») un paso es 0,1 %, con la grande un píxel de la barra (unos 0,9 %): cuanto más pequeño el paso, antes y más exacto el número.\nClic: volver al registro de combate.
