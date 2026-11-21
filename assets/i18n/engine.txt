@@ -290,10 +290,10 @@ en: Battle log off by {} % from the bar
 fr: Journal de combat décalé de {} % par rapport à la barre
 es: El registro de combate se desvía un {} % de la barra
 
-de: Kampfmeldung verpasst Zeilen (Balken +{:.0} %): Fenster größer ziehen
-en: Battle log misses lines (bar +{:.0} %): make the window bigger
-fr: Le journal de combat rate des lignes (barre +{:.0} %) : agrandis la fenêtre
-es: El registro de combate pierde líneas (barra +{:.0} %): agranda la ventana
+de: Kampfmeldung verpasst Zeilen: EXP/h nach Balken und EXP-Tabelle +{:.0} %
+en: Battle log misses lines: EXP/h by bar and EXP table +{:.0} %
+fr: Le journal de combat rate des lignes : EXP/h d'après la barre et la table d'EXP +{:.0} %
+es: El registro de combate pierde líneas: EXP/h según la barra y la tabla de EXP +{:.0} %
 
 de: Kampfmeldung und Balken stimmen überein ({} %)
 en: Battle log and bar agree ({} %)
