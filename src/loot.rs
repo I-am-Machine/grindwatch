@@ -18,9 +18,15 @@ const FOREIGN_ITEMS: &str = include_str!("../assets/roz_items_lang.tsv");
 /// Similarity needed to map an OCR'd item name onto a known one.
 const MIN_SIMILARITY: f64 = 0.9;
 
-/// Lower-case letters and digits only, for matching OCR'd names.
+/// Lower-case letters and digits only, for matching OCR'd names. A short name of this PC's client
+/// (`crate::kurznamen`, "BluePot") keys as the item it stands for ("bluepotion"): every lookup
+/// here takes it for that item, and gives the game's name.
 fn key(name: &str) -> String {
-    name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+    let k: String = name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
+    match crate::kurznamen::get().full_key(&k) {
+        Some(full) => full.to_string(),
+        None => k,
+    }
 }
 
 /// `key` with the usual OCR look-alikes merged, for the fuzzy match.
@@ -218,6 +224,8 @@ impl Prices {
         let start_signed = signed(start.trim_start());
         // The client's names only, as in `game_item`.
         let mut hits: Vec<&str> = game_names().iter().filter(|(other, n)| other.starts_with(&k) && (start_signed || !signed(n))).map(|(_, n)| *n).collect();
+        // A short name of this PC's client cut so ("SubjTeam..."): the items whose short names go on.
+        hits.extend(crate::kurznamen::get().starting(&k).filter_map(client_name).filter(|n| start_signed || !signed(n)));
         hits.sort_by_key(|n| key(n));
         hits.dedup_by_key(|n| key(n));
         hits.into_iter().map(str::to_string).collect()
@@ -431,6 +439,10 @@ pub fn parse_pickup(line: &str) -> Option<(String, u32)> {
 /// is an English name of the game (many names are the same in all languages: "Elunium") and
 /// where no item is named so.
 fn english_name(name: &str, lang: &str) -> String {
+    // A short name of this PC's client: the item's name in the game.
+    if let Some(full) = crate::kurznamen::get().full(name) {
+        return as_in_game(full);
+    }
     let k = key(name);
     let Some(names) = lang_names(lang).filter(|_| !game_names().contains_key(&k)) else { return name.to_string() };
     names.get(&k).copied().or_else(|| fuzzy(&k, || names.iter().map(|(o, en)| (o.as_str(), *en)))).map_or_else(|| name.to_string(), str::to_string)
@@ -753,6 +765,25 @@ mod tests {
         hunt(&mut o, 0.0, 900.0, 5.0, |_| 1500, &[]);
         o.reset();
         assert!(!o.not_looting(900.0, 0.0));
+    }
+
+    #[test]
+    fn short_names_of_this_pcs_client_are_the_items_they_stand_for() {
+        // tools/kurznamen.py shortened the client's names on this PC.
+        let _t = crate::kurznamen::trial("BluePot\tBlue Potion\nSubjTeamArmor\tSubjugation Team's Armor\nSubjTeamBoots\tSubjugation Team Boots\nGlad\tGladius\n");
+        let mut db = Prices::embedded();
+        assert_eq!(db.game_item("BluePot").as_deref(), Some("Blue Potion"));
+        assert_eq!(db.exact_game_item("bluepot").as_deref(), Some("Blue Potion"));
+        assert!(db.exact("Blue Potion").is_some());
+        assert_eq!(db.lookup("BluePot"), db.exact("Blue Potion"), "priced as the item");
+        assert!(db.client_item("+7 Glad"));
+        assert_eq!(as_in_game("Glad"), "Gladius");
+        assert_eq!(parse_pickup("You got BluePot (3)."), Some(("Blue Potion".into(), 3)));
+        // A short name a window cut: the items whose short names go on so.
+        assert_eq!(db.game_items_starting("SubjTeam"), ["Subjugation Team Boots", "Subjugation Team's Armor"]);
+        // The game's names are what they were.
+        assert_eq!(db.game_item("Blue Potion").as_deref(), Some("Blue Potion"));
+        assert_eq!(parse_pickup("You got Fly Wing (1)."), Some(("Fly Wing".into(), 1)));
     }
 
     #[test]

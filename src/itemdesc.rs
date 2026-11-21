@@ -86,7 +86,8 @@ impl Descriptions {
         let mut by: HashMap<String, (Item, Vec<Option<u8>>)> = HashMap::new();
         for (id, t) in ids {
             let Some(name) = t.field("identifiedDisplayName").and_then(Value::as_text) else { continue };
-            let name = name.trim();
+            // A short name of this PC's client (`crate::kurznamen`): the game's name.
+            let name = crate::kurznamen::get().full(name.trim()).unwrap_or(&name).trim();
             if name.is_empty() {
                 continue;
             }
@@ -145,7 +146,7 @@ impl Descriptions {
     /// title the window cut short may be the start of it.
     pub fn any_starting(&self, start: &str) -> bool {
         let s = name_key(start);
-        !s.is_empty() && self.by_name.values().any(|i| name_key(&i.name).starts_with(&s))
+        !s.is_empty() && self.by_name.values().any(|i| starts_so(&i.name, &s))
     }
 
     /// The item whose description an item window shows ([`Fit`]): `shown` are the window's
@@ -165,7 +166,7 @@ impl Descriptions {
         // Per item its best text: (words matched in order, words of the text).
         let mut fits: Vec<(Fit, Arc<Item>, Vec<String>)> = Vec::new();
         for item in self.by_name.values() {
-            if item.kind != Kind::Item || item.texts.is_empty() || !name_key(&item.name).starts_with(&start) || item.slots.is_some_and(|s| (s as usize) < cards) {
+            if item.kind != Kind::Item || item.texts.is_empty() || !starts_so(&item.name, &start) || item.slots.is_some_and(|s| (s as usize) < cards) {
                 continue;
             }
             let best = item
@@ -454,6 +455,12 @@ fn text_words(line: &str) -> Vec<String> {
 /// Letters and digits only, lower case.
 fn name_key(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// Whether the game's name `name` or its short name on this PC's client (`crate::kurznamen`: a
+/// window's title shows that one) starts with the key `start`.
+fn starts_so(name: &str, start: &str) -> bool {
+    name_key(name).starts_with(start) || crate::kurznamen::get().short(name).is_some_and(|s| name_key(s).starts_with(start))
 }
 
 /// A word read by the OCR as the word of the text: the same, or in a word of five letters and more

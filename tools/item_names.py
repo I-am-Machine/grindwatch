@@ -12,9 +12,11 @@ import sys
 game = sys.argv[1] if len(sys.argv) > 1 else r"C:\Gravity\RagnarokZero"
 sys.path.insert(0, os.path.join(os.path.expanduser("~"), "Documents", "roz-clientdata"))
 import lub  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import kurznamen  # noqa: E402  (the game's names, never this PC's short ones)
 
 info = {}
-lub.run(lub.load(os.path.join(game, "System", "iteminfo_enUS.lub")), info)
+lub.run(lub.load(kurznamen.iteminfo_path(game)), info)
 names = set()
 for v in info["tbl_string"].values():
     name = (v.get("identifiedDisplayName") or "").strip()

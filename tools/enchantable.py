@@ -17,6 +17,8 @@ game = sys.argv[1] if len(sys.argv) > 1 else r"C:\Gravity\RagnarokZero"
 sys.path.insert(0, os.path.join(os.path.expanduser("~"), "Documents", "roz-clientdata"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lub  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import kurznamen  # noqa: E402  (the game's names, never this PC's short ones)
 import grfread  # noqa: E402
 
 LIST = r"data\luafiles514\lua files\enchant\enchantlist_data.lub"
@@ -63,7 +65,7 @@ numbers = {}
 lub.run(grf_lub(NUMBERS), numbers)
 ids = {r: (numbers.get("ItemDBNameTbl") or {}).get(r) for r in resources}
 info = {}
-lub.run(lub.load(os.path.join(game, "System", "iteminfo_enUS.lub")), info)
+lub.run(lub.load(kurznamen.iteminfo_path(game)), info)
 names = set()
 for r, iid in ids.items():
     name = ((info["tbl_string"].get(iid) or {}).get("identifiedDisplayName") or "").strip() if iid else ""
