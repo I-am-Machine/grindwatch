@@ -473,15 +473,31 @@ pub fn nameless_maker(maker: &str) -> bool {
 /// Very Very Strong", spaced or glued to what follows ("StrongBandito"). With the rest of the
 /// name: the maker's, the element and the item.
 pub fn forge_words(base: &str) -> (Option<String>, &str) {
+    forge_words_of(base, !crate::kurznamen::get().is_empty())
+}
+
+/// [`forge_words`], with the short words of a client whose names `tools/kurznamen.py` shortened
+/// where `short`: "VS ", "VVS " and "VVVS " (always with the space: no character's name starts
+/// with one, so "VS Bob" is no maker; the OCR may read "VV" as "W"). Never on another client:
+/// there a maker may be named "VS Bob".
+fn forge_words_of(base: &str, short: bool) -> (Option<String>, &str) {
     static STARS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static SHORT: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let stars_re = STARS.get_or_init(|| regex::Regex::new(r"(?i)^((?:very\s*){1,3})strong\s*").unwrap());
-    match stars_re.captures(base) {
-        Some(c) => {
-            let n = c[1].to_lowercase().matches("very").count();
-            (Some(format!("{}Strong", "Very ".repeat(n))), &base[c[0].len()..])
-        }
-        None => (None, base),
+    if let Some(c) = stars_re.captures(base) {
+        let n = c[1].to_lowercase().matches("very").count();
+        return (Some(format!("{}Strong", "Very ".repeat(n))), &base[c[0].len()..]);
     }
+    if short {
+        let short_re = SHORT.get_or_init(|| regex::Regex::new(r"^([VW]{1,3})S\s+").unwrap());
+        if let Some(c) = short_re.captures(base) {
+            let n: usize = c[1].chars().map(|v| if v == 'W' { 2 } else { 1 }).sum();
+            if (1..=3).contains(&n) {
+                return (Some(format!("{}Strong", "Very ".repeat(n))), &base[c[0].len()..]);
+            }
+        }
+    }
+    (None, base)
 }
 
 /// The elements a weapon is forged with, as the English client names them after the maker's
@@ -3218,6 +3234,30 @@ mod tests {
         assert_eq!(market_piece("Nordfeld MantIe", &mut db), Some(("Nordfeld Mantle".into(), vec![])));
         assert_eq!(market_piece("+7 Nordfeld MantIe", &mut db), Some(("+7 Nordfeld Mantle".into(), vec![])));
         assert_eq!(market_piece_in_row("+7 Nordfeld Mant1e", &mut db), Some(("+7 Nordfeld Mantle".into(), vec![])));
+    }
+
+    #[test]
+    fn forged_pieces_with_the_short_names_of_this_pcs_client() {
+        // tools/kurznamen.py shortened the client's names ("Glad") and star crumbs ("VVVS ").
+        let _t = crate::kurznamen::trial("Glad\tGladius\nStun\tStunner\n");
+        let mut db = Prices::embedded();
+        let piece = |item: &str, maker: &str, stars: Option<&str>, element: Option<&str>| {
+            Some(Crafted { item: item.into(), maker: maker.into(), stars: stars.map(String::from), element: element.map(String::from), sure: false })
+        };
+        assert_eq!(crafted_piece("VVVS BonkjisGlad", &mut db), piece("Gladius", "Bonkji", Some("Very Very Very Strong"), None));
+        assert_eq!(crafted_piece("+9 VVVS BonkjisStun", &mut db), piece("+9 Stunner", "Bonkji", Some("Very Very Very Strong"), None));
+        assert_eq!(crafted_piece("VVS Banditos Ice Glad", &mut db), piece("Gladius", "Bandito", Some("Very Very Strong"), Some("Ice")));
+        assert_eq!(crafted_piece("VS SellroysSaber", &mut db), piece("Saber", "Sellroy", Some("Very Strong"), None));
+        // The OCR's "W" for a "VV".
+        assert_eq!(crafted_piece("WVS BonkjisGlad", &mut db), piece("Gladius", "Bonkji", Some("Very Very Very Strong"), None));
+        assert_eq!(crafted_piece("Lisel_HexesGlad", &mut db), piece("Gladius", "Lisel_Hexe", None, None));
+        // The game's words still.
+        assert_eq!(crafted_piece("Very Very Very StrongBanditosFinger", &mut db), piece("Finger", "Bandito", Some("Very Very Very Strong"), None));
+        // No star crumbs: four, none glued, any other client (a maker may be named "VS Bob").
+        assert_eq!(forge_words_of("VVVVS Bob", true).0, None);
+        assert_eq!(forge_words_of("VVSBob", true).0, None);
+        assert_eq!(forge_words_of("VS Bob", false), (None, "VS Bob"));
+        assert_eq!(forge_words_of("VVS Bob", true), (Some("Very Very Strong".into()), "Bob"));
     }
 
     #[test]

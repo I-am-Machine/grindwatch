@@ -15,11 +15,13 @@ tools = os.path.join(os.path.expanduser("~"), "Documents", "roz-clientdata")
 sys.path.insert(0, tools)
 import grf  # noqa: E402
 import lub  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import kurznamen  # noqa: E402  (the game's names, never this PC's short ones)
 
 grf.PATH = os.path.join(game, "data.grf")
 system = os.path.join(game, "System")
 names = {}
-lub.run(lub.load(os.path.join(system, "iteminfo_enUS.lub")), names)
+lub.run(lub.load(kurznamen.iteminfo_path(os.path.dirname(system))), names)
 data = {}
 lub.run(lub.load(os.path.join(system, "itemInfo_data.lub")), data)
 strings, table = names["tbl_string"], data.get("tbl_data") or {}

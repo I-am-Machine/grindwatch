@@ -31,6 +31,7 @@ pub mod itemdesc;
 pub mod itemicons;
 pub mod killreplay;
 pub mod killshare;
+pub mod kurznamen;
 pub mod lines;
 pub mod lobby;
 pub mod loot;
