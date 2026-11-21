@@ -11,7 +11,8 @@
 //! neither. EXP counts from one window only, the one with the most EXP lines lately (the battle
 //! log and a chat tab that also shows battle messages show the same kills), and pickups likewise.
 //! A window with EXP lines is read often, a small one every tick (a party's EXP lines run through
-//! four lines in a few seconds); one with pickups only now and then, and only its newest lines; a
+//! four lines in a few seconds), and the one EXP counts from every tick while a pack of monsters
+//! dies; one with pickups only now and then, and only its newest lines; a
 //! window with neither is looked at every `QUIET_EVERY` seconds. An unchanged picture needs no
 //! new OCR (see `want_ocr`).
 //!
@@ -106,6 +107,11 @@ const KNOWN_LINES: usize = 8;
 /// pickup); a unit of several kills (two monsters in turn, a pickup after every other kill)
 /// twice that, and only where the window shows it twice in full.
 const UNIT_MAX: usize = 4;
+/// A pack of monsters dying: one read of the window EXP counts from shows this many kills first,
+/// or a reading fits nothing of the picture before (all its lines new), or the kill thread sees
+/// this many monsters die in one tick. The window is read every tick for `BUSY_SECS` then.
+const BUSY_KILLS: usize = 3;
+const BUSY_SECS: f64 = 15.0;
 
 /// What a window shows, as far as its reads tell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -193,6 +199,10 @@ pub struct ChatWin {
     next_kill: usize,
     /// EXP lines read lately, the newest last (see `kills_in`).
     known: VecDeque<String>,
+    /// Whether EXP counts from this window (as `ChatWins::settle` chose last), and until when a
+    /// pack of monsters dying has it read every tick (see `fast`, `BUSY_KILLS`).
+    counting: bool,
+    busy_until: f64,
 }
 
 impl ChatWin {
@@ -225,12 +235,20 @@ impl ChatWin {
             moved: false,
             next_kill: 0,
             known: VecDeque::new(),
+            counting: false,
+            busy_until: f64::NEG_INFINITY,
         }
     }
 
     /// Whether the window shows nothing but repeats of one kill (as far as it was looked at).
     pub fn repeating(&self) -> bool {
         self.unit.is_some() && !self.moved
+    }
+
+    /// A small window with EXP lines or hits, or one with hits lately: its lines are soon gone,
+    /// so it is read every tick and an unchanged picture again soon.
+    fn small_fast(&self, now: f64) -> bool {
+        (matches!(self.kind(now), Kind::Exp | Kind::Hits) && self.slots() <= FAST_SLOTS) || self.hits_seen.is_some_and(|t| now - t < LATELY)
     }
 
     pub fn kind(&self, now: f64) -> Kind {
@@ -253,8 +271,21 @@ impl ChatWin {
         line_slots(self.rect.3)
     }
 
+    /// Read every tick: a small window (`small_fast`), and the window EXP counts from, however
+    /// big, while a pack of monsters dies (`busy_until`): its lines come faster than a read every
+    /// 2 s follows (a party's battle log of 12 lines lost some of 20 kills in 2 to 4 s between
+    /// two reads). An unchanged picture of a big one is not read again sooner for that: only a
+    /// new picture goes through the OCR. Not all the time: every first sight of a line is a
+    /// chance for a garbled reading to pass for one more kill.
     fn fast(&self, now: f64) -> bool {
-        (matches!(self.kind(now), Kind::Exp | Kind::Hits) && self.slots() <= FAST_SLOTS) || self.hits_seen.is_some_and(|t| now - t < LATELY)
+        self.small_fast(now) || (self.counting && now < self.busy_until && self.kind(now) == Kind::Exp)
+    }
+
+    /// A pack of monsters dies: read every tick for `BUSY_SECS`, from the next tick on (the read
+    /// planned already was set at the slow pace).
+    fn busy(&mut self, now: f64) {
+        self.busy_until = now + BUSY_SECS;
+        self.next_read = self.next_read.min(now + FAST_EVERY);
     }
 
     /// Seconds between reads.
@@ -270,7 +301,7 @@ impl ChatWin {
     /// Seconds an unchanged picture stands before it is read again (at the next scale).
     fn reread(&self, now: f64) -> f64 {
         match self.kind(now) {
-            _ if self.fast(now) => REREAD_FAST,
+            _ if self.small_fast(now) => REREAD_FAST,
             Kind::Learning => 0.0,
             Kind::Exp | Kind::Hits | Kind::Items => REREAD_SLOW,
             Kind::Quiet => f64::INFINITY,
@@ -519,6 +550,11 @@ impl ChatWins {
         if died.is_some() {
             self.mobs = died;
         }
+        if new >= BUSY_KILLS as u64 {
+            for w in self.wins.iter_mut().filter(|w| w.counting) {
+                w.busy(now);
+            }
+        }
         self.credits.retain(|t| now - t <= CREDIT_SECS);
         for _ in 0..new {
             if self.credits.pop_front().is_none() {
@@ -564,7 +600,12 @@ impl ChatWins {
         let w = &mut self.wins[i];
         w.checked = now;
         if w.fp == Some(fp) {
-            if w.fp_reads >= MAX_READS || now - w.fp_at < w.reread(now) {
+            // A reading that fitted nothing of the frame before (`LineTracker::unsure`) waits for
+            // another one: at once. A pack killed in one go brings a picture of nothing but new
+            // lines, and it waited 6 s for its second reading in a big window, its kills taken
+            // for none of the monsters seen dying meanwhile.
+            let wait = if w.lines.unsure() { 0.0 } else { w.reread(now) };
+            if w.fp_reads >= MAX_READS || now - w.fp_at < wait {
                 return None;
             }
             w.fp_reads += 1;
@@ -603,6 +644,9 @@ impl ChatWins {
         w.moved = false;
         w.raw = raw.clone();
         let kills = kills_in(&out.fresh, parser, &w.known);
+        if w.counting && (kills >= BUSY_KILLS || w.lines.unsure()) {
+            w.busy(now);
+        }
         let hits: Vec<Hit> = out.fresh.iter().filter_map(|l| parse_hit(l)).collect();
         let slain: Vec<String> = out.fresh.iter().filter_map(|l| parse_slain(l)).collect();
         if !hits.is_empty() {
@@ -648,6 +692,9 @@ impl ChatWins {
         self.exp_src = choose(&self.wins, self.exp_src, now, |w| w.counts(now).0);
         self.item_src = choose(&self.wins, self.item_src, now, |w| w.counts(now).1);
         self.hit_src = choose(&self.wins, self.hit_src, now, |w| w.hit_count(now));
+        for w in &mut self.wins {
+            w.counting = self.exp_src.is_some_and(|s| s.id == w.id);
+        }
         // Kills whose lines showed this tick: in the window repeats are looked for in; without
         // one, in the window that showed most (windows with battle messages show the same kills).
         let counting = self.repeat_window(now).map(|i| self.wins[i].id);
@@ -716,7 +763,9 @@ impl ChatWins {
         // not show its kill. Not what it shows later: a pickup after a kill the window could not
         // show changes its picture, and the next kills show again; and a picture that repeats
         // only later tells nothing about that kill.
-        if let Some(w) = win.map(|i| &mut self.wins[i]) {
+        // Not while its last reading waits for another one (`LineTracker::unsure`): what the
+        // window shows is not known then, and a death looked at so would never stand for a kill.
+        if let Some(w) = win.map(|i| &mut self.wins[i]).filter(|w| !w.lines.unsure()) {
             let repeating = w.repeating();
             let kills = w.unit.as_deref().unwrap_or_default();
             for d in self.deaths.iter_mut().filter(|d| !d.looked && w.checked >= d.at + LINES_LAG) {
@@ -843,6 +892,74 @@ mod tests {
     fn kill(s: &mut Screen, r: Rect, b: u64) {
         s.push(r, format!("{b}' EXP received"));
         s.push(r, format!("'{}' Job EXP received", b / 5));
+    }
+
+    /// The battle log of a party at Clock Tower B4F (580 x 181, 12 lines, as on the user's
+    /// clients on 21.11.2026): a few kills of other monsters, then a pack of 20 monsters of one
+    /// kind killed within `spread` seconds, each kill one line ("24308' EXP received") or, with
+    /// `job`, two. What the windows count of it, ticks every 0.75 s.
+    fn pack_counted(spread: f64, job: bool, mixed: bool, deaths: bool) -> (u64, u64) {
+        const PARTY_LOG: Rect = (4, 1235, 580, 181);
+        let p = parser();
+        let mut s = Screen::default();
+        let put = |s: &mut Screen, b: u64| {
+            if job {
+                kill(s, PARTY_LOG, b);
+            } else {
+                s.push(PARTY_LOG, format!("{b}' EXP received"));
+            }
+        };
+        for b in [10806, 17609, 24308, 10806, 17609, 24308] {
+            put(&mut s, b);
+            s.push(PARTY_LOG, "You got Witch Standard (1).");
+        }
+        let mut events: Vec<(f64, u64)> = vec![(10.0, 17609), (13.0, 10806), (16.0, 17609)];
+        // Clock Tower B4F's monsters as they come, or one kind.
+        let kinds = [24308, 17609, 24308, 10806, 31275, 24308, 24308, 17609, 10806, 24308, 31275, 17609, 24308, 10806, 24308, 24308, 31275, 17609, 24308, 10806];
+        events.extend((0..20).map(|i| (20.0 + spread * i as f64 / 19.0, if mixed { kinds[i] } else { 24308 })));
+        let want = events.iter().map(|e| e.1).sum();
+        let mut cw = ChatWins::default();
+        cw.scan(0.0, &[PARTY_LOG], |_| None);
+        let (mut total, mut died) = (0, 0);
+        for k in 0..100 {
+            let now = k as f64 * 0.75;
+            while events.first().is_some_and(|e| e.0 <= now) {
+                put(&mut s, events.remove(0).1);
+                died += 1;
+            }
+            // The kill thread's count of monsters seen dying, where it sees them.
+            cw.mob_kills(now, deaths.then_some(died));
+            let t = tick(&mut cw, &s, now, &p).0;
+            total += base(&t, &p) + t.exp.as_ref().map_or(0, |(_, out)| out.estimated.iter().filter_map(|f| vote(&p, &f.readings)).map(|g| g.base).sum::<u64>());
+        }
+        (total, want)
+    }
+
+    /// A pack killed within a few seconds: every kill counts. Where it is one kind of monster,
+    /// its lines all alike, the window shows only so many of them; the others count from the
+    /// monsters the kill thread saw dying.
+    #[test]
+    fn a_pack_killed_within_seconds_counts_every_kill() {
+        let mut table = Vec::new();
+        for (mixed, deaths) in [(true, false), (false, false), (false, true)] {
+            for job in [false, true] {
+                for spread in [0.0, 1.0, 2.0, 3.0, 4.0, 6.0, 10.0] {
+                    let (got, want) = pack_counted(spread, job, mixed, deaths);
+                    let what = format!("{} {} {}", if mixed { "gemischt " } else { "eine Art " }, if deaths { "mit Toden " } else { "ohne Tode " }, if job { "Base+Job" } else { "Base    " });
+                    table.push(format!("{what} {spread:>4.1} s: {got} von {want} ({:.1} Kills fehlen)", (want as f64 - got as f64) / 24308.0));
+                }
+            }
+        }
+        eprintln!("{}", table.join("\n"));
+        // Measured before 1.3.301: one kind with every death seen lost 10 kills (15 with job
+        // lines) killed in one go, and the mixed pack needed 6 s (10 s). A mixed pack faster
+        // than that still loses what scrolls by before the first read sees it coming.
+        let mut checks: Vec<(f64, bool, bool, bool)> = [0.0, 1.0, 2.0, 3.0, 10.0].iter().flat_map(|&s| [(s, false, false, true), (s, true, false, true)]).collect();
+        checks.extend([(2.0, false, true, false), (6.0, false, true, false), (10.0, false, true, false), (10.0, true, true, false)]);
+        for (spread, job, mixed, deaths) in checks {
+            let (got, want) = pack_counted(spread, job, mixed, deaths);
+            assert_eq!(got, want, "{spread} s, Job-Zeilen {job}, gemischt {mixed}, Tode {deaths}\n{}", table.join("\n"));
+        }
     }
 
     #[test]

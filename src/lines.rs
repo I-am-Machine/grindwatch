@@ -373,6 +373,12 @@ impl LineTracker {
         self.prev.len()
     }
 
+    /// Whether the last reading fitted no line of the frame before and waits for another one to
+    /// tell whether it shows the window (all lines new) or something passing over it.
+    pub fn unsure(&self) -> bool {
+        self.pending.is_some()
+    }
+
     /// The last `p` lines of the last frame if it fills every slot read (no empty slot below
     /// its lines) and repeats itself with period `p`: each of them is also what the slots `p`,
     /// `2p`, ... above it show. Another `p` lines like those would leave such a frame
