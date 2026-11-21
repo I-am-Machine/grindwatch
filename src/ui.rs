@@ -526,6 +526,7 @@ fn price_rule() -> &'static str {
 fn exp_tip(c: &CharView) -> String {
     let mut t = match (c.base_per_h, c.exp_window, c.bar_window) {
         _ if c.max_level => tr!("Höchststufe erreicht: Das Spiel zeichnet im Charakterfenster keinen Base-Balken mehr und gibt keine Base-EXP mehr (die Kampfmeldung zeigt keine EXP-Zeilen). Darum gibt es hier kein EXP pro Stunde und kein „Level-Up in“; Kills, Beute und Zeny pro Stunde zählen weiter.").to_string(),
+        _ if c.rate_by_bar => return exp_bar_tip(c),
         (Some(r), Some((sum, span)), _) => trf!(
             "Base EXP pro Stunde, aus der Kampfmeldung gezählt.\nRechnung: {}.\nJede Zeile „You gained … Base EXP“ der Kampfmeldung wird gelesen und addiert, nichts vom Balken hochgerechnet. Teilt der Char EXP mit einem anderen Char hier, kommen dessen Zeilen dazu, die das eigene Fenster verpasst hat.\nImmer die letzten 15 Minuten, bei allen Chars gleich: so zeigt die Zahl das Tempo von jetzt, eine Pause oder ein Mapwechsel schlägt nach wenigen Minuten durch. In den ersten 15 Minuten zählt die Zeit seit Beginn der Messung. „Level-Up in“ rechnet ruhiger, mit der letzten Stunde Jagd.",
             per_hour_calc(&format!("{} EXP", fmt_int(sum)), span, true, &fmt_int(r.round() as u64))
@@ -552,7 +553,34 @@ fn exp_tip(c: &CharView) -> String {
     if c.lines_short {
         t.push_str(tr!("\nDie Kampfmeldung verpasst Zeilen (der Balken ist weiter gerückt, als die gelesenen Zeilen ergeben): die Zahl zeigt nur, was gelesen wurde, und ist eher zu niedrig."));
     }
+    if !c.max_level {
+        t.push_str(tr!("\nKlick: EXP/h dieses Chars aus dem EXP-Balken messen statt aus der Kampfmeldung. Für Jagden, die viele gleiche Monster auf einmal töten: Deren Zeilen sind alle gleich, und die Kampfmeldung zeigt nur so viele davon, wie sie Zeilen hat."));
+    }
     t
+}
+
+/// EXP/h of a character switched to the bar's steps (a click on EXP/h, `barsteps::by_bar`).
+fn exp_bar_tip(c: &CharView) -> String {
+    let step = match c.bar_step_len {
+        Some(1000) => tr!("0,1 % im kleinen Charakterfenster").to_string(),
+        Some(len) => trf!("ein Pixel des Balkens ({} Pixel lang)", len),
+        None => tr!("ein Pixel des Balkens oder 0,1 % im kleinen Charakterfenster").to_string(),
+    };
+    let calc = match (c.base_per_h, c.bar_window) {
+        (Some(r), Some((px, per_px, secs))) => trf!(
+            "Rechnung: {} Schritte × {} EXP = {} EXP. {}.",
+            fmt_int(px.round() as u64),
+            fmt_int(per_px.round() as u64),
+            fmt_int((px * per_px).round() as u64),
+            per_hour_calc(&format!("{} EXP", fmt_int((px * per_px).round() as u64)), secs, false, &fmt_int(r.round() as u64))
+        ),
+        _ => trf!("Misst noch: bisher {} von {} nötigen Schritten gesehen.", c.bar_steps.0, c.bar_steps.1),
+    };
+    trf!(
+        "Base EXP pro Stunde aus dem EXP-Balken (für diesen Char eingeschaltet).\n{}\nEin Schritt ist {}: die EXP, die das ganze Level braucht, geteilt durch die Zahl der Schritte. Von einem Schritt zum nächsten ist genau so viel EXP dazugekommen, ganz gleich, wie viele Monster auf einmal gestorben sind; die Zeit läuft vom ersten bis zum letzten gesehenen Schritt. Mit dem kleinen Charakterfenster (der Knopf oben links im Charakterfenster, es zeigt „Exp. 45.3 %“) ist ein Schritt 0,1 %, mit dem großen ein Pixel des Balkens (etwa 0,9 %): Je kleiner der Schritt, desto schneller und genauer die Zahl.\nKlick: zurück zur Kampfmeldung.",
+        calc,
+        step
+    )
 }
 
 /// What the Base share beside the level means, and where it comes from.
@@ -1791,7 +1819,7 @@ impl App {
 
     /// A labelled value on one line: muted label, the value in semibold, an optional second
     /// value after it.
-    fn stat(ui: &mut egui::Ui, label: &str, value: &str, sub: &str, color: Color32, tip: &str) {
+    fn stat(ui: &mut egui::Ui, label: &str, value: &str, sub: &str, color: Color32, tip: &str) -> egui::Response {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             ui.label(RichText::new(label).font(reg(10.0)).color(MUTED)).on_hover_text(tip);
@@ -1799,7 +1827,8 @@ impl App {
             if !sub.is_empty() {
                 ui.add(egui::Label::new(RichText::new(sub).font(reg(10.0)).color(MUTED)).truncate()).on_hover_text(tip);
             }
-        });
+        })
+        .response
     }
 
     /// The Zeny bag button at the top: opens the price list.
@@ -3990,6 +4019,7 @@ impl App {
                 // inventory (Zeny/h, inventory full, weight) below.
                 let exp = match c.base_per_h {
                     _ if c.max_level => (tr!("Höchststufe").to_string(), MUTED, exp_tip(c)),
+                    Some(v) if c.rate_by_bar => (fmt_compact(v), TEXT, exp_tip(c)),
                     Some(v) if c.rate_estimated => (format!("≈ {}", fmt_compact(v)), MUTED, exp_tip(c)),
                     Some(v) => (fmt_compact(v), TEXT, exp_tip(c)),
                     None if !c.rate_from_chat && c.bar_steps.0 > 0 => (trf!("misst… {}/{}", c.bar_steps.0, c.bar_steps.1), MUTED, exp_tip(c)),
@@ -4021,11 +4051,17 @@ impl App {
                     _ => kills.2.clone(),
                 };
                 let zeny_sub = String::new();
+                // EXP/h from the bar's steps (a click on it switches): where they come from.
+                let exp_sub = match c.bar_step_len {
+                    _ if !c.rate_by_bar || c.max_level => String::new(),
+                    Some(1000) => tr!("aus %").to_string(),
+                    _ => tr!("vom Balken").to_string(),
+                };
                 let w = ui.available_width();
                 let widths = [w * 0.32, w * 0.34, w * 0.34];
                 let rows: [[(&str, String, &str, Color32, String); 3]; 2] = [
                     [
-                        ("EXP/h", exp.0, "", exp.1, exp.2),
+                        ("EXP/h", exp.0, &exp_sub, exp.1, exp.2),
                         (tr!("Level-Up in"), level_up.0, &level_sub, level_up.1, level_tip(c)),
                         ("Kills", kills.0, &kills_sub, kills.1, kills.3.clone()),
                     ],
@@ -4035,14 +4071,20 @@ impl App {
                         (tr!("Gewicht"), weight.0, &weight.1, weight.2, weight_tip),
                     ],
                 ];
-                for row in &rows {
+                for (ri, row) in rows.iter().enumerate() {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
-                        for ((label, value, sub, color, tip), cw) in row.iter().zip(widths) {
-                            ui.allocate_ui_with_layout(Vec2::new(cw, 17.0), Layout::left_to_right(Align::Center), |ui| {
+                        for (ci, ((label, value, sub, color, tip), cw)) in row.iter().zip(widths).enumerate() {
+                            let cell = ui.allocate_ui_with_layout(Vec2::new(cw, 17.0), Layout::left_to_right(Align::Center), |ui| {
                                 ui.set_width(cw);
-                                Self::stat(ui, label, value, sub, *color, tip);
+                                Self::stat(ui, label, value, sub, *color, tip)
                             });
+                            // EXP/h: a click switches the character between its battle log and
+                            // the bar's steps (`barsteps::by_bar`), kept in the settings.
+                            if ri == 0 && ci == 0 && !c.max_level && !c.name.is_empty() && c.name != UNNAMED && cell.inner.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                let names = grindwatch::barsteps::toggle_by_bar(&c.name);
+                                let _ = grindwatch::config::save_exp_from_bar(&grindwatch::config::config_path(), &names);
+                            }
                         }
                     });
                 }

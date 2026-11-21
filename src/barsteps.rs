@@ -10,6 +10,35 @@
 //! steps, so a reading of the other one in between does not start the count over.
 
 use std::collections::VecDeque;
+use std::sync::Mutex;
+
+/// The characters whose EXP/h comes from these steps although their battle log shows EXP lines
+/// (`AppConfig::exp_from_bar`, a click on their EXP/h switches it). Twenty monsters of one kind
+/// killed at once leave twenty alike lines, and the battle log shows only as many as it has
+/// lines: a pack of them can never be counted from it, the bar takes in every kill. The small
+/// character window ("Exp. 78.4 %") steps every 0.1 %, the strip every pixel (about 0.9 %).
+static BY_BAR: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+pub fn set_by_bar(names: Vec<String>) {
+    *BY_BAR.lock().unwrap_or_else(|e| e.into_inner()) = names;
+}
+
+/// Whether character `name`'s EXP/h comes from the bar's steps.
+pub fn by_bar(name: &str) -> bool {
+    BY_BAR.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|n| n == name)
+}
+
+/// Switches character `name` between the bar and its battle log; the names switched to the bar.
+pub fn toggle_by_bar(name: &str) -> Vec<String> {
+    let mut v = BY_BAR.lock().unwrap_or_else(|e| e.into_inner());
+    match v.iter().position(|n| n == name) {
+        Some(i) => {
+            v.remove(i);
+        }
+        None => v.push(name.to_string()),
+    }
+    v.clone()
+}
 
 /// Steps needed before a rate is given (two full intervals).
 pub const NEEDED: usize = 3;
@@ -319,5 +348,38 @@ mod tests {
         assert!(rates.iter().all(|(_, r)| (r - 60_000.0).abs() / 60_000.0 < 0.3), "{rates:?}");
         // The rate of one pixel's EXP for the length fed last is the same.
         assert_eq!(b.per_hour(per_bar / 421.0, t), b.rate(per_bar, t));
+    }
+
+    /// A click on a character's EXP/h switches it to the bar and back; the others stay.
+    #[test]
+    fn characters_switch_to_the_bar_one_by_one() {
+        toggle_by_bar("BalkenTestA");
+        assert!(by_bar("BalkenTestA") && !by_bar("BalkenTestB"));
+        assert_eq!(toggle_by_bar("BalkenTestB"), ["BalkenTestA", "BalkenTestB"]);
+        assert!(by_bar("BalkenTestB"));
+        assert_eq!(toggle_by_bar("BalkenTestA"), ["BalkenTestB"]);
+        assert!(!by_bar("BalkenTestA"));
+        toggle_by_bar("BalkenTestB");
+    }
+
+    /// A pack of 20 monsters killed at once every 30 s (24,308 EXP each, Lv 76: 737,345,700 EXP
+    /// to the next level) as the small character window shows it (0.1 % steps, read every 2 s):
+    /// the rate from its steps comes within a few per cent after a quarter of an hour, however
+    /// many died at once.
+    #[test]
+    fn packs_killed_at_once_come_in_through_the_share() {
+        let per_bar: f64 = 737_345_700.0;
+        let mut b = BarSteps::default();
+        let (mut exp, mut t): (f64, f64) = (0.453 * per_bar, 0.0);
+        while t < 900.0 {
+            if (t as u64) % 30 == 0 && t.fract() == 0.0 {
+                exp += 20.0 * 24_308.0;
+            }
+            b.update(t, (exp / per_bar * 1000.0).floor() as u32, 1000);
+            t += 2.0;
+        }
+        let truth = 20.0 * 24_308.0 * 120.0;
+        let r = b.rate(per_bar, t).expect("Rate");
+        assert!((r - truth).abs() / truth < 0.05, "{r} statt {truth}");
     }
 }

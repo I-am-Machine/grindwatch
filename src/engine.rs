@@ -550,6 +550,11 @@ pub struct CharView {
     pub lines_short: bool,
     /// The rate is a rough estimate from the EXP bar's pixel steps (battle log shows no EXP).
     pub rate_estimated: bool,
+    /// The player switched the character's EXP/h to the bar's steps (`barsteps::by_bar`), and
+    /// the steps its rate rests on: 1000 for the share of the small character window (0.1 %),
+    /// else the strip's pixels.
+    pub rate_by_bar: bool,
+    pub bar_step_len: Option<u32>,
     /// Pixel steps of the Base bar seen so far and how many the estimate needs.
     pub bar_steps: (usize, usize),
     /// The numbers behind the rates, for the explanations: the battle log's EXP in the window of
@@ -7509,6 +7514,12 @@ impl Engine {
             }
         }
         .or(if c.max_level { None } else { c.basic_bars });
+        // The small window's share ("Exp. 45.3 %") goes to the bar's steps as read, beside the
+        // EXP strip: a step of 0.1 % is a ninth of a strip pixel, and the rate of a character
+        // switched to the bar (`barsteps::by_bar`) rests on the length with the most steps.
+        if let Some(Bars { len: 1000, base_px: (px, _), .. }) = c.basic_bars.filter(|_| b.exp.is_some() && !c.max_level) {
+            c.stats.steps.update(now, px, 1000);
+        }
         let (hp_max, sp_max) = (b.hp.map(|v| v.max), b.sp.map(|v| v.max));
         let held = |v: Option<Vital>, before: Option<u32>| v.filter(|v| before == Some(v.max));
         let b = grindwatch::basicinfo::Basic { hp: held(b.hp, c.basic_max.0), sp: held(b.sp, c.basic_max.1), ..b };
@@ -8577,7 +8588,10 @@ impl Engine {
         // last one (nothing killed meanwhile).
         let exp_seen = c.chats.exp_seen();
         let exp_box = exp_delivering(exp_seen, st.bar_moved_at, now);
-        let lines_live = s.lines > 0 && exp_box;
+        // The player switched this character to the bar (a click on its EXP/h): it kills packs
+        // of monsters at once, more alike lines than its battle log can show.
+        let by_bar = c.name.as_deref().is_some_and(barsteps::by_bar);
+        let lines_live = s.lines > 0 && exp_box && !by_bar;
         // From the battle log (sized by the bar where the log misses lines); without it a rough
         // estimate from the bar's pixel steps.
         let base_per_h = if lines_live {
@@ -8887,7 +8901,9 @@ impl Engine {
             short_estimated: s.estimated_share(RATE_SHORT).is_some_and(|x| x > 0.5),
             rate_from_chat: lines_live,
             lines_short: lines_live && st.line_share.is_some_and(|sh| sh.missing(self.cfg.tolerance_pct)),
-            rate_estimated: (!lines_live && base_per_h.is_some()) || s.estimated_share(RATE_WINDOW).is_some_and(|x| x > 0.5),
+            rate_estimated: !by_bar && ((!lines_live && base_per_h.is_some()) || s.estimated_share(RATE_WINDOW).is_some_and(|x| x > 0.5)),
+            rate_by_bar: by_bar,
+            bar_step_len: need_lv.zip(st.steps.rate_parts(need_lv.unwrap_or(0) as f64, now)).map(|(n, (_, per_px, _))| (n as f64 / per_px).round() as u32),
             bar_steps: (st.steps.count(), barsteps::NEEDED),
             exp_window: if lines_live { st.chat_window(now) } else { None },
             bar_window: if lines_live { None } else { need_lv.and_then(|n| st.steps.rate_parts(n as f64, now)) },

@@ -376,6 +376,8 @@ fn main() {
     grindwatch::deathclip::set_lengths(cfg.death_clip_secs, cfg.woe_clip_secs);
     grindwatch::deathclip::set_enabled(cfg.death_clips);
     grindwatch::deathclip::set_woe_enabled(cfg.woe_clips);
+    // The characters whose EXP/h comes from the bar (a click on their EXP/h).
+    grindwatch::barsteps::set_by_bar(cfg.exp_from_bar.clone());
 
     // Data that earlier versions kept under misread character names joins the real names (or
     // goes, when the name was no name at all) before anything reads the files; on the first

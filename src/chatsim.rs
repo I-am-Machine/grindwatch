@@ -173,12 +173,14 @@ fn summary(errs: &[f64]) -> (f64, f64) {
 fn a_four_line_log_in_a_party_gets_its_rate_from_the_bar() {
     // The user's party at level 66: a kill every 1.9 s, the same monster again in two of five
     // kills; one bar pixel is 780,000 EXP (four minutes). Without the bar the lines show about
-    // half; with it the rate is right within a few percent once the bar moved enough.
+    // three quarters; with it the rate is right within a few percent once the bar moved enough.
+    // (Since 1.3.301 a reading that fits nothing of the picture before is read again at once,
+    // and fewer lines are lost: the factor came down from a little over 1.3 to about 1.3.)
     for seed in [0x9e37_79b9_7f4a_7c15u64, 0x2545_f491_4f6c_dd1d, 0x1405_7b7e_f767_814f] {
         let (errs, factor) = party_hunt(seed, LOG4, 0.53, 0.4, 66, 0.1, 3.0, 5400.0);
         let (mean, max) = summary(&errs);
         eprintln!("Lv 66, 4 Zeilen: Faktor {factor:.2}, Abweichung im Mittel {:.1} %, höchstens {:.1} %", mean * 100.0, max * 100.0);
-        assert!(factor > 1.3, "{factor}");
+        assert!(factor > 1.2, "{factor}");
         assert!(mean < 0.05, "{errs:?}");
         assert!(max < 0.12, "{errs:?}");
     }

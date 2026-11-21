@@ -119,6 +119,10 @@ pub struct AppConfig {
     pub woe_clips: bool,
     /// Seconds before the kill a WoE clip holds.
     pub woe_clip_secs: u32,
+    /// Characters whose EXP/h comes from the steps of the Base bar (or of the share in the small
+    /// character window) instead of their battle log: a click on their EXP/h (see
+    /// `barsteps::by_bar`). For hunts that kill many monsters at once.
+    pub exp_from_bar: Vec<String>,
 }
 
 /// Market prices read in player stores (see `market`). The keys are like passwords: they stay in
@@ -894,6 +898,7 @@ impl Default for AppConfig {
             death_clip_secs: crate::deathclip::DEATH_SECS_DEFAULT,
             woe_clips: false,
             woe_clip_secs: crate::deathclip::WOE_SECS_DEFAULT,
+            exp_from_bar: Vec::new(),
         }
     }
 }
@@ -992,6 +997,15 @@ pub fn save_death_clips(path: &Path, on: bool) -> Result<(), String> {
     let _guard = PART_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut cfg = AppConfig::load(path);
     cfg.death_clips = on;
+    cfg.save(path)
+}
+
+/// Writes the characters whose EXP/h comes from the bar (`AppConfig::exp_from_bar`) into
+/// `config.json` and leaves everything else in it as it is.
+pub fn save_exp_from_bar(path: &Path, names: &[String]) -> Result<(), String> {
+    let _guard = PART_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cfg = AppConfig::load(path);
+    cfg.exp_from_bar = names.to_vec();
     cfg.save(path)
 }
 
@@ -1341,6 +1355,12 @@ mod tests {
         let back = AppConfig::load(&p);
         assert!(back.death_clips && back.woe_clips);
         assert_eq!((back.death_clip_secs, back.woe_clip_secs), (30, 45));
+        // The characters whose EXP/h comes from the bar: none until a click, then kept.
+        assert!(back.exp_from_bar.is_empty());
+        save_exp_from_bar(&p, &["-Sandra-".to_string(), "Holycashcow".to_string()]).unwrap();
+        let back = AppConfig::load(&p);
+        assert_eq!(back.exp_from_bar, ["-Sandra-", "Holycashcow"]);
+        assert!(back.death_clips && back.woe_clips);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
