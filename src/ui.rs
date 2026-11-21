@@ -527,8 +527,21 @@ fn exp_tip(c: &CharView) -> String {
     let mut t = match (c.base_per_h, c.exp_window, c.bar_window) {
         _ if c.max_level => tr!("Höchststufe erreicht: Das Spiel zeichnet im Charakterfenster keinen Base-Balken mehr und gibt keine Base-EXP mehr (die Kampfmeldung zeigt keine EXP-Zeilen). Darum gibt es hier kein EXP pro Stunde und kein „Level-Up in“; Kills, Beute und Zeny pro Stunde zählen weiter.").to_string(),
         _ if c.rate_by_bar => return exp_bar_tip(c),
+        (Some(r), Some((sum, span)), _) if c.sized.is_some() => {
+            let (f, bars) = c.sized.unwrap_or((1.0, 1));
+            let lines = sum as f64 / span * 3600.0;
+            let from = if bars > 1 { trf!("an den Balken der {} Chars, die sich die EXP teilen", bars) } else { tr!("an seinem Balken").to_string() };
+            trf!(
+                "Base EXP pro Stunde: die Zeilen der Kampfmeldung, nach dem EXP-Balken und der EXP-Tabelle hochgerechnet.\nRechnung: {}, × {} = {} pro Stunde.\nDie Kampfmeldung verpasst Zeilen (in einer Party kommt ein kleines Fenster nicht mit). Der Balken sieht jede EXP: Wie weit er gerückt ist, mal die EXP des Levels laut Tabelle, ergibt in der letzten Stunde {} % mehr EXP, als die gelesenen Zeilen zeigen, gemessen {}. Mit diesem Faktor rechnet der Tracker die Zeilen der letzten 15 Minuten hoch. Ein EXP-Bonus steckt in den Zeilen und im Balken eines Chars gleich und bleibt erhalten. Ein größeres Fenster der Kampfmeldung macht die Zahl genauer.",
+                per_hour_calc(&format!("{} EXP", fmt_int(sum)), span, true, &fmt_int(lines.round() as u64)),
+                grindwatch::i18n::decimal(&format!("{f:.3}")),
+                fmt_int(r.round() as u64),
+                format!("{:.0}", (f - 1.0) * 100.0),
+                from
+            )
+        }
         (Some(r), Some((sum, span)), _) => trf!(
-            "Base EXP pro Stunde, aus der Kampfmeldung gezählt.\nRechnung: {}.\nJede Zeile „You gained … Base EXP“ der Kampfmeldung wird gelesen und addiert, nichts vom Balken hochgerechnet. Teilt der Char EXP mit einem anderen Char hier, kommen dessen Zeilen dazu, die das eigene Fenster verpasst hat.\nImmer die letzten 15 Minuten, bei allen Chars gleich: so zeigt die Zahl das Tempo von jetzt, eine Pause oder ein Mapwechsel schlägt nach wenigen Minuten durch. In den ersten 15 Minuten zählt die Zeit seit Beginn der Messung. „Level-Up in“ rechnet ruhiger, mit der letzten Stunde Jagd.",
+            "Base EXP pro Stunde, aus der Kampfmeldung gezählt.\nRechnung: {}.\nJede Zeile „You gained … Base EXP“ der Kampfmeldung wird gelesen und addiert. Teilt der Char EXP mit einem anderen Char hier, kommen dessen Zeilen dazu, die das eigene Fenster verpasst hat (mit EXP-Bonus auf einer Seite umgerechnet). Der EXP-Balken prüft mit der EXP-Tabelle, ob die Zeilen alles zeigen; verpassen sie Zeilen, rechnet der Tracker sie damit hoch.\nImmer die letzten 15 Minuten, bei allen Chars gleich: so zeigt die Zahl das Tempo von jetzt, eine Pause oder ein Mapwechsel schlägt nach wenigen Minuten durch. In den ersten 15 Minuten zählt die Zeit seit Beginn der Messung. „Level-Up in“ rechnet ruhiger, mit der letzten Stunde Jagd.",
             per_hour_calc(&format!("{} EXP", fmt_int(sum)), span, true, &fmt_int(r.round() as u64))
         ),
         (Some(r), None, Some((px, per_px, secs))) => trf!(
@@ -549,9 +562,6 @@ fn exp_tip(c: &CharView) -> String {
     };
     if c.rate_estimated && c.exp_window.is_some() {
         t.push_str(tr!("\n≈: Über die Hälfte dieser EXP sind Wiederholungen. Tötet der Char dasselbe Monster kurz hintereinander, zeigt die Kampfmeldung nur eine Zeile; der Tracker zählt die übrigen dazu, so weit der EXP-Balken Platz dafür hat."));
-    }
-    if c.lines_short {
-        t.push_str(tr!("\nDie Kampfmeldung verpasst Zeilen (der Balken ist weiter gerückt, als die gelesenen Zeilen ergeben): die Zahl zeigt nur, was gelesen wurde, und ist eher zu niedrig."));
     }
     if !c.max_level {
         t.push_str(tr!("\nKlick: EXP/h dieses Chars aus dem EXP-Balken messen statt aus der Kampfmeldung. Für Jagden, die viele gleiche Monster auf einmal töten: Deren Zeilen sind alle gleich, und die Kampfmeldung zeigt nur so viele davon, wie sie Zeilen hat."));
@@ -4646,6 +4656,12 @@ mod tests {
         c.exp_window = Some((412_300, 900.0));
         let tip = exp_tip(&c);
         assert!(tip.contains("Rechnung: 412.300 EXP in den letzten 15 Minuten × 4 = 1.649.200 pro Stunde."), "{tip}");
+        // The battle log misses lines: the lines times the factor of the party's bars.
+        c.sized = Some((1.25, 3));
+        c.base_per_h = Some(2_061_500.0);
+        let tip = exp_tip(&c);
+        assert!(tip.contains("Rechnung: 412.300 EXP in den letzten 15 Minuten × 4 = 1.649.200 pro Stunde, × 1,250 = 2.061.500 pro Stunde."), "{tip}");
+        assert!(tip.contains("25 % mehr EXP") && tip.contains("an den Balken der 3 Chars"), "{tip}");
         // Without lines: pixels of the bar times the EXP of a pixel, over the time.
         let mut c = farmer();
         c.base_per_h = Some(114_000.0);

@@ -78,6 +78,16 @@ pub const STALE_PLUS: f64 = 7200.0;
 /// one closest to it and so the least exact: the one level-up forecast judged on 15.10.2026 was
 /// such a note, made a few seconds after a teleport.
 pub const VOID_AFTER: f64 = 120.0;
+/// A level shown one higher is the level-up only while the bar stands at the start of the level,
+/// up to this share: the header showed the old level for hours after the level-up now and then
+/// (Khabib_Normagomedov 72 → 73 on 20.11.2026 about 12 h late, Holycashcow 73 → 74 on 21.11.2026
+/// about 10 h, the bar half into the new level when it switched), and judged against such a
+/// switch, the forecast before it said hours for an event that came in seconds.
+pub const LEVEL_UP_FILL: f64 = 0.1;
+/// Level-up events that came in less than this share of their forecast, from before
+/// `LEVEL_UP_FILL`: such switches seconds after a forecast of hours (ratios 0.0 and 0.00006 in the
+/// user's file of 21.11.2026). They go when the log is loaded, before they correct anything.
+pub const LEVEL_IMPLAUSIBLE: f64 = 0.05;
 
 /// One event: the ratio of real to forecast time over the notes before it (median), the
 /// longest forecast among them in seconds, and when it came (unix time).
@@ -149,7 +159,21 @@ fn median(v: &mut [f64]) -> Option<f64> {
 
 impl ForecastLog {
     pub fn load(path: &Path) -> Self {
-        crate::config::load_json_or_keep(path)
+        let mut log: Self = crate::config::load_json_or_keep(path);
+        log.drop_implausible();
+        log
+    }
+
+    /// Drops the level-up events that came in less than `LEVEL_IMPLAUSIBLE` of their forecast (a
+    /// level shown late, see `LEVEL_UP_FILL`).
+    fn drop_implausible(&mut self) {
+        for kinds in self.samples.values_mut() {
+            if let Some(level) = kinds.get_mut(Kind::Level.key()) {
+                let before = level.len();
+                level.retain(|s| s.ratio >= LEVEL_IMPLAUSIBLE);
+                self.dirty |= level.len() != before;
+            }
+        }
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
@@ -418,6 +442,27 @@ mod tests {
         assert_eq!(again.samples, log.samples);
         assert_eq!(again.factor("Sinx", Kind::Conv), Some(FACTOR_MAX));
         assert_eq!(again.pending_count("Sinx", Kind::Conv), 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The user's level samples of 21.11.2026: Knechtus_Maximus 0.786, 0.0, 0.0 and -Sandra-
+    /// 0.513, 0.00006, 1.137, the zeros from a level shown hours late (`LEVEL_UP_FILL`). They go
+    /// at the load and the file is written again; the plausible ones and other kinds stay.
+    #[test]
+    fn level_ups_shown_late_are_dropped_at_the_load() {
+        let s = |ratio| Sample { ratio, horizon: 70000.0, at: 1 };
+        let mut log = ForecastLog::default();
+        log.samples.entry("Knechtus_Maximus".into()).or_default().insert("level".into(), vec![s(0.786), s(0.0), s(0.0)]);
+        log.samples.entry("-Sandra-".into()).or_default().insert("level".into(), vec![s(0.513), s(0.000_06), s(1.137)]);
+        log.samples.entry("-Sandra-".into()).or_default().insert("voll".into(), vec![s(0.01)]);
+        let dir = std::env::temp_dir().join(format!("grindwatch_prognosen_spaet_{}", std::process::id()));
+        let path = dir.join("prognosen.json");
+        log.save(&path).unwrap();
+        let again = ForecastLog::load(&path);
+        assert_eq!(again.samples["Knechtus_Maximus"]["level"], vec![s(0.786)]);
+        assert_eq!(again.samples["-Sandra-"]["level"], vec![s(0.513), s(1.137)]);
+        assert_eq!(again.samples["-Sandra-"]["voll"], vec![s(0.01)]);
+        assert!(again.dirty);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -47,6 +47,52 @@ pub struct Share {
     pub segments: usize,
     /// Relative uncertainty of the bar's side.
     pub unc: f64,
+    /// The line EXP and the bar EXP of the segments it rests on.
+    pub lines: f64,
+    pub bar: f64,
+    /// The bars it was measured on: 1 for a character's own, more for characters that share EXP
+    /// (`pool`).
+    pub bars: usize,
+}
+
+/// A character whose bar is this far off the median of the others that share EXP with it is left
+/// out of their `pool` (a bar misread through another window, a level table off for its level).
+pub const POOL_OUTLIER: f64 = 1.25;
+
+/// Whether a character's own share agrees with the one pooled for its party (`pool`) within the
+/// pixel uncertainty of both and the tolerance: then its battle log misses what the party's miss,
+/// and the pool sizes its lines. A character whose bar shows clearly more than the party's misses
+/// lines the partners' battle logs did not make up for (its EXP/h runs on its own share then):
+/// Mafioso on 21.11.2026, +31 % EXP, whose lines no partner's made up for until 1.3.303, his bar
+/// 13 % over his lines, the party's within 5 %.
+pub fn agrees(own: &Share, pooled: &Share, tolerance_pct: f64) -> bool {
+    (own.ratio - pooled.ratio).abs() <= own.unc + pooled.unc + tolerance_pct / 100.0
+}
+
+/// One share for characters that share EXP (a party in sharing range, see `killshare`): the game
+/// gives all of them every kill, and once the lines their partners read are in
+/// (`killshare::missed`), their battle logs together miss the same lines. Their bars thus measure
+/// the same share, each with its own pixel error, and add up: the bar EXP of all over their line
+/// EXP. An EXP bonus is on a character's lines and its bar alike, so it changes nothing here. With
+/// three or more, a character's share far off the median of all is left out (`POOL_OUTLIER`).
+/// Pooled, the share is the same for all of them, and so are their EXP/h but for their bonus; two
+/// characters sized each by its own bar alone would differ by their pixel errors.
+pub fn pool(shares: &[Share]) -> Option<Share> {
+    let mut ratios: Vec<f64> = shares.iter().map(|s| s.ratio).collect();
+    ratios.sort_by(f64::total_cmp);
+    let n = ratios.len();
+    if n == 0 {
+        return None;
+    }
+    let median = if n % 2 == 1 { ratios[n / 2] } else { (ratios[n / 2 - 1] + ratios[n / 2]) / 2.0 };
+    let kept: Vec<&Share> = shares.iter().filter(|s| n < 3 || (median / POOL_OUTLIER..=median * POOL_OUTLIER).contains(&s.ratio)).collect();
+    let (lines, bar) = kept.iter().fold((0.0, 0.0), |a, s| (a.0 + s.lines, a.1 + s.bar));
+    if lines <= 0.0 || bar <= 0.0 {
+        return None;
+    }
+    // The pixel errors of the bars are independent of each other.
+    let err = kept.iter().map(|s| (s.unc * s.bar).powi(2)).sum::<f64>().sqrt();
+    Some(Share { ratio: bar / lines, segments: kept.iter().map(|s| s.segments).sum(), unc: err / bar, lines, bar, bars: kept.iter().map(|s| s.bars).sum() })
 }
 
 impl Share {
@@ -150,7 +196,7 @@ impl LineShare {
         // Every segment left out breaks the run, and its ends add a pixel of error each.
         let left_out = segs.len() - kept.len();
         let unc = PX_ERR * (1 + left_out) as f64 / (bar / px_exp);
-        Some(Share { ratio: bar / lines, segments: kept.len(), unc })
+        Some(Share { ratio: bar / lines, segments: kept.len(), unc, lines, bar, bars: 1 })
     }
 }
 
@@ -274,6 +320,46 @@ mod tests {
         h.run(7200.0, PARTY, 0.5);
         h.s.sample(7300.0, 0.0, 0.0);
         assert_eq!(h.share(), None);
+    }
+
+    /// Three characters in one party, their battle logs together with the partners' lines show
+    /// 55 % of the EXP; one has +6.67 % EXP (on his lines and his bar). Each bar alone measures
+    /// the share to its pixels; pooled, all three get one share, closer to the truth than the
+    /// worst one alone and surer than each.
+    #[test]
+    fn characters_sharing_exp_pool_their_bars() {
+        let run = |px: f64, per_s: f64, secs: f64| {
+            let mut h = Hunt::new(px);
+            h.run(secs, per_s, 0.55);
+            h.share().unwrap()
+        };
+        // A short hour on level 66: each bar moved some 14 px, a pixel is 7 % of that.
+        let own = [run(PX, PARTY, 3600.0), run(PX, PARTY * 1.0667, 3600.0), run(PX * 1.02, PARTY, 3600.0)];
+        let p = pool(&own).unwrap();
+        let truth = 1.0 / 0.55;
+        let worst = own.iter().map(|s| (s.ratio / truth - 1.0).abs()).fold(0.0, f64::max);
+        eprintln!("einzeln {:?}, zusammen {:.4} (Wahrheit {truth:.4})", own.iter().map(|s| s.ratio).collect::<Vec<_>>(), p.ratio);
+        assert!((p.ratio / truth - 1.0).abs() <= worst + 1e-9, "{p:?}");
+        assert!(own.iter().all(|s| p.unc < s.unc), "{p:?} {own:?}");
+        assert_eq!(p.bars, 3);
+        // A bar misread far off the others does not pull the party's share.
+        let mut off = own;
+        off[2].ratio *= 1.6;
+        off[2].bar *= 1.6;
+        let q = pool(&off).unwrap();
+        assert_eq!(q.bars, 2);
+        assert!((q.ratio / truth - 1.0).abs() < 0.05, "{q:?}");
+        // Alone, a character's own share is the pool.
+        let one = pool(&own[..1]).unwrap();
+        assert!(one.ratio == own[0].ratio && one.bars == 1 && (one.unc - own[0].unc).abs() < 1e-12, "{one:?}");
+        assert_eq!(pool(&[]), None);
+        // Each of the three agrees with the pool within the pixels; one whose battle log missed
+        // 13 % more than the party's (Mafioso on 21.11.2026) does not, and keeps its own share.
+        assert!(own.iter().all(|s| agrees(s, &p, 3.0)), "{own:?} {p:?}");
+        let mut h = Hunt::new(PX);
+        h.run(3600.0, PARTY, 0.55 * 0.87);
+        let short = h.share().unwrap();
+        assert!(!agrees(&short, &pool(&[own[0], own[1], short]).unwrap(), 3.0), "{short:?}");
     }
 
     #[test]
