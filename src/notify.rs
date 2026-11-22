@@ -111,6 +111,9 @@ pub enum Category {
     Pots,
     /// A hunting character's inventory is closed or not on the potion tab: nothing is counted.
     Inventory,
+    /// The game announced an MVP (appeared, defeated, the boss alarm's time) or one is due soon
+    /// (see `mvp`): for all characters, not one.
+    Mvp,
 }
 
 /// Towns of Ragnarok Zero Global as the map-name box shows them (the client's map name table),

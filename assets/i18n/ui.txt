@@ -2744,3 +2744,115 @@ de: Base EXP pro Stunde aus dem EXP-Balken (für diesen Char eingeschaltet).\n{}
 en: Base EXP per hour from the EXP bar (switched on for this char).\n{}\nOne step is {}: the EXP the whole level needs divided by the number of steps. From one step to the next exactly that much EXP came in, however many monsters died at once; the time runs from the first to the last step seen. With the small character window (the button at the top left of the character window, it shows “Exp. 45.3 %”) a step is 0.1 %, with the big one a pixel of the bar (about 0.9 %): the smaller the step, the sooner and more exact the number.\nClick: back to the battle log.
 fr: EXP de base par heure depuis la barre d'EXP (activé pour ce perso).\n{}\nUn pas vaut {} : l'EXP nécessaire pour tout le niveau divisée par le nombre de pas. D'un pas au suivant, exactement autant d'EXP est arrivé, peu importe combien de monstres sont morts d'un coup ; le temps court du premier au dernier pas vu. Avec la petite fenêtre du personnage (le bouton en haut à gauche de la fenêtre du personnage, elle affiche « Exp. 45.3 % ») un pas vaut 0,1 %, avec la grande un pixel de la barre (environ 0,9 %) : plus le pas est petit, plus le nombre est rapide et précis.\nClic : retour au journal de combat.
 es: EXP de base por hora desde la barra de EXP (activado para este pj).\n{}\nUn paso es {}: la EXP que necesita todo el nivel dividida por el número de pasos. De un paso al siguiente entró exactamente esa EXP, da igual cuántos monstruos murieran a la vez; el tiempo va del primer al último paso visto. Con la ventana pequeña del personaje (el botón arriba a la izquierda de la ventana del personaje, muestra «Exp. 45.3 %») un paso es 0,1 %, con la grande un píxel de la barra (unos 0,9 %): cuanto más pequeño el paso, antes y más exacto el número.\nClic: volver al registro de combate.
+
+# MVP-Timer (src/mvp_ui.rs, src/mvp.rs, Telegram-Einstellungen)
+
+de: erschienen
+en: appeared
+fr: apparu
+es: apareció
+
+de: besiegt
+en: defeated
+fr: vaincu
+es: derrotado
+
+de: erwähnt
+en: mentioned
+fr: mentionné
+es: mencionado
+
+de: erscheint in {}
+en: appears in {}
+fr: apparaît dans {}
+es: aparece en {}
+
+de: laut Boss-Alarm des Spiels
+en: as the game's boss alarm says
+fr: selon l'alarme de boss du jeu
+es: según la alarma de jefe del juego
+
+de: gelernt aus den Ansagen
+en: learned from the announcements
+fr: appris des annonces
+es: aprendido de los anuncios
+
+de: MVP-Timer: was das Spiel über MVPs ansagt und wann sie wieder erscheinen
+en: MVP timers: what the game announces about MVPs and when they appear again
+fr: Timers MVP : ce que le jeu annonce sur les MVP et quand ils réapparaissent
+es: Temporizadores MVP: lo que el juego anuncia de los MVP y cuándo vuelven a aparecer
+
+de: MVP-Timer
+en: MVP timers
+fr: Timers MVP
+es: Temporizadores MVP
+
+de: Der Tracker liest den Chat aller Clients mit. Sagt das Spiel ein MVP an (erschienen oder besiegt) oder nennt der Boss-Alarm eines Boss-Detektors die Zeit bis zum Erscheinen, steht es hier mit seinem Timer. Die Zeit bis zum nächsten Erscheinen kennt der Tracker, sobald der Boss-Alarm sie sagt, oder sobald er nach einer Ansage „besiegt“ das nächste „erschienen“ gelesen hat: dann rechnet er mit der kürzesten Zeit, die er dazwischen gesehen hat.
+en: The tracker reads the chat of every client. When the game announces an MVP (appeared or defeated), or a boss detector's boss alarm tells the time until it appears, it shows here with its timer. The tracker knows the time until the next appearance once the boss alarm tells it, or once it has read the next “appeared” after a “defeated”: it then counts with the shortest time it saw between the two.
+fr: Le tracker lit le chat de tous les clients. Quand le jeu annonce un MVP (apparu ou vaincu), ou que l'alarme de boss d'un détecteur donne le temps avant son apparition, il s'affiche ici avec son timer. Le tracker connaît le temps avant la prochaine apparition dès que l'alarme de boss le donne, ou dès qu'il a lu le « apparu » suivant après un « vaincu » : il compte alors avec le temps le plus court vu entre les deux.
+es: El tracker lee el chat de todos los clientes. Cuando el juego anuncia un MVP (apareció o derrotado), o la alarma de jefe de un detector dice el tiempo hasta que aparece, se muestra aquí con su temporizador. El tracker conoce el tiempo hasta la próxima aparición en cuanto la alarma de jefe lo dice, o en cuanto ha leído el siguiente «apareció» después de un «derrotado»: entonces cuenta con el tiempo más corto que vio entre los dos.
+
+de: Nachricht per Telegram oder WhatsApp, und eine Erinnerung 5 Minuten vorher
+en: Message via Telegram or WhatsApp, and a reminder 5 minutes before
+fr: Message par Telegram ou WhatsApp, et un rappel 5 minutes avant
+es: Mensaje por Telegram o WhatsApp, y un recordatorio 5 minutos antes
+
+de: Timer
+en: Timers
+fr: Timers
+es: Temporizadores
+
+de: Noch keine Ansage zu einem MVP gelesen. Sobald das Spiel eins ansagt, steht es hier.
+en: No announcement of an MVP read yet. As soon as the game announces one, it shows here.
+fr: Aucune annonce de MVP lue pour l'instant. Dès que le jeu en annonce un, il s'affiche ici.
+es: Todavía no se ha leído ningún anuncio de un MVP. En cuanto el juego anuncie uno, aparecerá aquí.
+
+de: Zuletzt gelesen
+en: Read lately
+fr: Lu récemment
+es: Leído hace poco
+
+de: Seit dem Start des Trackers noch keine Zeile, die ein MVP nennt. Alle Zeilen stehen auch in mvp-ansagen.csv im Datenordner.
+en: No line naming an MVP since the tracker started. Every line is also in mvp-ansagen.csv in the data folder.
+fr: Aucune ligne citant un MVP depuis le démarrage du tracker. Toutes les lignes sont aussi dans mvp-ansagen.csv dans le dossier de données.
+es: Ninguna línea que nombre un MVP desde que arrancó el tracker. Todas las líneas están también en mvp-ansagen.csv en la carpeta de datos.
+
+de: erscheint um {} (in {}, {})
+en: appears at {} (in {}, {})
+fr: apparaît à {} (dans {}, {})
+es: aparece a las {} (en {}, {})
+
+de: sollte seit {} da sein ({}, {})
+en: should be there since {} ({}, {})
+fr: devrait être là depuis {} ({}, {})
+es: debería estar desde las {} ({}, {})
+
+de: besiegt um {} (vor {}), wann es wieder erscheint, ist noch nicht bekannt
+en: defeated at {} ({} ago), when it appears again is not known yet
+fr: vaincu à {} (il y a {}), on ne sait pas encore quand il réapparaît
+es: derrotado a las {} (hace {}), aún no se sabe cuándo vuelve a aparecer
+
+de: erschienen um {} (vor {})
+en: appeared at {} ({} ago)
+fr: apparu à {} (il y a {})
+es: apareció a las {} (hace {})
+
+de: Zeit von „besiegt“ bis „erschienen“ bisher: {}
+en: Time from “defeated” to “appeared” so far: {}
+fr: Temps de « vaincu » à « apparu » jusqu'ici : {}
+es: Tiempo de «derrotado» a «apareció» hasta ahora: {}
+
+de: MVPs des Spiels: {}
+en: MVPs of the game: {}
+fr: MVP du jeu : {}
+es: MVP del juego: {}
+
+de: MVP-Ansagen und Timer
+en: MVP announcements and timers
+fr: Annonces et timers MVP
+es: Anuncios y temporizadores MVP
+
+de: Wenn das Spiel ein MVP ansagt (erschienen oder besiegt) und wenn der Boss-Alarm des Spiels sagt, wann es erscheint, für alle Chars. Fünf Minuten bevor ein MVP fällig ist, kommt eine Erinnerung. Die Timer stehen im MVP-Tab oben (die Krone).
+en: When the game announces an MVP (appeared or defeated) and when the game's boss alarm says when it appears, for all chars. Five minutes before an MVP is due, a reminder comes. The timers are on the MVP tab at the top (the crown).
+fr: Quand le jeu annonce un MVP (apparu ou vaincu) et quand l'alarme de boss du jeu dit quand il apparaît, pour tous les persos. Cinq minutes avant qu'un MVP soit attendu, un rappel arrive. Les timers sont dans l'onglet MVP en haut (la couronne).
+es: Cuando el juego anuncia un MVP (apareció o derrotado) y cuando la alarma de jefe del juego dice cuándo aparece, para todos los pjs. Cinco minutos antes de que toque un MVP llega un recordatorio. Los temporizadores están en la pestaña MVP de arriba (la corona).

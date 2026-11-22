@@ -156,6 +156,8 @@ struct Read {
     hits: Vec<Hit>,
     /// Players its new lines say the character knocked down (see `hits::parse_slain`).
     slain: Vec<String>,
+    /// Its new lines that name an MVP (see `mvp::read`), with what they say.
+    mvp: Vec<(String, crate::mvp::Sighting)>,
 }
 
 pub struct ChatWin {
@@ -347,6 +349,9 @@ pub struct ChatTick {
     pub hits: Vec<Hit>,
     /// Players the character knocked down, from the new lines of any window (each once).
     pub slain: Vec<String>,
+    /// New lines of any window that name an MVP (an announcement of the server, the game's boss
+    /// alarm), each once, with what they say (see `mvp::read`).
+    pub mvp: Vec<(String, crate::mvp::Sighting)>,
     /// Some window went through the OCR.
     pub read: bool,
 }
@@ -649,6 +654,7 @@ impl ChatWins {
         }
         let hits: Vec<Hit> = out.fresh.iter().filter_map(|l| parse_hit(l)).collect();
         let slain: Vec<String> = out.fresh.iter().filter_map(|l| parse_slain(l)).collect();
+        let mvp: Vec<(String, crate::mvp::Sighting)> = out.fresh.iter().filter_map(|l| crate::mvp::read(l).map(|s| (l.clone(), s))).collect();
         if !hits.is_empty() {
             w.hits_seen = Some(now);
             w.hit_lines.extend(std::iter::repeat_n(now, hits.len()));
@@ -684,7 +690,7 @@ impl ChatWins {
                 v.pop_front();
             }
         }
-        w.read = Some(Read { raw, out, kinds, kills, hits, slain });
+        w.read = Some(Read { raw, out, kinds, kills, hits, slain, mvp });
     }
 
     /// Chooses the windows EXP and pickups count from and hands out what they brought this tick.
@@ -701,7 +707,13 @@ impl ChatWins {
         let mut kills = 0;
         let mut tick = ChatTick::default();
         for w in &mut self.wins {
-            let Some(Read { raw, mut out, kinds, kills: k, hits, slain }) = w.read.take() else { continue };
+            let Some(Read { raw, mut out, kinds, kills: k, hits, slain, mvp }) = w.read.take() else { continue };
+            // The chat and the battle log may both show an announcement: each once.
+            for (line, s) in mvp {
+                if !tick.mvp.iter().any(|(l, _)| crate::lootmap::key(l) == crate::lootmap::key(&line)) {
+                    tick.mvp.push((line, s));
+                }
+            }
             // A kill may show in more than one window (battle log and chat): each player once.
             for v in slain {
                 if !tick.slain.iter().any(|t| crate::lootmap::key(t) == crate::lootmap::key(&v)) {

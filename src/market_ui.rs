@@ -944,6 +944,7 @@ impl App {
                 self.notify = None;
                 self.show_clips = false;
                 self.show_woe = false;
+                self.show_mvp = false;
             }
         }
         // The watch looks every two minutes; the colour follows without other reasons to paint.
@@ -3848,6 +3849,7 @@ mod tests {
             show_clips: false,
             clips: Default::default(),
             show_woe: false,
+            show_mvp: false,
             woe: Default::default(),
         };
         let farmer = CharView {

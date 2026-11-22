@@ -41,6 +41,7 @@ pub mod lootlog;
 pub mod lootmap;
 pub mod minimap;
 pub mod market;
+pub mod mvp;
 pub mod market_net;
 pub mod market_ocr;
 pub mod marketcheck;

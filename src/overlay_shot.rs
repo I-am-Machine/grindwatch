@@ -279,6 +279,7 @@ mod tests {
             show_clips: false,
             clips: Default::default(),
             show_woe: false,
+            show_mvp: false,
             woe: Default::default(),
         }
     }

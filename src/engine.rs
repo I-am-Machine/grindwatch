@@ -4927,6 +4927,7 @@ impl Engine {
         let mut next_enum = 0.0;
         let mut next_dump = 5.0;
         let mut next_report = 0.0;
+        let mut next_mvp = 0.0;
         let mut next_weight_save = 60.0;
         let mut next_ocr_try = 30.0;
         let mut perf_report = perf::Reporter::new();
@@ -5030,6 +5031,10 @@ impl Engine {
             for id in ids {
                 grindwatch::stall::step("Client lesen");
                 self.update_client(id, now);
+            }
+            if now >= next_mvp {
+                next_mvp = now + 10.0;
+                self.mvp_reminders(now);
             }
             grindwatch::stall::step("Fensternamen und wartende Marktzeilen");
             self.save_window_names(now);
@@ -8081,6 +8086,26 @@ impl Engine {
                 grindwatch::deathclip::woe_lines(&name, c.map.as_deref(), id, unix, &hits, &slain);
             }
         }
+        // MVP announcements and the game's boss alarm in this client's chat (see `mvp`): the
+        // timers of the MVP tab, and a message when switched on. All clients show an
+        // announcement; the book takes it once.
+        let mvp_lines = std::mem::take(&mut chat.mvp);
+        if !mvp_lines.is_empty() {
+            let who = self.clients.get(&id).and_then(|c| c.name.clone()).unwrap_or_default();
+            let unix = self.wall(now).timestamp();
+            for (line, s) in mvp_lines {
+                let change = grindwatch::mvp::book().heard(&who, &line, &s, unix);
+                if let Some(c) = change {
+                    use grindwatch::mvp::Kind;
+                    let (what, due) = match c.kind {
+                        Kind::Spawned => ("spawn", Some(unix / 600)),
+                        Kind::Killed => ("kill", Some(unix / 600)),
+                        Kind::DueIn(_) => ("due", c.due),
+                    };
+                    self.mvp_note(grindwatch::mvp::note_key(&c.mvp, what, due), grindwatch::mvp::message(&c, unix));
+                }
+            }
+        }
         // Alone on its map (among the clients here), a character shares EXP with nobody.
         let solo = self.clients.get(&id).and_then(|c| c.map.clone()).map_or(false, |m| {
             !self.clients.iter().any(|(o, oc)| *o != id && !oc.out_of_game() && oc.map.as_ref().map_or(false, |om| same_map(om, &m)))
@@ -9509,6 +9534,24 @@ impl Engine {
             self.events.push(NotifyEvent { char: "Alle Chars".into(), what: What::Plan(text), map: None, at: now, cause: None, since: None });
         } else if stage > 0 {
             self.plan_reminded = Some((deadline, stage));
+        }
+    }
+
+    /// A message about MVPs, for all characters (see `mvp`), when switched on in the Telegram
+    /// and WhatsApp settings (off by default).
+    fn mvp_note(&self, key: String, text: String) {
+        use grindwatch::notify::{Category, Note};
+        if let Some(n) = self.notifier.as_ref().filter(|n| n.state().cfg.wants(Category::Mvp)) {
+            n.send(Cmd::Note(Note { char: "Alle Chars".into(), category: Category::Mvp, key, text }));
+        }
+    }
+
+    /// The reminders of MVPs due within five minutes (see `mvp::Timers::reminders`).
+    fn mvp_reminders(&mut self, now: f64) {
+        let unix = self.wall(now).timestamp();
+        let due = grindwatch::mvp::book().reminders(unix);
+        for (mvp, at, exact) in due {
+            self.mvp_note(grindwatch::mvp::note_key(&mvp, "soon", Some(at)), grindwatch::mvp::reminder(&mvp, at, exact, unix));
         }
     }
 
