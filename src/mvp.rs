@@ -58,6 +58,20 @@ const RESPAWN_MAX: i64 = 24 * 3600;
 /// The reminder comes this many seconds before an MVP is due.
 pub const REMIND_BEFORE: i64 = 5 * 60;
 
+/// The switch of the MVP timer (`AppConfig::mvp_timer`, on unless turned off): off, the tracker
+/// reads no announcements.
+static ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Sets the switch of the MVP timer, at the start and when it is clicked.
+pub fn set_enabled(on: bool) {
+    ON.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether the MVP timer reads announcements.
+pub fn enabled() -> bool {
+    ON.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// What a line says about an MVP.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {

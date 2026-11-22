@@ -1,9 +1,10 @@
-//! The MVP page: the crown among the buttons at the top (see `grindwatch::mvp`). What the game
+//! The MVP page: the MVP sign among the buttons at the top (see `grindwatch::mvp`). What the game
 //! said about each MVP (appeared, defeated, the boss alarm's time) and when it appears next as
-//! far as that is known, the switch for the messages, and the lines read lately.
+//! far as that is known, the switches (the timer itself, the messages, the reminders) and the
+//! lines read lately.
 
 use super::{reg, semi, App, CARD_EDGE, GOOD, MUTED, SURFACE, TEXT, WARN};
-use eframe::egui::{self, Color32, Pos2, RichText, Sense, Stroke, Vec2};
+use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use grindwatch::mvp::{self, Timer};
 use grindwatch::notify::duration_words;
 use grindwatch::telegram::Cmd;
@@ -13,24 +14,26 @@ use std::time::Duration;
 /// The gold of the crown.
 const GOLD: Color32 = Color32::from_rgb(255, 199, 64);
 
-/// The MVP crown (our own drawing), about 20 × 16 around `c` at `k` = 1: a golden band with three
-/// points, a jewel on each and a red one in the band. `bright`: hovered or open.
-pub(super) fn paint_crown(p: &egui::Painter, c: Pos2, k: f32, bright: bool) {
+/// The MVP sign (our own drawing), about 22 × 20 around `c` at `k` = 1: a small golden crown over
+/// a red plate with a golden rim that says "MVP" (the user, 22.11.2026: "ein MVP-Symbol, wo auch
+/// MVP drin steht"). `bright`: hovered or open.
+pub(super) fn paint_mvp(p: &egui::Painter, c: Pos2, k: f32, bright: bool) {
     let v = |x: f32, y: f32| c + Vec2::new(x * k, y * k);
     let lift = |col: Color32| if bright { col.gamma_multiply(1.12) } else { col };
-    let (light, gold, dark) = (lift(Color32::from_rgb(255, 232, 140)), lift(GOLD), lift(Color32::from_rgb(196, 128, 22)));
-    // The three points over the band: the middle one highest, the dips between them.
-    p.add(egui::Shape::convex_polygon(vec![v(-9.5, 4.0), v(-9.5, -6.0), v(-5.0, -0.5)], gold, Stroke::NONE));
-    p.add(egui::Shape::convex_polygon(vec![v(-5.6, 4.0), v(0.0, -8.5), v(5.6, 4.0)], light, Stroke::NONE));
-    p.add(egui::Shape::convex_polygon(vec![v(5.0, -0.5), v(9.5, -6.0), v(9.5, 4.0)], gold, Stroke::NONE));
-    // The band, darker at its foot.
-    p.add(egui::Shape::convex_polygon(vec![v(-9.5, 3.0), v(9.5, 3.0), v(9.5, 7.5), v(-9.5, 7.5)], gold, Stroke::NONE));
-    p.line_segment([v(-9.5, 7.5), v(9.5, 7.5)], Stroke::new(1.2 * k, dark));
-    // A jewel on each point and a red one in the band.
-    for (x, y) in [(-9.5, -6.0), (0.0, -8.5), (9.5, -6.0)] {
-        p.circle_filled(v(x, y), 1.5 * k, Color32::WHITE);
-    }
-    p.circle_filled(v(0.0, 5.2), 1.7 * k, Color32::from_rgb(214, 48, 64));
+    let (light, gold) = (lift(Color32::from_rgb(255, 232, 140)), lift(GOLD));
+    let red = lift(Color32::from_rgb(178, 30, 46));
+    // The crown: three points over its band, the middle one highest, a jewel on it.
+    p.add(egui::Shape::convex_polygon(vec![v(-7.0, -2.6), v(-7.0, -8.2), v(-3.4, -4.6)], gold, Stroke::NONE));
+    p.add(egui::Shape::convex_polygon(vec![v(-4.2, -2.6), v(0.0, -10.8), v(4.2, -2.6)], light, Stroke::NONE));
+    p.add(egui::Shape::convex_polygon(vec![v(3.4, -4.6), v(7.0, -8.2), v(7.0, -2.6)], gold, Stroke::NONE));
+    p.rect_filled(Rect::from_min_max(v(-7.0, -3.8), v(7.0, -1.8)), CornerRadius::ZERO, gold);
+    p.circle_filled(v(0.0, -10.4), 1.1 * k, Color32::WHITE);
+    // The plate with the word.
+    let plate = Rect::from_min_max(v(-11.5, -1.4), v(11.5, 9.8));
+    let round = CornerRadius::same((2.5 * k).round() as u8);
+    p.rect_filled(plate, round, red);
+    p.rect_stroke(plate, round, Stroke::new(1.0 * k, gold), StrokeKind::Inside);
+    p.text(v(0.0, 4.3), Align2::CENTER_CENTER, "MVP", semi(9.0 * k), lift(Color32::from_rgb(255, 238, 170)));
 }
 
 /// A card as the other pages have them.
@@ -66,13 +69,13 @@ fn timer_line(t: &Timer, now: i64) -> (String, Color32) {
 }
 
 impl App {
-    /// The crown among the buttons at the top: opens the MVP page. Its dot: an MVP is due within
-    /// five minutes.
+    /// The MVP sign among the buttons at the top: opens the MVP page. Its dot: an MVP is due
+    /// within five minutes (the timer on).
     pub(super) fn mvp_button(ui: &mut egui::Ui, active: bool) -> egui::Response {
         let now = chrono::Local::now().timestamp();
-        let soon = mvp::book().timers.mvps.values().any(|t| t.due.is_some_and(|d| d >= now && d - now <= mvp::REMIND_BEFORE));
+        let soon = mvp::enabled() && mvp::book().timers.mvps.values().any(|t| t.due.is_some_and(|d| d >= now && d - now <= mvp::REMIND_BEFORE));
         let tip = tr!("MVP-Timer: was das Spiel über MVPs ansagt und wann sie wieder erscheinen");
-        Self::page_button(ui, active, soon, false, tip, |p, c, lit, _| paint_crown(p, c + Vec2::new(0.0, 0.5), 0.9, lit))
+        Self::page_button(ui, active, soon, false, tip, |p, c, lit, _| paint_mvp(p, c + Vec2::new(0.0, 0.5), 1.08, lit))
     }
 
     /// The MVP page.
@@ -83,7 +86,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 let (r, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
-                paint_crown(ui.painter(), r.center(), 0.95, false);
+                paint_mvp(ui.painter(), r.center(), 0.95, false);
                 ui.label(RichText::new(tr!("MVP-Timer")).font(semi(14.5)).color(TEXT));
             });
             ui.add_space(8.0);
@@ -94,10 +97,33 @@ impl App {
                 MUTED,
             );
             ui.add_space(6.0);
-            let on = self.notifier.state().cfg.mvp_msg;
-            if Self::switch_row(ui, on, tr!("Nachricht per Telegram oder WhatsApp, und eine Erinnerung 5 Minuten vorher")) {
-                self.notifier.state().cfg.mvp_msg = !on;
+            // The timer itself, the messages and the reminders: a switch each.
+            let on = mvp::enabled();
+            if Self::switch_row(ui, on, tr!("MVP-Timer: Ansagen und Boss-Alarm im Chat lesen")) {
+                mvp::set_enabled(!on);
+                let _ = grindwatch::config::save_mvp_timer(&grindwatch::config::config_path(), !on);
+            }
+            ui.add_space(4.0);
+            let (msg, remind, channel) = {
+                let s = self.notifier.state();
+                (s.cfg.mvp_msg, s.cfg.mvp_remind, s.cfg.any_channel())
+            };
+            if Self::switch_row(ui, msg, tr!("Nachricht per Telegram oder WhatsApp bei jeder Ansage")) {
+                self.notifier.state().cfg.mvp_msg = !msg;
                 self.notifier.send(Cmd::Save);
+            }
+            ui.add_space(4.0);
+            if Self::switch_row(ui, remind, tr!("Erinnerung per Telegram oder WhatsApp 5 Minuten bevor ein MVP erscheint")) {
+                self.notifier.state().cfg.mvp_remind = !remind;
+                self.notifier.send(Cmd::Save);
+            }
+            if (msg || remind) && !channel {
+                ui.add_space(4.0);
+                note(ui, tr!("Telegram oder WhatsApp ist noch nicht eingerichtet: oben beim Papierflieger oder der grünen Sprechblase."), 12.0, WARN);
+            }
+            if !on {
+                ui.add_space(4.0);
+                note(ui, tr!("Der MVP-Timer ist aus: der Tracker liest keine Ansagen, die Timer bleiben stehen, wie sie waren."), 12.0, WARN);
             }
         });
         ui.add_space(10.0);
@@ -138,5 +164,39 @@ impl App {
         drop(book);
         // The countdowns move.
         ui.ctx().request_repaint_after(Duration::from_secs(1));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The MVP sign (the user, 22.11.2026: "ein MVP-Symbol, wo auch MVP drin steht"), drawn large
+    /// and as big as at the top (`GRINDWATCH_UI_SHOT=<file.png>` gives `<file>.mvp.png`): a red plate
+    /// with light letters in it under a golden crown.
+    #[test]
+    fn the_mvp_sign_says_mvp() {
+        let img = super::super::market_ui::draw_offscreen(200.0, 3, |ui| {
+            ui.horizontal(|ui| {
+                let (big, _) = ui.allocate_exact_size(Vec2::new(120.0, 110.0), Sense::hover());
+                paint_mvp(ui.painter(), big.center(), 4.5, false);
+                let (top, _) = ui.allocate_exact_size(Vec2::new(28.0, 28.0), Sense::hover());
+                paint_mvp(ui.painter(), top.center() + Vec2::new(0.0, 0.5), 1.08, false);
+            });
+        });
+        if let Some(path) = std::env::var_os("GRINDWATCH_UI_SHOT") {
+            grindwatch::imageops::save_png_rgba(&std::path::PathBuf::from(path).with_extension("mvp.png"), &img).unwrap();
+        }
+        let px = |x: u32, y: u32| {
+            let i = ((y * img.w + x) * 4) as usize;
+            [img.data[i], img.data[i + 1], img.data[i + 2]]
+        };
+        let count = |f: &dyn Fn([u8; 3]) -> bool| (0..img.h.min(120)).flat_map(|y| (0..120.min(img.w)).map(move |x| (x, y))).filter(|&(x, y)| f(px(x, y))).count();
+        let red = count(&|p| p[0] > 150 && p[1] < 60 && p[2] < 80);
+        let gold = count(&|p| p[0] > 220 && p[1] > 170 && p[2] < 120);
+        let letters = count(&|p| p[0] > 230 && p[1] > 210 && p[2] > 140);
+        assert!(red > 2000, "the plate: {red} red pixels");
+        assert!(gold > 300, "the crown and the rim: {gold} gold pixels");
+        assert!(letters > 150, "the letters: {letters} light pixels");
     }
 }

@@ -8090,7 +8090,7 @@ impl Engine {
         // timers of the MVP tab, and a message when switched on. All clients show an
         // announcement; the book takes it once.
         let mvp_lines = std::mem::take(&mut chat.mvp);
-        if !mvp_lines.is_empty() {
+        if !mvp_lines.is_empty() && grindwatch::mvp::enabled() {
             let who = self.clients.get(&id).and_then(|c| c.name.clone()).unwrap_or_default();
             let unix = self.wall(now).timestamp();
             for (line, s) in mvp_lines {
@@ -8102,7 +8102,7 @@ impl Engine {
                         Kind::Killed => ("kill", Some(unix / 600)),
                         Kind::DueIn(_) => ("due", c.due),
                     };
-                    self.mvp_note(grindwatch::mvp::note_key(&c.mvp, what, due), grindwatch::mvp::message(&c, unix));
+                    self.mvp_note(grindwatch::mvp::note_key(&c.mvp, what, due), grindwatch::mvp::message(&c, unix), false);
                 }
             }
         }
@@ -9537,21 +9537,27 @@ impl Engine {
         }
     }
 
-    /// A message about MVPs, for all characters (see `mvp`), when switched on in the Telegram
-    /// and WhatsApp settings (off by default).
-    fn mvp_note(&self, key: String, text: String) {
+    /// A message about MVPs, for all characters (see `mvp`): an announcement with the switch for
+    /// them on, a reminder (`remind`) with its own (both off by default).
+    fn mvp_note(&self, key: String, text: String, remind: bool) {
         use grindwatch::notify::{Category, Note};
-        if let Some(n) = self.notifier.as_ref().filter(|n| n.state().cfg.wants(Category::Mvp)) {
+        if let Some(n) = self.notifier.as_ref().filter(|n| {
+            let s = n.state();
+            if remind { s.cfg.mvp_remind } else { s.cfg.mvp_msg }
+        }) {
             n.send(Cmd::Note(Note { char: "Alle Chars".into(), category: Category::Mvp, key, text }));
         }
     }
 
     /// The reminders of MVPs due within five minutes (see `mvp::Timers::reminders`).
     fn mvp_reminders(&mut self, now: f64) {
+        if !grindwatch::mvp::enabled() {
+            return;
+        }
         let unix = self.wall(now).timestamp();
         let due = grindwatch::mvp::book().reminders(unix);
         for (mvp, at, exact) in due {
-            self.mvp_note(grindwatch::mvp::note_key(&mvp, "soon", Some(at)), grindwatch::mvp::reminder(&mvp, at, exact, unix));
+            self.mvp_note(grindwatch::mvp::note_key(&mvp, "soon", Some(at)), grindwatch::mvp::reminder(&mvp, at, exact, unix), true);
         }
     }
 

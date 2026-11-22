@@ -119,6 +119,9 @@ pub struct AppConfig {
     pub woe_clips: bool,
     /// Seconds before the kill a WoE clip holds.
     pub woe_clip_secs: u32,
+    /// MVP-Timer: the tracker reads the MVP announcements and the game's boss alarm in the chat
+    /// (see `mvp`). On unless the player turns it off (the MVP sign at the top).
+    pub mvp_timer: bool,
     /// Characters whose EXP/h comes from the steps of the Base bar (or of the share in the small
     /// character window) instead of their battle log: a click on their EXP/h (see
     /// `barsteps::by_bar`). For hunts that kill many monsters at once.
@@ -302,9 +305,11 @@ pub struct TelegramConfig {
     pub pots_msg: bool,
     /// A message when a hunting character's inventory stays closed or off the potion tab.
     pub inv_msg: bool,
-    /// A message when the game announces an MVP and shortly before one is due (`mvp`). Off
-    /// unless switched on: not every player hunts MVPs.
+    /// A message when the game announces an MVP (`mvp`). Off unless switched on: not every
+    /// player hunts MVPs.
     pub mvp_msg: bool,
+    /// A reminder five minutes before an MVP is due (`mvp`). Off unless switched on.
+    pub mvp_remind: bool,
     /// The taskbar button blinks at a warning until the window is brought up.
     pub flash_taskbar: bool,
     /// Characters without messages; every other character gets them, new ones too.
@@ -347,6 +352,7 @@ impl Default for TelegramConfig {
             pots_msg: true,
             inv_msg: true,
             mvp_msg: false,
+            mvp_remind: false,
             flash_taskbar: true,
             sp_pot_items: std::collections::BTreeMap::new(),
             sp_pot_removed: std::collections::BTreeMap::new(),
@@ -597,7 +603,8 @@ impl TelegramConfig {
             Plan => self.plan_msg,
             Pots => self.pots_msg,
             Inventory => self.inv_msg,
-            Mvp => self.mvp_msg,
+            // Announcements and reminders have a switch each (the engine asks the right one).
+            Mvp => self.mvp_msg || self.mvp_remind,
         }
     }
 
@@ -903,6 +910,7 @@ impl Default for AppConfig {
             death_clip_secs: crate::deathclip::DEATH_SECS_DEFAULT,
             woe_clips: false,
             woe_clip_secs: crate::deathclip::WOE_SECS_DEFAULT,
+            mvp_timer: true,
             exp_from_bar: Vec::new(),
         }
     }
@@ -1019,6 +1027,15 @@ pub fn save_woe_clips(path: &Path, on: bool) -> Result<(), String> {
     let _guard = PART_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut cfg = AppConfig::load(path);
     cfg.woe_clips = on;
+    cfg.save(path)
+}
+
+/// Writes the switch of the MVP timer (`AppConfig::mvp_timer`) into `config.json` and leaves
+/// everything else in it as it is.
+pub fn save_mvp_timer(path: &Path, on: bool) -> Result<(), String> {
+    let _guard = PART_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cfg = AppConfig::load(path);
+    cfg.mvp_timer = on;
     cfg.save(path)
 }
 
