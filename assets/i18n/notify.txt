@@ -850,3 +850,35 @@ de: der Verkaufsstand war offen
 en: the vending shop was open
 fr: la boutique était ouverte
 es: la tienda estaba abierta
+
+# MVP-Nachrichten (src/mvp.rs)
+
+de: MVP {} ist erschienen.
+en: MVP {} has appeared.
+fr: Le MVP {} est apparu.
+es: El MVP {} ha aparecido.
+
+de: MVP {} wurde besiegt. Erscheint wieder ab etwa {} (gelernt aus den letzten Ansagen).
+en: MVP {} was defeated. Appears again from about {} (learned from the last announcements).
+fr: Le MVP {} a été vaincu. Réapparaît à partir de {} environ (appris des dernières annonces).
+es: El MVP {} ha sido derrotado. Vuelve a aparecer desde aproximadamente las {} (aprendido de los últimos anuncios).
+
+de: MVP {} wurde besiegt. Wann es wieder erscheint, lernt Grindwatch, sobald es das nächste Mal angesagt wird.
+en: MVP {} was defeated. Grindwatch learns when it appears again as soon as it is announced the next time.
+fr: Le MVP {} a été vaincu. Grindwatch apprendra quand il réapparaît dès sa prochaine annonce.
+es: El MVP {} ha sido derrotado. Grindwatch aprenderá cuándo vuelve a aparecer en cuanto se anuncie la próxima vez.
+
+de: MVP {} erscheint um {} (in {}, laut Boss-Alarm des Spiels).
+en: MVP {} appears at {} (in {}, as the game's boss alarm says).
+fr: Le MVP {} apparaît à {} (dans {}, selon l'alarme de boss du jeu).
+es: El MVP {} aparece a las {} (en {}, según la alarma de jefe del juego).
+
+de: MVP {} erscheint in {} (um {}).
+en: MVP {} appears in {} (at {}).
+fr: Le MVP {} apparaît dans {} (à {}).
+es: El MVP {} aparece en {} (a las {}).
+
+de: MVP {} kann in {} wieder erscheinen (um {}, gelernt aus den letzten Ansagen).
+en: MVP {} can appear again in {} (at {}, learned from the last announcements).
+fr: Le MVP {} peut réapparaître dans {} (à {}, appris des dernières annonces).
+es: El MVP {} puede volver a aparecer en {} (a las {}, aprendido de los últimos anuncios).

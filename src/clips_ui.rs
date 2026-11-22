@@ -306,7 +306,7 @@ impl ClipsUi {
 impl App {
     /// A 28 × 28 button at the top with its picture painted by `paint` (centre, background) and a
     /// dot: on (green), or its last clip failed (red).
-    fn page_button(ui: &mut egui::Ui, active: bool, on: bool, failed: bool, tip: &str, paint: impl FnOnce(&egui::Painter, Pos2, bool, Color32)) -> egui::Response {
+    pub(super) fn page_button(ui: &mut egui::Ui, active: bool, on: bool, failed: bool, tip: &str, paint: impl FnOnce(&egui::Painter, Pos2, bool, Color32)) -> egui::Response {
         let (r, resp) = ui.allocate_exact_size(Vec2::new(28.0, 28.0), Sense::click());
         let p = ui.painter();
         let lit = active || resp.hovered();
@@ -390,7 +390,7 @@ impl App {
     }
 
     /// The switch and its label in one row; true when it was clicked.
-    fn switch_row(ui: &mut egui::Ui, on: bool, label: &str) -> bool {
+    pub(super) fn switch_row(ui: &mut egui::Ui, on: bool, label: &str) -> bool {
         ui.horizontal(|ui| {
             let a = Self::clips_switch(ui, on);
             let b = ui.add(egui::Label::new(RichText::new(label).font(semi(13.0)).color(TEXT)).wrap().sense(Sense::click()));

@@ -69,7 +69,7 @@ fn shown_name(name: &str) -> &str {
 }
 
 /// Width the buttons and the character list on the right of the header take, with some space.
-const HEADER_RIGHT: f32 = 616.0;
+const HEADER_RIGHT: f32 = 644.0;
 const REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.otf");
 const SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.otf");
 const ICON: &[u8] = include_bytes!("../assets/icon_128.png");
@@ -1457,6 +1457,9 @@ mod lang_ui;
 // The death clips: the skull among the buttons at the top.
 #[path = "clips_ui.rs"]
 mod clips_ui;
+// The MVP timers: the crown among the buttons at the top.
+#[path = "mvp_ui.rs"]
+mod mvp_ui;
 
 /// A notifications page: Telegram (paper plane at the top) or WhatsApp (green bubble next to it).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1525,6 +1528,8 @@ pub struct App {
     clips: clips_ui::ClipsUi,
     /// The page of the WoE clips is open (Emperium at the top), and its state.
     show_woe: bool,
+    /// The MVP page is open (the crown at the top).
+    show_mvp: bool,
     woe: clips_ui::ClipsUi,
 }
 
@@ -1656,6 +1661,7 @@ impl App {
             show_clips: false,
             clips: Default::default(),
             show_woe: false,
+            show_mvp: false,
             woe: Default::default(),
         }
     }
@@ -2755,6 +2761,11 @@ impl App {
                     tr!("Wenn die SP- oder Heal-Pots eines Chars im Pots-Modus, seine Converter oder seine Pfeile auf der Skillleiste nur noch etwa eine Stunde reichen, und wenn sie alle sind. Auch für Chars, die unten sonst ausgeschaltet sind."),
                 ),
                 (
+                    &mut cfg.mvp_msg,
+                    tr!("MVP-Ansagen und Timer"),
+                    tr!("Wenn das Spiel ein MVP ansagt (erschienen oder besiegt) und wenn der Boss-Alarm des Spiels sagt, wann es erscheint, für alle Chars. Fünf Minuten bevor ein MVP fällig ist, kommt eine Erinnerung. Die Timer stehen im MVP-Tab oben (die Krone)."),
+                ),
+                (
                     &mut cfg.inv_msg,
                     tr!("Inventar zu"),
                     tr!("Wenn das Inventar eines farmenden Chars 10 Minuten zu ist: dann kann das Gewicht nicht gelesen werden. Im Pots-Modus oder mit Convertern auch, wenn es nicht im Tab mit den Tränken steht: dann werden sie nicht gezählt."),
@@ -2888,6 +2899,7 @@ impl App {
                 s.cfg.card = cfg.card;
                 s.cfg.pots_msg = cfg.pots_msg;
                 s.cfg.inv_msg = cfg.inv_msg;
+                s.cfg.mvp_msg = cfg.mvp_msg;
                 s.cfg.muted = cfg.muted.clone();
             }
             self.notifier.send(Cmd::Save);
@@ -4306,6 +4318,7 @@ impl eframe::App for App {
             self.show_market = false;
             self.show_clips = false;
             self.show_woe = false;
+            self.show_mvp = false;
         }
         // Hidden behind the tray icon (closed with "×"), the page is not laid out: Windows never
         // tells a hidden window that it is unseen, so eframe went on laying out and painting the
@@ -4379,6 +4392,7 @@ impl eframe::App for App {
                         self.show_market = false;
                         self.show_clips = false;
                         self.show_woe = false;
+                        self.show_mvp = false;
                     }
                     self.selected = sel;
                     ui.add_space(4.0);
@@ -4394,6 +4408,7 @@ impl eframe::App for App {
                         self.show_market = false;
                         self.show_clips = false;
                         self.show_woe = false;
+                        self.show_mvp = false;
                     }
                     if Self::market_button(ui, self.show_market).on_hover_text(tr!("Markt: Preise aus Verkaufsständen und Kauf-Shops")).clicked() {
                         self.show_market = !self.show_market;
@@ -4401,16 +4416,27 @@ impl eframe::App for App {
                         self.notify = None;
                         self.show_clips = false;
                         self.show_woe = false;
+                        self.show_mvp = false;
                     }
                     if Self::skull_button(ui, self.show_clips).clicked() {
                         self.show_clips = !self.show_clips;
                         self.show_woe = false;
+                        self.show_mvp = false;
                         self.show_prices = false;
                         self.notify = None;
                         self.show_market = false;
                     }
                     if Self::emperium_button(ui, self.show_woe).clicked() {
                         self.show_woe = !self.show_woe;
+                        self.show_mvp = false;
+                        self.show_clips = false;
+                        self.show_prices = false;
+                        self.notify = None;
+                        self.show_market = false;
+                    }
+                    if Self::mvp_button(ui, self.show_mvp).clicked() {
+                        self.show_mvp = !self.show_mvp;
+                        self.show_woe = false;
                         self.show_clips = false;
                         self.show_prices = false;
                         self.notify = None;
@@ -4433,6 +4459,7 @@ impl eframe::App for App {
                         self.show_market = false;
                         self.show_clips = false;
                         self.show_woe = false;
+                        self.show_mvp = false;
                     }
                     let (dot, tip) = match (wa_connected, wa_failed) {
                         (true, true) => (Some(BAD), tr!("WhatsApp: die letzte Nachricht kam nicht an, Details hier")),
@@ -4446,6 +4473,7 @@ impl eframe::App for App {
                         self.show_market = false;
                         self.show_clips = false;
                         self.show_woe = false;
+                        self.show_mvp = false;
                     }
                     self.overlay_button(ui);
                     // The storage plan and the update, in the same row as every other button.
@@ -4512,6 +4540,10 @@ impl eframe::App for App {
                 }
                 if self.show_clips {
                     self.clips_view(ui);
+                    return;
+                }
+                if self.show_mvp {
+                    self.mvp_view(ui);
                     return;
                 }
                 if self.show_woe {
