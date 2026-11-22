@@ -290,15 +290,28 @@ def display_names(table):
 # The short names
 
 TAGS = {"Costume": "C", "Event": "E", "GetPoring": "GP"}
-# Words written shorter than the general rule would (a few the game uses a lot).
+# Words written shorter than the general rule would: the ones the game uses most, each in a form
+# players know or read at once (the user, 22.11.2026: "so kürzen, dass man es versteht").
 WORDS = {
-    "potion": "Pot", "yggdrasil": "Ygg", "refinement": "Ref", "package": "Pack", "subjugation": "Subj",
+    "potion": "Pot", "yggdrasil": "Ygg", "refinement": "Ref", "package": "Pkg", "subjugation": "Subj",
     "enchantment": "Ench", "enchant": "Ench", "garment": "Garm", "weapon": "Wpn", "accessory": "Acc",
-    "guarantee": "Guar", "achievement": "Achv", "celebration": "Cele", "selection": "Sel",
+    "guarantee": "Guar", "achievement": "Achv", "celebration": "Celeb", "selection": "Sel",
     "advanced": "Adv", "premium": "Prem", "special": "Spec", "standard": "Std", "deluxe": "Dlx",
     "fragment": "Frag", "scroll": "Scrl", "costume": "Cos", "bound": "B", "middle": "Mid",
-    "lower": "Low", "upper": "Up", "level": "Lv",
+    "lower": "Low", "upper": "Up", "level": "Lv", "reward": "Rwd", "guild": "Gld", "device": "Dev",
+    "black": "Blak", "white": "Whte", "green": "Gren", "yellow": "Yelo", "brown": "Brwn",
+    "purple": "Purp", "golden": "Gold", "silver": "Silv", "essence": "Ess", "ticket": "Tkt",
+    "knight": "Knght",
+    "armor": "Armr", "battle": "Btl", "token": "Tok", "grade": "Gr", "event": "Evt", "first": "1st",
+    "second": "2nd", "third": "3rd", "resist": "Res", "blessing": "Bless", "drooping": "Droop",
+    "account": "Acct", "tolerance": "Tol", "footprint": "Foot", "coupon": "Cpn", "master": "Mstr",
+    "exchange": "Exch", "stone": "Ston", "arrow": "Arw", "shoulder": "Shlder", "elemental": "Elem",
+    "converter": "Conv", "experience": "Exp", "attack": "Atk", "defense": "Def", "magical": "Mag",
 }
+# The last word "Card" of a card ("Hydra Card" -> "HydraC", as players write "Hydra C"); "Day"
+# or "Days" after a number ("7 Days" -> "7D").
+CARD = ("card", "C")
+DAYS = ("day", "days")
 FILLERS = {"of", "the", "with", "and", "in", "a", "an", "for", "to", "on", "from"}
 TOKEN = re.compile(r"[^\W\d_](?:[^\W\d_]|['’])*|\d+(?:[.,]\d+)*[^\W_]*|\S")
 # How far each level shortens: (letters a long word keeps, drop fillers, words glued).
@@ -323,11 +336,18 @@ def short_word(w, keep):
 def short_body(text, level):
     keep, drop, _ = LEVELS[level]
     out = []
-    for t in TOKEN.findall(text):
+    tokens = TOKEN.findall(text)
+    last_word = max((i for i, t in enumerate(tokens) if t[0].isalpha()), default=-1)
+    for i, t in enumerate(tokens):
         if t[0].isalpha():
             if drop and t in FILLERS:
                 continue
-            out.append(("w", short_word(t, keep)))
+            if i == last_word and i > 0 and t.lower() == CARD[0]:
+                out.append(("w", CARD[1]))
+            elif t.lower() in DAYS and out and out[-1][0] == "n":
+                out.append(("w", "D"))
+            else:
+                out.append(("w", short_word(t, keep)))
         elif t[0].isdigit():
             out.append(("n", t))
         else:
