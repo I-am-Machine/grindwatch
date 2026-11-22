@@ -2792,10 +2792,6 @@ en: The tracker reads the chat of every client. When the game announces an MVP (
 fr: Le tracker lit le chat de tous les clients. Quand le jeu annonce un MVP (apparu ou vaincu), ou que l'alarme de boss d'un détecteur donne le temps avant son apparition, il s'affiche ici avec son timer. Le tracker connaît le temps avant la prochaine apparition dès que l'alarme de boss le donne, ou dès qu'il a lu le « apparu » suivant après un « vaincu » : il compte alors avec le temps le plus court vu entre les deux.
 es: El tracker lee el chat de todos los clientes. Cuando el juego anuncia un MVP (apareció o derrotado), o la alarma de jefe de un detector dice el tiempo hasta que aparece, se muestra aquí con su temporizador. El tracker conoce el tiempo hasta la próxima aparición en cuanto la alarma de jefe lo dice, o en cuanto ha leído el siguiente «apareció» después de un «derrotado»: entonces cuenta con el tiempo más corto que vio entre los dos.
 
-de: Nachricht per Telegram oder WhatsApp, und eine Erinnerung 5 Minuten vorher
-en: Message via Telegram or WhatsApp, and a reminder 5 minutes before
-fr: Message par Telegram ou WhatsApp, et un rappel 5 minutes avant
-es: Mensaje por Telegram o WhatsApp, y un recordatorio 5 minutos antes
 
 de: Timer
 en: Timers
@@ -2847,12 +2843,48 @@ en: MVPs of the game: {}
 fr: MVP du jeu : {}
 es: MVP del juego: {}
 
-de: MVP-Ansagen und Timer
-en: MVP announcements and timers
-fr: Annonces et timers MVP
-es: Anuncios y temporizadores MVP
 
-de: Wenn das Spiel ein MVP ansagt (erschienen oder besiegt) und wenn der Boss-Alarm des Spiels sagt, wann es erscheint, für alle Chars. Fünf Minuten bevor ein MVP fällig ist, kommt eine Erinnerung. Die Timer stehen im MVP-Tab oben (die Krone).
-en: When the game announces an MVP (appeared or defeated) and when the game's boss alarm says when it appears, for all chars. Five minutes before an MVP is due, a reminder comes. The timers are on the MVP tab at the top (the crown).
-fr: Quand le jeu annonce un MVP (apparu ou vaincu) et quand l'alarme de boss du jeu dit quand il apparaît, pour tous les persos. Cinq minutes avant qu'un MVP soit attendu, un rappel arrive. Les timers sont dans l'onglet MVP en haut (la couronne).
-es: Cuando el juego anuncia un MVP (apareció o derrotado) y cuando la alarma de jefe del juego dice cuándo aparece, para todos los pjs. Cinco minutos antes de que toque un MVP llega un recordatorio. Los temporizadores están en la pestaña MVP de arriba (la corona).
+de: MVP-Ansagen
+en: MVP announcements
+fr: Annonces MVP
+es: Anuncios MVP
+
+de: Wenn das Spiel ein MVP ansagt (erschienen oder besiegt) und wenn der Boss-Alarm des Spiels sagt, wann es erscheint, für alle Chars. Die Timer stehen auf der MVP-Seite (das MVP-Zeichen oben); dort lässt sich der MVP-Timer auch ganz ausschalten.
+en: When the game announces an MVP (appeared or defeated) and when the game's boss alarm says when it appears, for all chars. The timers are on the MVP page (the MVP sign at the top); the MVP timer can be switched off entirely there.
+fr: Quand le jeu annonce un MVP (apparu ou vaincu) et quand l'alarme de boss du jeu dit quand il apparaît, pour tous les persos. Les timers sont sur la page MVP (le signe MVP en haut) ; on peut aussi y désactiver complètement le timer MVP.
+es: Cuando el juego anuncia un MVP (apareció o derrotado) y cuando la alarma de jefe del juego dice cuándo aparece, para todos los pjs. Los temporizadores están en la página MVP (el signo MVP de arriba); allí también se puede apagar del todo el temporizador MVP.
+
+de: MVP-Erinnerung
+en: MVP reminder
+fr: Rappel MVP
+es: Recordatorio MVP
+
+de: Fünf Minuten bevor ein MVP erscheint, so weit der MVP-Timer die Zeit kennt: laut Boss-Alarm des Spiels oder gelernt aus den Ansagen.
+en: Five minutes before an MVP appears, as far as the MVP timer knows the time: from the game's boss alarm or learned from the announcements.
+fr: Cinq minutes avant qu'un MVP apparaisse, pour autant que le timer MVP connaisse l'heure : selon l'alarme de boss du jeu ou appris des annonces.
+es: Cinco minutos antes de que aparezca un MVP, en la medida en que el temporizador MVP conozca la hora: según la alarma de jefe del juego o aprendido de los anuncios.
+
+de: MVP-Timer: Ansagen und Boss-Alarm im Chat lesen
+en: MVP timer: read announcements and the boss alarm in the chat
+fr: Timer MVP : lire les annonces et l'alarme de boss dans le chat
+es: Temporizador MVP: leer los anuncios y la alarma de jefe en el chat
+
+de: Nachricht per Telegram oder WhatsApp bei jeder Ansage
+en: Message via Telegram or WhatsApp at every announcement
+fr: Message par Telegram ou WhatsApp à chaque annonce
+es: Mensaje por Telegram o WhatsApp en cada anuncio
+
+de: Erinnerung per Telegram oder WhatsApp 5 Minuten bevor ein MVP erscheint
+en: Reminder via Telegram or WhatsApp 5 minutes before an MVP appears
+fr: Rappel par Telegram ou WhatsApp 5 minutes avant qu'un MVP apparaisse
+es: Recordatorio por Telegram o WhatsApp 5 minutos antes de que aparezca un MVP
+
+de: Telegram oder WhatsApp ist noch nicht eingerichtet: oben beim Papierflieger oder der grünen Sprechblase.
+en: Telegram or WhatsApp is not set up yet: at the top, at the paper plane or the green speech bubble.
+fr: Telegram ou WhatsApp n'est pas encore configuré : en haut, à l'avion en papier ou à la bulle verte.
+es: Telegram o WhatsApp aún no está configurado: arriba, en el avión de papel o en el bocadillo verde.
+
+de: Der MVP-Timer ist aus: der Tracker liest keine Ansagen, die Timer bleiben stehen, wie sie waren.
+en: The MVP timer is off: the tracker reads no announcements, the timers stay as they were.
+fr: Le timer MVP est désactivé : le tracker ne lit aucune annonce, les timers restent tels quels.
+es: El temporizador MVP está apagado: el tracker no lee anuncios, los temporizadores se quedan como estaban.

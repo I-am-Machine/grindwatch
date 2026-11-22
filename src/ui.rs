@@ -1457,7 +1457,7 @@ mod lang_ui;
 // The death clips: the skull among the buttons at the top.
 #[path = "clips_ui.rs"]
 mod clips_ui;
-// The MVP timers: the crown among the buttons at the top.
+// The MVP timers: the MVP sign among the buttons at the top.
 #[path = "mvp_ui.rs"]
 mod mvp_ui;
 
@@ -1528,7 +1528,7 @@ pub struct App {
     clips: clips_ui::ClipsUi,
     /// The page of the WoE clips is open (Emperium at the top), and its state.
     show_woe: bool,
-    /// The MVP page is open (the crown at the top).
+    /// The MVP page is open (the MVP sign at the top).
     show_mvp: bool,
     woe: clips_ui::ClipsUi,
 }
@@ -2762,8 +2762,13 @@ impl App {
                 ),
                 (
                     &mut cfg.mvp_msg,
-                    tr!("MVP-Ansagen und Timer"),
-                    tr!("Wenn das Spiel ein MVP ansagt (erschienen oder besiegt) und wenn der Boss-Alarm des Spiels sagt, wann es erscheint, für alle Chars. Fünf Minuten bevor ein MVP fällig ist, kommt eine Erinnerung. Die Timer stehen im MVP-Tab oben (die Krone)."),
+                    tr!("MVP-Ansagen"),
+                    tr!("Wenn das Spiel ein MVP ansagt (erschienen oder besiegt) und wenn der Boss-Alarm des Spiels sagt, wann es erscheint, für alle Chars. Die Timer stehen auf der MVP-Seite (das MVP-Zeichen oben); dort lässt sich der MVP-Timer auch ganz ausschalten."),
+                ),
+                (
+                    &mut cfg.mvp_remind,
+                    tr!("MVP-Erinnerung"),
+                    tr!("Fünf Minuten bevor ein MVP erscheint, so weit der MVP-Timer die Zeit kennt: laut Boss-Alarm des Spiels oder gelernt aus den Ansagen."),
                 ),
                 (
                     &mut cfg.inv_msg,
@@ -2900,6 +2905,7 @@ impl App {
                 s.cfg.pots_msg = cfg.pots_msg;
                 s.cfg.inv_msg = cfg.inv_msg;
                 s.cfg.mvp_msg = cfg.mvp_msg;
+                s.cfg.mvp_remind = cfg.mvp_remind;
                 s.cfg.muted = cfg.muted.clone();
             }
             self.notifier.send(Cmd::Save);

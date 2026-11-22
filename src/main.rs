@@ -376,6 +376,8 @@ fn main() {
     grindwatch::deathclip::set_lengths(cfg.death_clip_secs, cfg.woe_clip_secs);
     grindwatch::deathclip::set_enabled(cfg.death_clips);
     grindwatch::deathclip::set_woe_enabled(cfg.woe_clips);
+    // The MVP timer: its switch on the page with the MVP sign at the top.
+    grindwatch::mvp::set_enabled(cfg.mvp_timer);
     // The characters whose EXP/h comes from the bar (a click on their EXP/h).
     grindwatch::barsteps::set_by_bar(cfg.exp_from_bar.clone());
 

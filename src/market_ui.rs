@@ -2983,6 +2983,10 @@ impl App {
     }
 }
 
+/// The offscreen drawing of the tests, for the other pages' tests (the MVP sign).
+#[cfg(test)]
+pub(in crate::ui) use tests::draw_offscreen;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2991,7 +2995,7 @@ mod tests {
     /// shapes cut into triangles by egui and filled here by hand (textures sampled between their
     /// pixels, colours premultiplied as egui gives them), on the page's ground. `frames` passes
     /// let the layout settle; the picture ends under what was drawn.
-    fn draw_offscreen(width: f32, frames: usize, mut paint: impl FnMut(&mut egui::Ui)) -> grindwatch::imageops::Rgba {
+    pub(in crate::ui) fn draw_offscreen(width: f32, frames: usize, mut paint: impl FnMut(&mut egui::Ui)) -> grindwatch::imageops::Rgba {
         type Texture = (usize, usize, Vec<Color32>);
         let ctx = egui::Context::default();
         super::super::set_app_look(&ctx);
