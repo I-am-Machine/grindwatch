@@ -439,11 +439,19 @@ pub fn parse_pickup(line: &str) -> Option<(String, u32)> {
 /// is an English name of the game (many names are the same in all languages: "Elunium") and
 /// where no item is named so.
 fn english_name(name: &str, lang: &str) -> String {
-    // A short name of this PC's client: the item's name in the game.
-    if let Some(full) = crate::kurznamen::get().full(name) {
+    // A short name of this PC's client: the item's name in the game; also one the OCR read with
+    // a slip, where it is no name of the game ("FlyWinq"). Without the list (every client with the
+    // game's names) nothing of this.
+    let short = crate::kurznamen::get();
+    if let Some(full) = short.full(name) {
         return as_in_game(full);
     }
     let k = key(name);
+    if !game_names().contains_key(&k) {
+        if let Some(full) = short.full_near(name) {
+            return as_in_game(full);
+        }
+    }
     let Some(names) = lang_names(lang).filter(|_| !game_names().contains_key(&k)) else { return name.to_string() };
     names.get(&k).copied().or_else(|| fuzzy(&k, || names.iter().map(|(o, en)| (o.as_str(), *en)))).map_or_else(|| name.to_string(), str::to_string)
 }
@@ -770,7 +778,7 @@ mod tests {
     #[test]
     fn short_names_of_this_pcs_client_are_the_items_they_stand_for() {
         // tools/kurznamen.py shortened the client's names on this PC.
-        let _t = crate::kurznamen::trial("BluePot\tBlue Potion\nSubjTeamArmor\tSubjugation Team's Armor\nSubjTeamBoots\tSubjugation Team Boots\nGlad\tGladius\n");
+        let _t = crate::kurznamen::trial("BluePot\tBlue Potion\nSubjTeamArmor\tSubjugation Team's Armor\nSubjTeamBoots\tSubjugation Team Boots\nGlad\tGladius\nClockTowerGear\tClock Tower Gear\nFlyWing\tFly Wing\n");
         let mut db = Prices::embedded();
         assert_eq!(db.game_item("BluePot").as_deref(), Some("Blue Potion"));
         assert_eq!(db.exact_game_item("bluepot").as_deref(), Some("Blue Potion"));
@@ -779,11 +787,23 @@ mod tests {
         assert!(db.client_item("+7 Glad"));
         assert_eq!(as_in_game("Glad"), "Gladius");
         assert_eq!(parse_pickup("You got BluePot (3)."), Some(("Blue Potion".into(), 3)));
+        // Glued only, or read with a slip (the battle log, 22.11.2026): the game's name.
+        assert_eq!(parse_pickup("You got ClockTowerGear (1)."), Some(("Clock Tower Gear".into(), 1)));
+        assert_eq!(parse_pickup("You got FlyWinq (1)."), Some(("Fly Wing".into(), 1)));
+        assert_eq!(parse_pickup("You got FlyVVing (2)."), Some(("Fly Wing".into(), 2)));
         // A short name a window cut: the items whose short names go on so.
         assert_eq!(db.game_items_starting("SubjTeam"), ["Subjugation Team Boots", "Subjugation Team's Armor"]);
         // The game's names are what they were.
         assert_eq!(db.game_item("Blue Potion").as_deref(), Some("Blue Potion"));
         assert_eq!(parse_pickup("You got Fly Wing (1)."), Some(("Fly Wing".into(), 1)));
+    }
+
+    #[test]
+    fn a_client_with_the_games_names_reads_as_ever() {
+        // No list of short names (every PC but the operator's): nothing guessed for a slip.
+        assert!(crate::kurznamen::get().is_empty());
+        assert_eq!(parse_pickup("You got FlyWinq (1)."), Some(("FlyWinq".into(), 1)));
+        assert_eq!(parse_pickup("You got Clock Tower Gear (1)."), Some(("Clock Tower Gear".into(), 1)));
     }
 
     #[test]

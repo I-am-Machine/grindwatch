@@ -33,19 +33,37 @@ pub struct Kurznamen {
     full_key: HashMap<String, String>,
     /// The key of the game's name: its short name.
     short: HashMap<String, String>,
+    /// A short name's key with the OCR's slips folded ([`fold`]): the game's name; `None` where
+    /// two items' short names fold alike.
+    near: HashMap<String, Option<String>>,
+}
+
+/// A key with the slips the OCR makes in a short name folded together: a short name has no
+/// spaces, and the battle log's OCR reads the glued words worse than the game's spaced ones
+/// ("FlyWinq" and "FlyVVing" for FlyWing, 22.11.2026, never in 2,205 Fly Wings before): "q" as
+/// "g", "vv" as "w", "rn" as "m", "0" as "o", "1", "i" and "|" as "l".
+fn fold(k: &str) -> String {
+    let k: String = k.chars().map(|c| match c {
+        'q' => 'g',
+        '0' => 'o',
+        '1' | 'i' | '|' => 'l',
+        c => c,
+    }).collect();
+    k.replace("vv", "w").replace("rn", "m")
 }
 
 impl Kurznamen {
     /// From the list's lines ("BluePot\tBlue Potion"; "#" starts a remark). A line whose short
-    /// name keys as its own name says nothing; one of under three letters and digits is too
-    /// short to tell; a short name of two items is none.
+    /// name is the game's name says nothing; one of under three letters and digits is too short
+    /// to tell; a short name of two items is none. A short name that only drops the spaces
+    /// ("ClockTowerGear") keys as its item already, but the game's name is still what is written.
     pub fn parse(text: &str) -> Self {
         let mut by: HashMap<String, Option<(String, String)>> = HashMap::new();
         for line in text.lines().map(|l| l.trim_end_matches('\r')).filter(|l| !l.starts_with('#')) {
             let Some((short, full)) = line.split_once('\t') else { continue };
             let (short, full) = (short.trim(), full.trim());
             let (ks, kf) = (key(short), key(full));
-            if ks.len() < 3 || kf.is_empty() || ks == kf {
+            if ks.len() < 3 || kf.is_empty() || short == full {
                 continue;
             }
             let e = by.entry(ks).or_insert_with(|| Some((short.to_string(), full.to_string())));
@@ -56,11 +74,30 @@ impl Kurznamen {
         let mut k = Kurznamen::default();
         for (ks, e) in by {
             let Some((short, full)) = e else { continue };
-            k.full_key.insert(ks.clone(), key(&full));
-            k.short.insert(key(&full), short);
+            let kf = key(&full);
+            if ks != kf {
+                k.full_key.insert(ks.clone(), kf.clone());
+            }
+            let near = k.near.entry(fold(&ks)).or_insert_with(|| Some(full.clone()));
+            if near.as_ref().is_some_and(|f| key(f) != kf) {
+                *near = None;
+            }
+            k.short.insert(kf, short);
             k.full.insert(ks, full);
         }
         k
+    }
+
+    /// [`Kurznamen::full`], or the one item whose short name the OCR read with a slip ([`fold`]).
+    pub fn full_near(&self, name: &str) -> Option<&str> {
+        let k = key(name);
+        if let Some(full) = self.full.get(&k) {
+            return Some(full);
+        }
+        if k.len() < 5 {
+            return None;
+        }
+        self.near.get(&fold(&k)).and_then(|f| f.as_deref())
     }
 
     /// No short names: the client has the game's.
@@ -171,7 +208,26 @@ impl Drop for Trial {
 mod tests {
     use super::*;
 
-    const LIST: &str = "# Kurznamen\nBluePot\tBlue Potion\nC-BlackWitchHatEarf(B)\t[Costume] Black Witch Hat with Earflaps (Bound)\nGlad\tGladius\nApple\tApple\nAb\tAbyss Card\nTwin\tOne Item\nTwin\tOther Item\n";
+    const LIST: &str = "# Kurznamen\nBluePot\tBlue Potion\nC-BlackWitchHatEarf(B)\t[Costume] Black Witch Hat with Earflaps (Bound)\nGlad\tGladius\nApple\tApple\nAb\tAbyss Card\nTwin\tOne Item\nTwin\tOther Item\nClockTowerGear\tClock Tower Gear\nFlyWing\tFly Wing\nAquaBox\tAqua Box\nAguaBox\tAgua Box\n";
+
+    #[test]
+    fn short_names_glued_or_read_with_a_slip() {
+        let k = Kurznamen::parse(LIST);
+        // Only the spaces gone: the game's name all the same, no other key.
+        assert_eq!(k.full("ClockTowerGear"), Some("Clock Tower Gear"));
+        assert_eq!(k.full_key("clocktowergear"), None);
+        // The battle log's OCR on a glued short name (22.11.2026).
+        assert_eq!(k.full_near("FlyWinq"), Some("Fly Wing"));
+        assert_eq!(k.full_near("FlyVVing"), Some("Fly Wing"));
+        assert_eq!(k.full_near("FlyWing"), Some("Fly Wing"));
+        assert_eq!(k.full_near("BIuePot"), Some("Blue Potion"), "an I for the l");
+        // Two items alike with the slips folded: neither.
+        assert_eq!(k.full_near("AquaBox"), Some("Aqua Box"), "exactly it is");
+        assert_eq!(k.full_near("AguaBox"), Some("Agua Box"), "exactly it is");
+        assert_eq!(k.full_near("AquaB0x"), None);
+        assert_eq!(k.full_near("AquaBpx"), None, "no slip of the list");
+        assert_eq!(k.full_near("Glaq"), None, "too short for a guess");
+    }
 
     #[test]
     fn short_names_stand_for_the_games_names() {
