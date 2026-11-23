@@ -1064,20 +1064,25 @@ en: Support Grindwatch
 fr: Soutenir Grindwatch
 es: Apoyar Grindwatch
 
-de: Grindwatch ist kostenlos. Wer den Marktserver mittragen will, kann per Überweisung spenden:
-en: Grindwatch is free. If you want to help carry the market server, you can donate by bank transfer:
-fr: Grindwatch est gratuit. Pour aider à porter le serveur du marché, un don par virement :
-es: Grindwatch es gratis. Quien quiera ayudar a mantener el servidor del mercado puede donar por transferencia:
+de: Grindwatch ist kostenlos. Der Marktserver kostet mich aber jeden Monat Geld, und ich stecke viele Stunden in die Entwicklung.
+en: Grindwatch is free. But the market server costs me money every month, and I spend many hours on development.
+fr: Grindwatch est gratuit. Mais le serveur du marché me coûte de l'argent chaque mois, et le développement me prend de nombreuses heures.
+es: Grindwatch es gratis. Pero el servidor del mercado me cuesta dinero cada mes, y el desarrollo me lleva muchas horas.
+
+de: Schon eine kleine Spende zeigt mir, dass du Grindwatch wirklich brauchst und ich es weiterentwickeln soll.
+en: Even a small donation shows me that you really need Grindwatch and that I should keep developing it.
+fr: Même un petit don me montre que tu as vraiment besoin de Grindwatch et que je dois continuer à le développer.
+es: Incluso una pequeña donación me demuestra que de verdad necesitas Grindwatch y que debo seguir desarrollándolo.
+
+de: Per Überweisung:
+en: By bank transfer:
+fr: Par virement :
+es: Por transferencia:
 
 de: Grindwatch unterstützen: per Karte oder Überweisung
 en: Support Grindwatch: by card or bank transfer
 fr: Soutenir Grindwatch : par carte ou par virement
 es: Apoyar Grindwatch: con tarjeta o por transferencia
-
-de: Grindwatch ist kostenlos. Wer den Marktserver mittragen will, kann spenden, mit Karte oder per Überweisung.
-en: Grindwatch is free. If you want to help carry the market server, you can donate by card or by bank transfer.
-fr: Grindwatch est gratuit. Pour aider à porter le serveur du marché, un don par carte ou par virement.
-es: Grindwatch es gratis. Quien quiera ayudar a mantener el servidor del mercado puede donar con tarjeta o por transferencia.
 
 de: Mit Karte spenden
 en: Donate by card
