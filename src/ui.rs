@@ -2376,6 +2376,121 @@ impl App {
         changed
     }
 
+    /// The items that send a message when a char picks one up, chosen from the items found so
+    /// far (`found`: name and pieces): the chosen ones as small buttons that take them out again
+    /// (also those no longer in the found list), and below a list to tick them on and off, with a
+    /// search field.
+    fn tg_items_setting(ui: &mut egui::Ui, found: &[(String, u64)], cfg: &mut TelegramConfig) -> bool {
+        let mut changed = false;
+        let on = !cfg.items_msg.is_empty();
+        let tip = tr!("Eine Nachricht, sobald ein Char beim Farmen eines der gewählten Items aufhebt, höchstens eine pro Char und Item in 10 Minuten. Zur Wahl stehen jedes Item und jede Karte des Spiels; ohne Suche die Items, die deine Chars schon gefunden haben. Eine Karte hier kommt auch, wenn „Karte gefunden“ aus ist.");
+        ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 32.0), Layout::left_to_right(Align::Center), |ui| {
+            ui.add(egui::Label::new(RichText::new(tr!("Bestimmte Items gefunden")).font(reg(13.5)).color(if on { TEXT } else { MUTED }))).on_hover_text(tip);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let n = cfg.items_msg.len();
+                let word = if n == 0 { tr!("keine gewählt").to_string() } else { trf!("{} gewählt", n) };
+                ui.label(RichText::new(word).font(reg(12.0)).color(if on { GOOD } else { MUTED })).on_hover_text(tip);
+            });
+        });
+        if on {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                for item in cfg.items_msg.clone() {
+                    let chip = egui::Button::new(RichText::new(format!("{}  ×", item)).font(reg(12.0)).color(TEXT)).fill(TG.gamma_multiply(0.14)).stroke(Stroke::NONE).corner_radius(11);
+                    if ui.add(chip).on_hover_text(tr!("Klicken: keine Nachricht mehr für dieses Item")).clicked() {
+                        cfg.toggle_item_msg(&item);
+                        changed = true;
+                    }
+                }
+            });
+            ui.add_space(6.0);
+        }
+        egui::CollapsingHeader::new(RichText::new(tr!("Items auswählen")).font(semi(12.5)).color(TEXT)).id_salt("items_msg_pick").default_open(false).show(ui, |ui| {
+            // The search and "only cards" stay while the page is open (kept by egui, not saved).
+            let id = egui::Id::new("items_msg_filter");
+            let (mut filter, mut cards): (String, bool) = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(10.0, 6.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut filter)
+                        .id(egui::Id::new("items_msg_search"))
+                        .desired_width(ui.available_width().min(260.0))
+                        .margin(egui::Margin::symmetric(8, 6))
+                        .hint_text(RichText::new(tr!("Item oder Monster suchen, z. B. Erzsebet")).color(MUTED))
+                        .font(reg(12.5)),
+                );
+                ui.checkbox(&mut cards, RichText::new(tr!("nur Karten")).font(reg(12.5)).color(TEXT));
+            });
+            ui.data_mut(|d| d.insert_temp(id, (filter.clone(), cards)));
+            let f = filter.trim().to_lowercase();
+            let pieces: HashMap<String, u64> = found.iter().map(|(n, k)| (n.to_lowercase(), *k)).collect();
+            // Without a search: the items found so far. With one, or with "only cards": every item
+            // of the game (and found ones the game's list lacks), a card also by its monster.
+            let mut rows: Vec<&str> = if f.is_empty() && !cards {
+                found.iter().map(|(n, _)| n.as_str()).collect()
+            } else {
+                let game = grindwatch::loot::game_item_names();
+                // The game's list is sorted by its lower-case names.
+                let extra = found.iter().map(|(n, _)| n.as_str()).filter(|n| {
+                    let k = n.to_lowercase();
+                    game.binary_search_by(|g| g.to_lowercase().cmp(&k)).is_err()
+                });
+                game.iter()
+                    .copied()
+                    .chain(extra)
+                    .filter(|n| !cards || n.ends_with(" Card"))
+                    .filter(|n| f.is_empty() || n.to_lowercase().contains(&f) || grindwatch::lootmap::droppers(n).iter().any(|(m, _)| m.to_lowercase().contains(&f)))
+                    .collect()
+            };
+            rows.sort_by_cached_key(|n| n.to_lowercase());
+            ui.add_space(4.0);
+            if rows.is_empty() {
+                let none = if f.is_empty() && !cards { tr!("Noch keine Items gefunden. Die Suche findet jedes Item und jede Karte des Spiels.") } else { tr!("Kein Item des Spiels passt.") };
+                ui.add(egui::Label::new(RichText::new(none).font(reg(12.0)).color(MUTED)).wrap());
+                return;
+            }
+            if f.is_empty() && !cards {
+                ui.add(egui::Label::new(RichText::new(tr!("Hier stehen die Items, die deine Chars schon gefunden haben. Die Suche zeigt jedes Item und jede Karte des Spiels, auch nach dem Monster: „Erzsebet“ findet Erzsebet Card, Cute Broom und Rabbit Pattern Shirt.")).font(reg(11.5)).color(MUTED)).wrap());
+                ui.add_space(4.0);
+            }
+            let row_h = 24.0;
+            egui::ScrollArea::vertical().id_salt("items_msg_list").max_height(280.0).auto_shrink([false, true]).show_rows(ui, row_h, rows.len(), |ui, range| {
+                for item in &rows[range] {
+                    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), row_h), Layout::left_to_right(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let mut tick = cfg.wants_item(item);
+                        if ui.checkbox(&mut tick, RichText::new(*item).font(reg(12.5)).color(TEXT)).changed() {
+                            cfg.toggle_item_msg(item);
+                            changed = true;
+                        }
+                        // Who drops it: one or two monsters by name, more as a count; with a
+                        // monster searched for, that one first.
+                        let by = grindwatch::lootmap::droppers(item);
+                        let mut more = Vec::new();
+                        let named: Vec<&(&str, u32)> = if by.len() <= 2 {
+                            by.iter().collect()
+                        } else {
+                            by.iter().filter(|(m, _)| !f.is_empty() && m.to_lowercase().contains(&f)).take(2).collect()
+                        };
+                        for (m, lv) in &named {
+                            more.push(format!("{} Lv {}", m, lv));
+                        }
+                        if by.len() > named.len() {
+                            more.push(if named.is_empty() { trf!("von {} Monstern", by.len()) } else { trf!("und {} weiteren", by.len() - named.len()) });
+                        }
+                        if let Some(n) = pieces.get(&item.to_lowercase()) {
+                            more.push(trf!("{}× gefunden", fmt_int(*n)));
+                        }
+                        if !more.is_empty() {
+                            ui.add(egui::Label::new(RichText::new(more.join(" · ")).font(reg(11.5)).color(MUTED)).truncate());
+                        }
+                    });
+                }
+            });
+        });
+        changed
+    }
+
     /// A small rounded word with a dot in front, in the colour of what it says.
     fn tg_chip(ui: &mut egui::Ui, word: &str, color: Color32) -> egui::Response {
         let galley = ui.painter().layout_no_wrap(word.to_string(), semi(11.5), color);
@@ -2733,6 +2848,8 @@ impl App {
         let any = cfg.connected() || cfg.wa_connected();
         let sub = if any { tr!("Gilt für Telegram und WhatsApp gleich.") } else { tr!("Gilt für Telegram und WhatsApp gleich, sobald eins von beiden verbunden ist.") };
         let mut changed = false;
+        // Every item found so far (all chars and maps), to choose the ones that send a message.
+        let found: Vec<(String, u64)> = self.shared.lock().unwrap().items.iter().map(|i| (i.name.clone(), i.found)).collect();
         Self::tg_card(ui, tr!("Nachricht bei"), Some(sub), |ui| {
             // The weight warnings: two steps, each message with the time until the inventory is full.
             let weight_tip = tr!("Einmal, wenn ein Char diesen Anteil erreicht, mit der Zeit, bis das Inventar bei 68 % für den Autohunt voll ist. Im Pots-Modus zählt das Gewicht ohne die Pots des Autopots; solange sie nicht gezählt sind, kommt keine.");
@@ -2779,6 +2896,8 @@ impl App {
                 Self::tg_rule(ui);
                 changed |= Self::tg_setting(ui, label, tip, value, None);
             }
+            Self::tg_rule(ui);
+            changed |= Self::tg_items_setting(ui, &found, &mut cfg);
             ui.add_space(8.0);
             ui.add(egui::Label::new(RichText::new(tr!("Hält ein Problem an, kommt nach 10 und 30 Minuten und dann stündlich eine Erinnerung. An einen Tod nicht mehr, sobald der Char wiederbelebt ist.")).font(reg(11.5)).color(MUTED)).wrap());
         });
@@ -2902,6 +3021,7 @@ impl App {
                 s.cfg.woe_on = cfg.woe_on;
                 s.cfg.woe_sea = cfg.woe_sea;
                 s.cfg.card = cfg.card;
+                s.cfg.items_msg = cfg.items_msg.clone();
                 s.cfg.pots_msg = cfg.pots_msg;
                 s.cfg.inv_msg = cfg.inv_msg;
                 s.cfg.mvp_msg = cfg.mvp_msg;

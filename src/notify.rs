@@ -1,4 +1,5 @@
-//! Notifications about a character: weight thresholds, death, autohunt stopped, cards found.
+//! Notifications about a character: weight thresholds, death, autohunt stopped, cards and chosen
+//! items found.
 //! Decided by a small state machine per character from the same observations the tracker shows
 //! (pixels and OCR only). The engine feeds it and forwards the events; [`Gate`] decides which of
 //! them go out as Telegram messages (switches, muted characters, cooldown). The network part is
@@ -103,6 +104,9 @@ pub enum Category {
     Weight66,
     DeadOrStopped,
     Card,
+    /// One of the items the player chose on the settings page was picked up (see
+    /// `TelegramConfig::items_msg`).
+    Item,
     /// No EXP and no loot for a while after a long steady run.
     NoProgress,
     /// The storage run planned for all characters is near.
@@ -295,6 +299,8 @@ pub enum What {
     Weight { step: u8, pct: u8, cur: u32, max: u32, full_in: Option<f64>, no_loot: bool, rare_loot: bool, pots: Option<u32> },
     Incident(Incident),
     Card(String),
+    /// One of the items chosen for messages was picked up (not a card: that is `Card`).
+    Item(String),
     /// Reminder of the next storage run (the full text).
     Plan(String),
     /// SP potions (`hp`: heal potions) left (0: all used up) and how long they last.
@@ -344,6 +350,8 @@ pub struct Note {
     /// Cooldown key within the character ("w55", "dead", "card:poringcard").
     pub key: String,
     pub text: String,
+    /// The card or item found, for the list of chosen items (see `TelegramConfig::wants_note`).
+    pub item: Option<String>,
 }
 
 /// What is fine again after an incident.
@@ -367,6 +375,7 @@ impl Event {
             What::Resolved { .. } => Category::DeadOrStopped,
             What::Incident(_) => Category::DeadOrStopped,
             What::Card(_) => Category::Card,
+            What::Item(_) => Category::Item,
             What::Plan(_) => Category::Plan,
             What::Pots { .. } | What::SpDry { .. } | What::Converter { .. } | What::Arrows { .. } => Category::Pots,
             What::Inventory { .. } | What::WeightHidden { .. } => Category::Inventory,
@@ -382,6 +391,7 @@ impl Event {
             What::Incident(Incident::LeftGame { .. }) => "out".into(),
             What::Incident(_) => "stop".into(),
             What::Card(item) => format!("card:{}", key(item)),
+            What::Item(item) => format!("item:{}", key(item)),
             What::Plan(_) => "plan".into(),
             What::Pots { hp: false, count: 0, .. } | What::SpDry { .. } => "pots0".into(),
             What::Pots { hp: false, .. } => "pots".into(),
@@ -441,6 +451,7 @@ impl Event {
                 }
             }
             What::Card(item) => trf!("🃏 {} hat eine Karte gefunden: {}{} · {}", c, item, on_map, at),
+            What::Item(item) => trf!("🎁 {} hat {} gefunden{} · {}", c, item, on_map, at),
             What::Plan(text) => format!("🧺 {}", text),
             What::Pots { hp: true, count: 0, .. } => trf!("❤️ {}: Heal-Pots sind alle{} · {}", c, on_map, at),
             What::Pots { hp: false, count: 0, .. } => trf!("🧪 {}: SP-Pots sind alle{} · {}", c, on_map, at),
@@ -549,6 +560,7 @@ impl Event {
         let c = &self.char;
         match &self.what {
             What::Card(item) => Some(trf!("{} hat eine Karte gefunden: {}", c, item)),
+            What::Item(item) => Some(trf!("{} hat {} gefunden", c, item)),
             What::Plan(text) => Some(text.clone()),
             What::Pots { hp: true, count: 0, .. } => Some(trf!("{}: Heal-Pots sind alle", c)),
             What::Pots { hp: false, count: 0, .. } => Some(trf!("{}: SP-Pots sind alle", c)),
@@ -583,7 +595,11 @@ impl Event {
     }
 
     pub fn note(&self, clock: &dyn Fn(f64) -> String) -> Note {
-        Note { char: self.char.clone(), category: self.category(), key: self.cooldown_key(), text: self.telegram_text(clock) }
+        let item = match &self.what {
+            What::Card(i) | What::Item(i) => Some(i.clone()),
+            _ => None,
+        };
+        Note { char: self.char.clone(), category: self.category(), key: self.cooldown_key(), text: self.telegram_text(clock), item }
     }
 }
 
@@ -1545,6 +1561,11 @@ impl CharWatch {
         self.event(now, What::Card(item.to_string()))
     }
 
+    /// One of the items chosen for messages was picked up while farming.
+    pub fn item(&mut self, now: f64, item: &str) -> Event {
+        self.event(now, What::Item(item.to_string()))
+    }
+
     /// The newest card found within `CARD_SHOW_SECS`.
     pub fn recent_card(&self, now: f64) -> Option<&str> {
         self.cards.back().filter(|c| now - c.0 <= CARD_SHOW_SECS).map(|c| c.1.as_str())
@@ -1668,7 +1689,7 @@ pub struct Gate {
 
 impl Gate {
     pub fn pass(&mut self, note: &Note, cfg: &TelegramConfig, now: f64) -> bool {
-        if !cfg.any_channel() || !cfg.wants(note.category) || cfg.silenced(&note.char, note.category) {
+        if !cfg.any_channel() || !cfg.wants_note(note) || cfg.silenced(&note.char, note.category) {
             return false;
         }
         let k = (note.char.to_lowercase(), note.key.clone());
@@ -3073,6 +3094,41 @@ mod tests {
         // Not connected: nothing goes out.
         let off = TelegramConfig::default();
         assert!(!gate.pass(&note("Neu2", What::Card("Poring Card".into())), &off, 900.0));
+    }
+
+    /// Items chosen on the settings page: a message each, a chosen card even with the card
+    /// switch off, nothing once taken out of the list again.
+    #[test]
+    fn chosen_items_and_cards() {
+        let note = |what: What| Event { char: "Lisel_Hexe".into(), what, map: None, at: 0.0, cause: None, since: None }.note(&clock);
+        let mut w = hunting("Lisel_Hexe", "Nordfeld Cave 2F");
+        let e = w.item(100.0, "Witch Starsand");
+        assert_eq!(e.category(), Category::Item);
+        assert_eq!(e.telegram_text(&clock), "🎁 Lisel_Hexe hat Witch Starsand gefunden · Nordfeld Cave 2F · 14:31");
+        assert_eq!(e.alert_text().as_deref(), Some("Lisel_Hexe hat Witch Starsand gefunden"));
+        assert_eq!(e.note(&clock).item.as_deref(), Some("Witch Starsand"));
+
+        let mut c = cfg();
+        let mut gate = Gate::default();
+        assert!(!c.wants(Category::Item), "no items chosen by default");
+        assert!(!gate.pass(&note(What::Item("Witch Starsand".into())), &c, 0.0));
+        c.toggle_item_msg("Witch Starsand");
+        assert!(gate.pass(&note(What::Item("witch starsand".into())), &c, 1.0), "case aside");
+        assert!(!gate.pass(&note(What::Item("Witch Starsand".into())), &c, 2.0), "cooldown per item");
+        assert!(!gate.pass(&note(What::Item("Elunium".into())), &c, 3.0), "not chosen");
+
+        // The mini bosses' cards of the Clock Tower, chosen with the card switch off.
+        c.card = false;
+        assert!(!gate.pass(&note(What::Card("Poring Card".into())), &c, 10.0), "card switch off");
+        c.toggle_item_msg("Sieglouse Card");
+        c.toggle_item_msg("Erzsebet Card");
+        assert!(gate.pass(&note(What::Card("Sieglouse Card".into())), &c, 11.0));
+        assert!(gate.pass(&note(What::Card("Erzsebet Card".into())), &c, 12.0));
+        assert!(!gate.pass(&note(What::Card("Extra Joker Card".into())), &c, 13.0), "not chosen");
+        // Taken out again: no message any more.
+        c.toggle_item_msg("sieglouse card");
+        assert!(!c.wants_item("Sieglouse Card"));
+        assert!(!gate.pass(&note(What::Card("Sieglouse Card".into())), &c, 1000.0));
     }
 
     /// A vending shop's client (`left_game` with the shop's start): thrown out of the game like

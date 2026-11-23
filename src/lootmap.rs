@@ -79,6 +79,40 @@ fn book() -> &'static Book {
     B.get_or_init(|| Book::new(TABLE))
 }
 
+/// A champion of the table ("C2 HIGH ORC", its own name for a stronger copy).
+fn champion(name: &str) -> bool {
+    let b = name.as_bytes();
+    b.len() > 3 && b[0] == b'C' && (b'1'..=b'5').contains(&b[1]) && b[2] == b' '
+}
+
+/// The monsters that drop an item, with their level, in the table's order ("Cute Broom":
+/// Erzsebet, 126; "Sieglouse Card": Sieglouse, 122), to tell items apart and find them by their
+/// monster where they are chosen for messages. Champions only where no plain monster drops it.
+pub fn droppers(item: &str) -> &'static [(&'static str, u32)] {
+    static M: OnceLock<HashMap<String, Vec<(&'static str, u32)>>> = OnceLock::new();
+    let by_item = M.get_or_init(|| {
+        let mut m: HashMap<String, Vec<(&'static str, u32)>> = HashMap::new();
+        for l in TABLE.lines().filter(|l| !l.starts_with('#')) {
+            let f: Vec<&'static str> = l.split('\t').collect();
+            let (Some(name), Some(level), Some(drops)) = (f.get(1), f.get(2), f.get(4)) else { continue };
+            let level = level.trim().parse().unwrap_or(0);
+            for drop in drops.split('|').filter_map(|d| d.rsplit_once('=').map(|(i, _)| i.trim())).filter(|i| !i.is_empty()) {
+                let by = m.entry(drop.to_lowercase()).or_default();
+                if !by.iter().any(|(n, _)| n == name) {
+                    by.push((*name, level));
+                }
+            }
+        }
+        for by in m.values_mut() {
+            if by.iter().any(|(n, _)| !champion(n)) {
+                by.retain(|(n, _)| !champion(n));
+            }
+        }
+        m
+    });
+    by_item.get(&item.trim().to_lowercase()).map_or(&[], |v| v.as_slice())
+}
+
 /// The names of the monsters of the table, each once, champions ("C2 HIGH ORC", the table's own
 /// name for a stronger copy, not what the game prints) left out.
 pub fn monster_names() -> &'static [&'static str] {
@@ -88,10 +122,7 @@ pub fn monster_names() -> &'static [&'static str] {
             .lines()
             .filter(|l| !l.starts_with('#'))
             .filter_map(|l| l.split('\t').nth(1))
-            .filter(|n| {
-                let b = n.as_bytes();
-                !(b.len() > 3 && b[0] == b'C' && (b'1'..=b'5').contains(&b[1]) && b[2] == b' ')
-            })
+            .filter(|n| !champion(n))
             .collect();
         names.sort_unstable();
         names.dedup();
@@ -343,6 +374,31 @@ mod tests {
     }
 
     const NOTHING: [(&str, u64); 0] = [];
+
+    /// The mini bosses of the Clock Tower by their cards and drops (as chosen for messages), and
+    /// a plain monster over its champion.
+    #[test]
+    fn monsters_of_drops() {
+        for (item, by) in [
+            ("Sieglouse Card", ("Sieglouse", 122)),
+            ("Shining Round Shell", ("Sieglouse", 122)),
+            ("Erzsebet Card", ("Erzsebet", 126)),
+            ("Cute Broom", ("Erzsebet", 126)),
+            ("extra joker card", ("Extra Joker", 126)),
+            ("Joker Claw", ("Extra Joker", 126)),
+            ("Jeniffer Card", ("Jeniffer", 126)),
+            ("Orc General Card", ("General Orc", 125)),
+            ("Orc General Token", ("General Orc", 125)),
+            ("Carat Card", ("Carat", 103)),
+        ] {
+            assert_eq!(droppers(item), [by], "{item}");
+        }
+        assert!(droppers("Jellopy").len() > 5, "dropped by many");
+        assert!(droppers("Nothing Such").is_empty());
+        for item in ["Sieglouse Card", "Erzsebet Card", "Extra Joker Card", "Jeniffer Card", "Orc General Card", "Orc General Token", "Cute Broom"] {
+            assert!(crate::loot::game_item_names().contains(&item), "{item}");
+        }
+    }
 
     /// The other player's character of 16.10.2026, 20:08–23:23, its box at "Al De Baran, the
     /// Border City": quarter hours as the market server keeps them.

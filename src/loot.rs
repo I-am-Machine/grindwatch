@@ -367,6 +367,18 @@ fn client_name(name: &str) -> Option<&'static str> {
     game_names().get(&key(name)).copied()
 }
 
+/// Every item name of the game client, each once, sorted (case aside): what can be chosen for a
+/// message when it is picked up, found already or not (every card of the game among them).
+pub fn game_item_names() -> &'static [&'static str] {
+    static NAMES: OnceLock<Vec<&'static str>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        let mut names: Vec<&'static str> = GAME_ITEMS.lines().map(str::trim).filter(|n| !n.is_empty()).collect();
+        names.sort_by_cached_key(|n| n.to_lowercase());
+        names.dedup();
+        names
+    })
+}
+
 /// The item names of the game client, by `key`. A star weapon ("★ Short Spear") has the key of
 /// its plain weapon, which keeps it: the client lists 17 star weapons, none of them is in the
 /// game yet (17.10.2026), and with the star's name later in the list a store's plain Short Spear
