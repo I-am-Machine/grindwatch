@@ -8379,6 +8379,8 @@ impl Engine {
             let p = self.prices.lookup(&n);
             (n, k, p)
         }).collect();
+        // The items the player wants a message for (Telegram/WhatsApp page, "Bestimmte Items").
+        let wanted = if priced.is_empty() { Vec::new() } else { self.notifier.as_ref().map_or(Vec::new(), |n| n.state().cfg.items_msg.clone()) };
         let Some(c) = self.clients.get_mut(&id) else { return };
         // No map read for longer than `MAP_HOLD` since a loading screen: what waited for it goes
         // to no map, and nothing waits any more until a map is read (see `MapDoubt`).
@@ -8432,8 +8434,15 @@ impl Engine {
             looted = true;
             c.loot_watch.pickup(now);
             if let Some(card) = card_name(&raw, price.as_ref().map(|p| p.0.as_str())) {
+                // A chosen card goes out as a card too, even with the card switch off.
                 let w = self.watches.entry(name.clone()).or_insert_with(|| CharWatch::new(&name));
                 self.events.push(w.card(now, &card));
+            } else {
+                let item = price.as_ref().map_or(raw.as_str(), |p| p.0.as_str());
+                if grindwatch::config::item_listed(&wanted, item) {
+                    let w = self.watches.entry(name.clone()).or_insert_with(|| CharWatch::new(&name));
+                    self.events.push(w.item(now, item));
+                }
             }
             if let Some(map) = &c.map {
                 let item = price.as_ref().map_or(raw.as_str(), |p| p.0.as_str());
@@ -9545,7 +9554,7 @@ impl Engine {
             let s = n.state();
             if remind { s.cfg.mvp_remind } else { s.cfg.mvp_msg }
         }) {
-            n.send(Cmd::Note(Note { char: "Alle Chars".into(), category: Category::Mvp, key, text }));
+            n.send(Cmd::Note(Note { char: "Alle Chars".into(), category: Category::Mvp, key, text, item: None }));
         }
     }
 

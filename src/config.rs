@@ -239,6 +239,10 @@ pub struct TelegramConfig {
     pub weight_high_pct: u8,
     pub dead_or_stopped: bool,
     pub card: bool,
+    /// Items (by their name in the game) that send a message when a character picks one up while
+    /// farming, chosen from the items found so far. A card in it goes out even with `card` off.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub items_msg: Vec<String>,
     /// No EXP and no Zeny for 5 minutes after a long steady run.
     pub no_progress: bool,
     /// The storage plan (when to empty which inventories) shows in the overview.
@@ -335,6 +339,7 @@ impl Default for TelegramConfig {
             weight_high_pct: crate::notify::WEIGHT_STEPS[1],
             dead_or_stopped: true,
             card: true,
+            items_msg: Vec::new(),
             no_progress: true,
             plan_show: true,
             plan_msg: true,
@@ -368,6 +373,19 @@ impl Default for TelegramConfig {
             muted: Vec::new(),
         }
     }
+}
+
+/// The same item name, by its letters and digits only, case aside ("Jeniffer Card." is
+/// "Jeniffer Card").
+pub fn same_item(a: &str, b: &str) -> bool {
+    let k = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let (ka, kb) = (k(a), k(b));
+    !ka.is_empty() && ka == kb
+}
+
+/// Whether `item` is in the list of chosen items.
+pub fn item_listed(list: &[String], item: &str) -> bool {
+    list.iter().any(|i| same_item(i, item))
 }
 
 /// What the "Map gesamt" line of a character's row shows: its kills on the map, the loot's Zeny,
@@ -563,6 +581,7 @@ impl std::fmt::Debug for TelegramConfig {
             .field("weight_high_pct", &self.weight_high_pct)
             .field("dead_or_stopped", &self.dead_or_stopped)
             .field("card", &self.card)
+            .field("items_msg", &self.items_msg)
             .field("no_progress", &self.no_progress)
             .field("plan_show", &self.plan_show)
             .field("plan_msg", &self.plan_msg)
@@ -599,12 +618,39 @@ impl TelegramConfig {
             Weight66 => self.weight_66,
             DeadOrStopped => self.dead_or_stopped,
             Card => self.card,
+            Item => !self.items_msg.is_empty(),
             NoProgress => self.no_progress,
             Plan => self.plan_msg,
             Pots => self.pots_msg,
             Inventory => self.inv_msg,
             // Announcements and reminders have a switch each (the engine asks the right one).
             Mvp => self.mvp_msg || self.mvp_remind,
+        }
+    }
+
+    /// Whether this message goes out by its kind: a card also with the card switch off when it
+    /// is one of the chosen items, a chosen item only while it is still chosen.
+    pub fn wants_note(&self, note: &crate::notify::Note) -> bool {
+        use crate::notify::Category::*;
+        let chosen = note.item.as_deref().is_some_and(|i| self.wants_item(i));
+        match note.category {
+            Card => self.card || chosen,
+            Item => chosen,
+            c => self.wants(c),
+        }
+    }
+
+    /// Whether picking up this item sends a message (see `items_msg`).
+    pub fn wants_item(&self, item: &str) -> bool {
+        item_listed(&self.items_msg, item)
+    }
+
+    /// The item ticked on or off for messages.
+    pub fn toggle_item_msg(&mut self, item: &str) {
+        let before = self.items_msg.len();
+        self.items_msg.retain(|i| !same_item(i, item));
+        if self.items_msg.len() == before {
+            self.items_msg.push(item.trim().to_string());
         }
     }
 
@@ -1201,6 +1247,22 @@ mod tests {
         // Back to kills and Zeny: nothing kept.
         t.set_map_total("SINX", MapTotalShow::default());
         assert!(t.map_total.is_empty() && !serde_json::to_string(&t).unwrap().contains("map_total"));
+    }
+
+    /// The items chosen for messages: none in files of earlier versions (and none written then),
+    /// ticked on and off by name whatever its case and signs, kept across saving.
+    #[test]
+    fn items_chosen_for_messages() {
+        let mut t: TelegramConfig = serde_json::from_str(r#"{"pot_rules": 2}"#).unwrap();
+        assert!(t.items_msg.is_empty() && !serde_json::to_string(&t).unwrap().contains("items_msg"));
+        t.toggle_item_msg("Sieglouse Card");
+        t.toggle_item_msg("Witch Starsand");
+        assert!(t.wants_item("sieglouse card") && t.wants_item("Witch Starsand.") && !t.wants_item("Jeniffer Card"));
+        t.toggle_item_msg("WITCH STARSAND");
+        assert_eq!(t.items_msg, ["Sieglouse Card"]);
+        let back: TelegramConfig = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
+        assert_eq!(back.items_msg, ["Sieglouse Card"]);
+        assert!(!same_item("", ""), "no name is no item");
     }
 
 

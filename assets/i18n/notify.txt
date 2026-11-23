@@ -882,3 +882,13 @@ de: MVP {} kann in {} wieder erscheinen (um {}, gelernt aus den letzten Ansagen)
 en: MVP {} can appear again in {} (at {}, learned from the last announcements).
 fr: Le MVP {} peut réapparaître dans {} (à {}, appris des dernières annonces).
 es: El MVP {} puede volver a aparecer en {} (a las {}, aprendido de los últimos anuncios).
+
+de: 🎁 {} hat {} gefunden{} · {}
+en: 🎁 {} found {}{} · {}
+fr: 🎁 {} a trouvé {}{} · {}
+es: 🎁 {} ha encontrado {}{} · {}
+
+de: {} hat {} gefunden
+en: {} found {}
+fr: {} a trouvé {}
+es: {} ha encontrado {}

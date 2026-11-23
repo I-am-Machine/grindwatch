@@ -855,7 +855,7 @@ fn worker(rx: Receiver<Cmd>, state: Arc<Mutex<TgState>>, base: String, wa_base: 
                 if !cfg.any_channel() {
                     continue;
                 }
-                let why = if !cfg.wants(note.category) {
+                let why = if !cfg.wants_note(&note) {
                     Some(tr!("diese Art ist ausgeschaltet").to_string())
                 } else if cfg.silenced(&note.char, note.category) {
                     Some(tr!("für diesen Char ausgeschaltet").to_string())

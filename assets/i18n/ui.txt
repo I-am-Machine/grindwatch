@@ -2888,3 +2888,73 @@ de: Der MVP-Timer ist aus: der Tracker liest keine Ansagen, die Timer bleiben st
 en: The MVP timer is off: the tracker reads no announcements, the timers stay as they were.
 fr: Le timer MVP est désactivé : le tracker ne lit aucune annonce, les timers restent tels quels.
 es: El temporizador MVP está apagado: el tracker no lee anuncios, los temporizadores se quedan como estaban.
+
+de: Bestimmte Items gefunden
+en: Chosen items found
+fr: Objets choisis trouvés
+es: Objetos elegidos encontrados
+
+de: Eine Nachricht, sobald ein Char beim Farmen eines der gewählten Items aufhebt, höchstens eine pro Char und Item in 10 Minuten. Zur Wahl stehen jedes Item und jede Karte des Spiels; ohne Suche die Items, die deine Chars schon gefunden haben. Eine Karte hier kommt auch, wenn „Karte gefunden“ aus ist.
+en: A message as soon as a char picks up one of the chosen items while farming, at most one per char and item in 10 minutes. You can choose any item and any card of the game; without a search, the items your chars have already found. A card chosen here also comes when “Card found” is off.
+fr: Un message dès qu'un perso ramasse l'un des objets choisis en farmant, au plus un par perso et par objet en 10 minutes. Tu peux choisir n'importe quel objet et n'importe quelle carte du jeu ; sans recherche, les objets que tes persos ont déjà trouvés. Une carte choisie ici arrive aussi quand « Carte trouvée » est désactivé.
+es: Un mensaje en cuanto un pj recoge uno de los objetos elegidos mientras farmea, como mucho uno por pj y objeto cada 10 minutos. Puedes elegir cualquier objeto y cualquier carta del juego; sin búsqueda, los objetos que tus pjs ya han encontrado. Una carta elegida aquí también llega aunque «Carta encontrada» esté apagado.
+
+de: keine gewählt
+en: none chosen
+fr: aucun choisi
+es: ninguno elegido
+
+de: {} gewählt
+en: {} chosen
+fr: {} choisi(s)
+es: {} elegido(s)
+
+de: Klicken: keine Nachricht mehr für dieses Item
+en: Click: no more messages for this item
+fr: Clic : plus de message pour cet objet
+es: Clic: no más mensajes para este objeto
+
+de: Items auswählen
+en: Choose items
+fr: Choisir des objets
+es: Elegir objetos
+
+de: Item oder Monster suchen, z. B. Erzsebet
+en: Search item or monster, e.g. Erzsebet
+fr: Chercher un objet ou un monstre, p. ex. Erzsebet
+es: Buscar objeto o monstruo, p. ej. Erzsebet
+
+de: nur Karten
+en: cards only
+fr: cartes seulement
+es: solo cartas
+
+de: Noch keine Items gefunden. Die Suche findet jedes Item und jede Karte des Spiels.
+en: No items found yet. The search finds every item and every card of the game.
+fr: Aucun objet trouvé pour l'instant. La recherche trouve chaque objet et chaque carte du jeu.
+es: Aún no se ha encontrado ningún objeto. La búsqueda encuentra cada objeto y cada carta del juego.
+
+de: Kein Item des Spiels passt.
+en: No item of the game matches.
+fr: Aucun objet du jeu ne correspond.
+es: Ningún objeto del juego coincide.
+
+de: Hier stehen die Items, die deine Chars schon gefunden haben. Die Suche zeigt jedes Item und jede Karte des Spiels, auch nach dem Monster: „Erzsebet“ findet Erzsebet Card, Cute Broom und Rabbit Pattern Shirt.
+en: These are the items your chars have already found. The search shows every item and every card of the game, also by monster: “Erzsebet” finds Erzsebet Card, Cute Broom and Rabbit Pattern Shirt.
+fr: Voici les objets que tes persos ont déjà trouvés. La recherche montre chaque objet et chaque carte du jeu, aussi par monstre : « Erzsebet » trouve Erzsebet Card, Cute Broom et Rabbit Pattern Shirt.
+es: Aquí están los objetos que tus pjs ya han encontrado. La búsqueda muestra cada objeto y cada carta del juego, también por monstruo: «Erzsebet» encuentra Erzsebet Card, Cute Broom y Rabbit Pattern Shirt.
+
+de: {}× gefunden
+en: {}× found
+fr: {}× trouvé(s)
+es: {}× encontrado(s)
+
+de: von {} Monstern
+en: from {} monsters
+fr: de {} monstres
+es: de {} monstruos
+
+de: und {} weiteren
+en: and {} more
+fr: et {} autres
+es: y {} más
