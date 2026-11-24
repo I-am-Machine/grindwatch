@@ -122,6 +122,9 @@ pub struct AppConfig {
     /// MVP-Timer: the tracker reads the MVP announcements and the game's boss alarm in the chat
     /// (see `mvp`). On unless the player turns it off (the MVP sign at the top).
     pub mvp_timer: bool,
+    /// A sound (and a line in the tracker) when one of the characters fights a mini boss (see
+    /// `miniboss`). Off unless the player turns it on (the MVP sign at the top).
+    pub miniboss_sound: bool,
     /// Characters whose EXP/h comes from the steps of the Base bar (or of the share in the small
     /// character window) instead of their battle log: a click on their EXP/h (see
     /// `barsteps::by_bar`). For hunts that kill many monsters at once.
@@ -957,6 +960,7 @@ impl Default for AppConfig {
             woe_clips: false,
             woe_clip_secs: crate::deathclip::WOE_SECS_DEFAULT,
             mvp_timer: true,
+            miniboss_sound: false,
             exp_from_bar: Vec::new(),
         }
     }
@@ -1082,6 +1086,15 @@ pub fn save_mvp_timer(path: &Path, on: bool) -> Result<(), String> {
     let _guard = PART_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut cfg = AppConfig::load(path);
     cfg.mvp_timer = on;
+    cfg.save(path)
+}
+
+/// Writes the switch of the mini boss sound (`AppConfig::miniboss_sound`) into `config.json` and
+/// leaves everything else in it as it is.
+pub fn save_miniboss_sound(path: &Path, on: bool) -> Result<(), String> {
+    let _guard = PART_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cfg = AppConfig::load(path);
+    cfg.miniboss_sound = on;
     cfg.save(path)
 }
 
@@ -1445,6 +1458,12 @@ mod tests {
         let back = AppConfig::load(&p);
         assert_eq!(back.exp_from_bar, ["-Sandra-", "Holycashcow"]);
         assert!(back.death_clips && back.woe_clips);
+        // The mini boss sound: off until turned on, then kept with the rest.
+        assert!(!AppConfig::default().miniboss_sound && !back.miniboss_sound);
+        save_miniboss_sound(&p, true).unwrap();
+        let back = AppConfig::load(&p);
+        assert!(back.miniboss_sound && back.death_clips && back.woe_clips);
+        assert_eq!(back.exp_from_bar, ["-Sandra-", "Holycashcow"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

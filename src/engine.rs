@@ -4704,6 +4704,8 @@ struct Engine {
     /// Notification state per character (death, autohunt, weight steps, cards), and the events
     /// of this tick, handed to the alerts and the Telegram thread in `publish`.
     watches: HashMap<String, CharWatch>,
+    /// The characters' fights with mini bosses, for their sound (see `miniboss`).
+    minibosses: grindwatch::miniboss::Fights,
     events: Vec<NotifyEvent>,
     /// Incidents waiting for the client to show what they were (see `flush_events`), with when they came.
     held: Vec<(NotifyEvent, f64)>,
@@ -4875,6 +4877,7 @@ impl Engine {
             kills,
             front: Arc::new(Mutex::new(crate::frontfeed::FrontFeed::default())),
             watches: HashMap::new(),
+            minibosses: grindwatch::miniboss::Fights::default(),
             held: Vec::new(),
             incident_rows: IncidentRows::new(incident_log_path()),
             events: Vec::new(),
@@ -8076,6 +8079,22 @@ impl Engine {
         }
         let mut chat = self.read_chats(id, now);
         let hits = std::mem::take(&mut chat.hits);
+        // Mini bosses (when switched on, the MVP page): the first hit between a character and
+        // one brings the sound and a line on top (see `miniboss`).
+        if grindwatch::miniboss::sound_on() && !hits.is_empty() {
+            if let Some((name, map)) = self.clients.get(&id).and_then(|c| Some((c.name.clone()?, c.map.clone()))) {
+                let met = self.minibosses.fights(&name, now, &hits);
+                for boss in &met {
+                    self.alerts.push(match &map {
+                        Some(m) => trf!("{}: Miniboss {} ({})", name, boss, m),
+                        None => trf!("{}: Miniboss {}", name, boss),
+                    });
+                }
+                if !met.is_empty() && self.minibosses.ring(now) {
+                    grindwatch::miniboss::play();
+                }
+            }
+        }
         // WoE-Clips (when switched on): the character's hits on players and the players it knocked
         // down; a kill makes a clip for it and for the characters that hit that player shortly
         // before (see `deathclip::WoeWatch`).

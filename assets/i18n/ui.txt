@@ -2889,6 +2889,31 @@ en: The MVP timer is off: the tracker reads no announcements, the timers stay as
 fr: Le timer MVP est désactivé : le tracker ne lit aucune annonce, les timers restent tels quels.
 es: El temporizador MVP está apagado: el tracker no lee anuncios, los temporizadores se quedan como estaban.
 
+de: Minibosse
+en: Mini bosses
+fr: Mini-boss
+es: Minijefes
+
+de: Signalton, sobald bei einem deiner Chars ein Miniboss auftaucht (für alle Chars)
+en: Sound alert as soon as a mini boss shows up at one of your characters (for all characters)
+fr: Signal sonore dès qu'un mini-boss apparaît chez l'un de tes personnages (pour tous les personnages)
+es: Señal sonora en cuanto aparece un minijefe junto a uno de tus personajes (para todos los personajes)
+
+de: Der Tracker erkennt einen Miniboss im Kampflog: sobald er einen deiner Chars angreift oder der Char ihn (der Autohunt greift ihn an, sobald er im Bild ist). Dann kommt der Ton, und oben im Tracker steht, welcher Char an welchem Miniboss ist. Dafür müssen im Spiel die Kampfmeldungen über Schaden an sein.
+en: The tracker spots a mini boss in the battle log: as soon as it attacks one of your characters or the character attacks it (the autohunt attacks it as soon as it is on screen). Then the sound plays, and the top of the tracker says which character is at which mini boss. For this, the battle messages about damage must be on in the game.
+fr: Le tracker repère un mini-boss dans le journal de combat : dès qu'il attaque l'un de tes personnages ou que le personnage l'attaque (l'autohunt l'attaque dès qu'il est à l'écran). Le son retentit alors, et le haut du tracker indique quel personnage est à quel mini-boss. Pour cela, les messages de combat sur les dégâts doivent être activés dans le jeu.
+es: El tracker detecta un minijefe en el registro de combate: en cuanto ataca a uno de tus personajes o el personaje lo ataca (el autohunt lo ataca en cuanto está en pantalla). Entonces suena la señal, y arriba en el tracker pone qué personaje está con qué minijefe. Para ello, los mensajes de combate sobre el daño deben estar activados en el juego.
+
+de: Ton anhören
+en: Play the sound
+fr: Écouter le son
+es: Escuchar el sonido
+
+de: Minibosse: {}
+en: Mini bosses: {}
+fr: Mini-boss : {}
+es: Minijefes: {}
+
 de: Bestimmte Items gefunden
 en: Chosen items found
 fr: Objets choisis trouvés
