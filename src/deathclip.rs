@@ -1,7 +1,7 @@
 //! Clips of the game windows, written by themselves when something happens (each kind off until
 //! the player turns it on on its page):
 //! - Todes-Clips (the skull at the top): when a character dies, the seconds before it.
-//! - WoE-Clips (the Emperium at the top): every fight of one of the player's characters with a
+//! - WoE-Clips (the castle with "WoE" at the top): every fight of one of the player's characters with a
 //!   player on a map of the War of Emperium, see `WoeWatch`: the seconds before its last hit on him
 //!   and `FIGHT_AFTER` after it, where his fall shows when he fell. The game does not tell reliably
 //!   whether a player fell (its line "Du hast X kampfunfähig gemacht" may never come, and nothing

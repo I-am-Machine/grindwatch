@@ -1,5 +1,5 @@
 //! The pages of the clips (see `grindwatch::deathclip`): the death clips at the skull and the WoE
-//! clips at the Emperium among the buttons at the top. Each has its switch (off until the player
+//! clips at the castle with "WoE" among the buttons at the top. Each has its switch (off until the player
 //! turns it on), how many seconds before the event its clips hold, whether the recording of the
 //! game windows runs, its clips, and a player for them right on the page.
 
@@ -67,31 +67,36 @@ pub(super) fn paint_skull(p: &egui::Painter, c: Pos2, k: f32, col: Color32, bg: 
     }
 }
 
-/// The Emperium (our own drawing), about 14 × 20 around `c` at `k` = 1: a golden crystal standing
-/// on its point over a small stone base, its four faces lit from the upper left, a shine on the
-/// lit edge. `bright`: hovered or open.
-pub(super) fn paint_emperium(p: &egui::Painter, c: Pos2, k: f32, bright: bool) {
+/// The colour of the castle's stone in front (its towers); the word "WoE" beside it has it too.
+const CASTLE_STONE: Color32 = Color32::from_rgb(222, 216, 238);
+
+/// A castle (our own drawing), about 18 × 20 around `c` at `k` = 1: two towers with two merlons
+/// each and an arrow slit, the wall between them lower with three merlons and an arched gate,
+/// and on its middle merlon a pole with a red pennant. Gate and slits in `hole` (the button's
+/// ground, so they look cut out). `bright`: hovered or open.
+pub(super) fn paint_castle(p: &egui::Painter, c: Pos2, k: f32, bright: bool, hole: Color32) {
     let v = |x: f32, y: f32| c + Vec2::new(x * k, y * k);
+    let block = |x0: f32, y0: f32, x1: f32, y1: f32, col: Color32| p.rect_filled(Rect::from_min_max(v(x0, y0), v(x1, y1)), CornerRadius::ZERO, col);
     let lift = |col: Color32| if bright { col.gamma_multiply(1.12) } else { col };
-    let (light, mid, dark, deep) = (
-        lift(Color32::from_rgb(255, 238, 150)),
-        lift(Color32::from_rgb(255, 199, 64)),
-        lift(Color32::from_rgb(222, 146, 26)),
-        lift(Color32::from_rgb(170, 102, 18)),
-    );
-    let stone = lift(Color32::from_rgb(126, 118, 160));
-    // The base: a low trapezoid, darker at its foot.
-    p.add(egui::Shape::convex_polygon(vec![v(-6.5, 6.6), v(6.5, 6.6), v(5.0, 9.6), v(-5.0, 9.6)], stone, Stroke::NONE));
-    p.line_segment([v(-5.0, 9.6), v(5.0, 9.6)], Stroke::new(1.0 * k, stone.gamma_multiply(0.7)));
-    // The crystal: top, the waist to the left and right, its point on the base, the ridge between.
-    let (top, left, right, bottom, ridge) = (v(0.0, -10.5), v(-6.0, -2.0), v(6.0, -2.0), v(0.0, 6.0), v(1.0, -2.6));
-    p.add(egui::Shape::convex_polygon(vec![top, left, ridge], light, Stroke::NONE));
-    p.add(egui::Shape::convex_polygon(vec![top, ridge, right], mid, Stroke::NONE));
-    p.add(egui::Shape::convex_polygon(vec![left, bottom, ridge], dark, Stroke::NONE));
-    p.add(egui::Shape::convex_polygon(vec![ridge, bottom, right], deep, Stroke::NONE));
-    // The shine on the lit edge, and a spark at the top.
-    p.line_segment([v(-0.6, -9.0), v(-4.4, -2.6)], Stroke::new(0.9 * k, Color32::from_white_alpha(200)));
-    p.circle_filled(v(-1.6, -6.4), 0.9 * k, Color32::from_white_alpha(230));
+    let (front, wall, pole, red) = (lift(CASTLE_STONE), lift(Color32::from_rgb(168, 160, 198)), lift(Color32::from_rgb(140, 132, 170)), lift(Color32::from_rgb(226, 72, 88)));
+    // The flag first, the wall's merlon covers the foot of its pole.
+    p.line_segment([v(0.0, -1.0), v(0.0, -10.5)], Stroke::new(1.1 * k, pole));
+    p.add(egui::Shape::convex_polygon(vec![v(0.5, -10.5), v(5.4, -8.9), v(0.5, -7.3)], red, Stroke::NONE));
+    // The wall between the towers, set back (darker), with its merlons and the gate.
+    block(-4.5, 0.0, 4.5, 9.0, wall);
+    for x in [-4.5, -0.8, 2.9] {
+        block(x, -2.0, x + 1.6, 0.0, wall);
+    }
+    block(-2.0, 4.6, 2.0, 9.0, hole);
+    p.circle_filled(v(0.0, 4.6), 2.0 * k, hole);
+    // The towers in front, taller than the wall.
+    for (x0, x1) in [(-9.0, -4.5), (4.5, 9.0)] {
+        block(x0, -5.0, x1, 9.0, front);
+        block(x0, -7.0, x0 + 1.6, -5.0, front);
+        block(x1 - 1.6, -7.0, x1, -5.0, front);
+        let mid = (x0 + x1) / 2.0;
+        block(mid - 0.55, -2.6, mid + 0.55, 0.8, hole);
+    }
 }
 
 /// A card of the pages.
@@ -307,7 +312,12 @@ impl App {
     /// A 28 × 28 button at the top with its picture painted by `paint` (centre, background) and a
     /// dot: on (green), or its last clip failed (red).
     pub(super) fn page_button(ui: &mut egui::Ui, active: bool, on: bool, failed: bool, tip: &str, paint: impl FnOnce(&egui::Painter, Pos2, bool, Color32)) -> egui::Response {
-        let (r, resp) = ui.allocate_exact_size(Vec2::new(28.0, 28.0), Sense::click());
+        Self::page_button_wide(ui, 28.0, active, on, failed, tip, |p, r, lit, bg| paint(p, r.center(), lit, bg))
+    }
+
+    /// The same, `width` wide (a picture with a word beside it); `paint` gets the whole button.
+    pub(super) fn page_button_wide(ui: &mut egui::Ui, width: f32, active: bool, on: bool, failed: bool, tip: &str, paint: impl FnOnce(&egui::Painter, Rect, bool, Color32)) -> egui::Response {
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(width, 28.0), Sense::click());
         let p = ui.painter();
         let lit = active || resp.hovered();
         let bg = if active {
@@ -320,7 +330,7 @@ impl App {
         if lit {
             p.rect_filled(r, CornerRadius::same(7), bg);
         }
-        paint(p, r.center(), lit, bg);
+        paint(p, r, lit, bg);
         let dot = if failed {
             Some(BAD)
         } else if on {
@@ -342,11 +352,18 @@ impl App {
         Self::page_button(ui, active, deathclip::enabled(), failed, tip, |p, c, lit, bg| paint_skull(p, c + Vec2::new(0.0, 0.5), 0.88, if lit { TEXT } else { BONE }, bg))
     }
 
-    /// The Emperium among the buttons at the top: opens the page of the WoE clips.
-    pub(super) fn emperium_button(ui: &mut egui::Ui, active: bool) -> egui::Response {
+    /// The castle with the word "WoE" beside it among the buttons at the top: opens the page of the
+    /// WoE clips. The word is the same in every language; its dot sits right of it.
+    pub(super) fn woe_button(ui: &mut egui::Ui, active: bool) -> egui::Response {
         let failed = deathclip::state().last_woe.is_some_and(|(_, f)| f);
         let tip = tr!("WoE-Clips: jeder Kampf deiner Chars gegen einen Spieler im WoE, aus dem Fenster des Chars");
-        Self::page_button(ui, active, deathclip::woe_enabled(), failed, tip, |p, c, lit, _| paint_emperium(p, c + Vec2::new(0.0, -0.5), 0.95, lit))
+        let word = ui.painter().layout_no_wrap("WoE".to_string(), semi(12.0), Color32::PLACEHOLDER);
+        let (pad, castle, gap) = (5.0, 16.0, 4.0);
+        let width = pad + castle + gap + word.size().x + 11.0;
+        Self::page_button_wide(ui, width, active, deathclip::woe_enabled(), failed, tip, |p, r, lit, bg| {
+            paint_castle(p, Pos2::new(r.left() + pad + castle / 2.0, r.center().y + 0.6), 0.86, lit, bg);
+            p.galley(Pos2::new(r.left() + pad + castle + gap, r.center().y - word.size().y / 2.0), word, if lit { TEXT } else { CASTLE_STONE });
+        })
     }
 
     /// Ends playing on the pages that are not open (each player's thread stops with it).
@@ -481,7 +498,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 let (r, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
-                paint_emperium(ui.painter(), r.center(), 0.95, false);
+                paint_castle(ui.painter(), r.center() + Vec2::new(0.0, 0.8), 0.95, false, SURFACE);
                 ui.label(RichText::new(tr!("WoE-Clips")).font(semi(14.5)).color(TEXT));
             });
             ui.add_space(8.0);

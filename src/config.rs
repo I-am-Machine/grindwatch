@@ -115,7 +115,7 @@ pub struct AppConfig {
     pub death_clip_secs: u32,
     /// WoE-Clips: a clip when one of the characters knocks a player down, for it and the ones that
     /// hit that player shortly before (see `deathclip`). Off until the player turns it on (the
-    /// Emperium at the top).
+    /// castle with "WoE" at the top).
     pub woe_clips: bool,
     /// Seconds before the kill a WoE clip holds.
     pub woe_clip_secs: u32,
