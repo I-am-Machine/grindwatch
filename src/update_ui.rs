@@ -488,12 +488,12 @@ pub(super) fn donate_window_body(ui: &mut egui::Ui, card_url: &str, iban: &str) 
     }
 }
 
-/// The heartbeat of the "Spenden" button, so players notice it: every `BEAT_EVERY` seconds a
-/// double beat ("lub-dub", `heartbeat`) that grows the heart and lights it and the button up,
-/// and a pink ring that leaves the button and fades within `BEAT_LEN`; still in between. Only
-/// the beats repaint (about 30 frames a second), so between them the tracker stays as quiet as
-/// before.
-const BEAT_EVERY: f64 = 3.0;
+/// The heartbeat of the "Spenden" button, so players notice it without it getting in the way:
+/// once a minute a double beat ("lub-dub", `heartbeat`) that grows the heart a little and lights
+/// it and the button up, and a faint ring that leaves the button and fades within `BEAT_LEN`;
+/// still in between (every 3 seconds with a bright ring was far too pushy, 24.11.2026). Only the
+/// beats repaint (about 30 frames a second), so between them the tracker stays as quiet as before.
+const BEAT_EVERY: f64 = 60.0;
 const BEAT_LEN: f64 = 0.9;
 
 /// The beat `t` seconds into its cycle: 0 at rest, 1 at the top of the first beat, 0.6 at the
@@ -520,17 +520,17 @@ fn donate_button(ui: &mut egui::Ui, open: bool) -> egui::Response {
         };
         let p = ui.painter();
         // The ring: from the button's edge outwards into the footer's margins (3 points above,
-        // the footer has 4), thinner and fainter as it goes.
+        // the footer has 4), thinner and fainter as it goes, never stronger than half.
         if let Some(k) = ring {
-            let fade = (1.0 - k) * (1.0 - k);
-            p.rect_stroke(r.expand2(Vec2::new(7.0, 3.0) * k), CornerRadius::same(10 + (3.0 * k) as u8), egui::Stroke::new(2.0 - k, DONATE_PINK.gamma_multiply(fade)), egui::StrokeKind::Outside);
+            let fade = 0.5 * (1.0 - k) * (1.0 - k);
+            p.rect_stroke(r.expand2(Vec2::new(7.0, 3.0) * k), CornerRadius::same(10 + (3.0 * k) as u8), egui::Stroke::new(1.5 - k, DONATE_PINK.gamma_multiply(fade)), egui::StrokeKind::Outside);
         }
         let strong = resp.hovered() || open;
-        let (alpha, edge) = if strong { (80.0, 1.0) } else { (46.0 + 110.0 * beat, 0.7 + 0.3 * beat) };
+        let (alpha, edge) = if strong { (80.0, 1.0) } else { (46.0 + 60.0 * beat, 0.7 + 0.3 * beat) };
         let fill = Color32::from_rgba_unmultiplied(240, 98, 132, alpha.round() as u8);
         p.rect(r, CornerRadius::same(10), fill, egui::Stroke::new(1.0, DONATE_PINK.gamma_multiply(edge)), egui::StrokeKind::Inside);
-        let heart = DONATE_PINK.lerp_to_gamma(Color32::from_rgb(255, 214, 224), 0.6 * beat);
-        paint_heart(p, Pos2::new(r.left() + 8.0 + 5.5, r.center().y), heart, 1.0 + 0.5 * beat);
+        let heart = DONATE_PINK.lerp_to_gamma(Color32::from_rgb(255, 214, 224), 0.3 * beat);
+        paint_heart(p, Pos2::new(r.left() + 8.0 + 5.5, r.center().y), heart, 1.0 + 0.35 * beat);
         p.galley(Pos2::new(r.left() + 8.0 + 11.0 + 5.0, r.center().y - galley.size().y / 2.0), galley, TEXT);
     }
     resp
