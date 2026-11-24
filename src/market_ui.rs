@@ -980,28 +980,43 @@ impl App {
         resp
     }
 
-    /// The market button in the header: a small stall with an awning.
+    /// The market button in the header: a market stall (our own drawing) with a red and white
+    /// striped awning, wooden posts and counter, and a Red and a Blue Potion on the counter, the
+    /// goods of the game's stores. Brighter while hovered or open.
     pub(super) fn market_button(ui: &mut egui::Ui, active: bool) -> egui::Response {
         let (r, resp) = ui.allocate_exact_size(Vec2::new(28.0, 28.0), Sense::click());
         let p = ui.painter();
-        if resp.hovered() || active {
+        let lit = resp.hovered() || active;
+        if lit {
             p.rect_filled(r, CornerRadius::same(7), if active { LINE } else { SURFACE });
         }
-        let col = if active || resp.hovered() { TEXT } else { MUTED };
-        let c = r.center();
-        let (left, right, top) = (c.x - 8.0, c.x + 8.0, c.y - 8.0);
-        // Awning in four stripes with a scalloped edge.
-        for i in 0..4 {
-            let x = left + i as f32 * 4.0;
-            let fill = if i % 2 == 0 { BASE } else { col };
-            p.rect_filled(Rect::from_min_max(Pos2::new(x, top), Pos2::new(x + 4.0, top + 5.0)), CornerRadius::ZERO, fill);
-            p.circle_filled(Pos2::new(x + 2.0, top + 5.0), 2.0, fill);
+        let lift = |col: Color32| if lit { col.gamma_multiply(1.12) } else { col };
+        let (red, cream) = (lift(Color32::from_rgb(222, 68, 84)), lift(Color32::from_rgb(244, 234, 214)));
+        let (wood, board) = (lift(Color32::from_rgb(146, 96, 56)), lift(Color32::from_rgb(196, 138, 82)));
+        let c = r.center() + Vec2::new(0.0, 0.5);
+        let v = |x: f32, y: f32| c + Vec2::new(x, y);
+        let block = |x0: f32, y0: f32, x1: f32, y1: f32, col: Color32| p.rect_filled(Rect::from_min_max(v(x0, y0), v(x1, y1)), CornerRadius::ZERO, col);
+        // The posts behind everything.
+        for x in [-8.0, 8.0] {
+            p.line_segment([v(x, -4.0), v(x, 7.5)], Stroke::new(1.6, wood));
         }
-        // Posts and counter.
-        let s = Stroke::new(1.4, col);
-        p.line_segment([Pos2::new(left + 1.0, top + 7.0), Pos2::new(left + 1.0, c.y + 8.0)], s);
-        p.line_segment([Pos2::new(right - 1.0, top + 7.0), Pos2::new(right - 1.0, c.y + 8.0)], s);
-        p.rect_stroke(Rect::from_min_max(Pos2::new(left - 0.5, c.y + 2.0), Pos2::new(right + 0.5, c.y + 7.5)), CornerRadius::same(1), s, StrokeKind::Middle);
+        // The awning: four stripes, red and cream, each with a round edge below.
+        for i in 0..4 {
+            let x = -9.5 + i as f32 * 4.75;
+            let fill = if i % 2 == 0 { red } else { cream };
+            block(x, -10.0, x + 4.75, -5.5, fill);
+            p.circle_filled(v(x + 2.375, -5.5), 2.375, fill);
+        }
+        // Two potions standing on the counter: a round bottle, its neck, a cork and a shine.
+        for (x, liquid) in [(-3.6, lift(Color32::from_rgb(226, 52, 64))), (3.4, lift(Color32::from_rgb(76, 136, 238)))] {
+            p.circle_filled(v(x, 0.3), 2.7, liquid);
+            block(x - 0.8, -3.6, x + 0.8, -1.8, liquid);
+            block(x - 1.0, -4.6, x + 1.0, -3.4, board);
+            p.circle_filled(v(x - 0.9, -0.5), 0.75, Color32::from_white_alpha(210));
+        }
+        // The counter: a light board on top of the wooden front.
+        block(-10.0, 3.0, 10.0, 8.5, wood);
+        block(-10.0, 3.0, 10.0, 4.4, board);
         resp
     }
 

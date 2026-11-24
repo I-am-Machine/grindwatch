@@ -1526,7 +1526,7 @@ pub struct App {
     /// The page of the death clips is open (skull at the top), and its state.
     show_clips: bool,
     clips: clips_ui::ClipsUi,
-    /// The page of the WoE clips is open (Emperium at the top), and its state.
+    /// The page of the WoE clips is open (the castle with "WoE" at the top), and its state.
     show_woe: bool,
     /// The MVP page is open (the MVP sign at the top).
     show_mvp: bool,
@@ -4552,7 +4552,7 @@ impl eframe::App for App {
                         self.notify = None;
                         self.show_market = false;
                     }
-                    if Self::emperium_button(ui, self.show_woe).clicked() {
+                    if Self::woe_button(ui, self.show_woe).clicked() {
                         self.show_woe = !self.show_woe;
                         self.show_mvp = false;
                         self.show_clips = false;
