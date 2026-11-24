@@ -484,6 +484,16 @@ en: {}: Autohunt stuck, standing still without EXP
 fr: {} : Autohunt bloqué, immobile sans EXP
 es: {}: Autohunt atascado, quieto sin EXP
 
+de: {}: Miniboss {} ({})
+en: {}: Mini boss {} ({})
+fr: {} : Mini-boss {} ({})
+es: {}: Minijefe {} ({})
+
+de: {}: Miniboss {}
+en: {}: Mini boss {}
+fr: {} : Mini-boss {}
+es: {}: Minijefe {}
+
 de: {}: Verbindung zum Server getrennt
 en: {}: disconnected from the server
 fr: {} : déconnecté du serveur

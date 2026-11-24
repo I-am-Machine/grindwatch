@@ -1,10 +1,11 @@
 //! The MVP page: the MVP sign among the buttons at the top (see `grindwatch::mvp`). What the game
 //! said about each MVP (appeared, defeated, the boss alarm's time) and when it appears next as
-//! far as that is known, the switches (the timer itself, the messages, the reminders) and the
-//! lines read lately.
+//! far as that is known, the switches (the timer itself, the messages, the reminders), the sound
+//! when a character meets a mini boss (see `grindwatch::miniboss`) and the lines read lately.
 
 use super::{reg, semi, App, CARD_EDGE, GOOD, MUTED, SURFACE, TEXT, WARN};
 use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
+use grindwatch::miniboss;
 use grindwatch::mvp::{self, Timer};
 use grindwatch::notify::duration_words;
 use grindwatch::telegram::Cmd;
@@ -125,6 +126,34 @@ impl App {
                 ui.add_space(4.0);
                 note(ui, tr!("Der MVP-Timer ist aus: der Tracker liest keine Ansagen, die Timer bleiben stehen, wie sie waren."), 12.0, WARN);
             }
+        });
+        ui.add_space(10.0);
+        // The mini bosses: one switch for all characters, a sound when one of them meets one.
+        card(ui, |ui| {
+            ui.label(RichText::new(tr!("Minibosse")).font(semi(13.5)).color(TEXT));
+            ui.add_space(6.0);
+            let on = miniboss::sound_on();
+            if Self::switch_row(ui, on, tr!("Signalton, sobald bei einem deiner Chars ein Miniboss auftaucht (für alle Chars)")) {
+                miniboss::set_sound(!on);
+                let _ = grindwatch::config::save_miniboss_sound(&grindwatch::config::config_path(), !on);
+                // Turned on: how it sounds.
+                if !on {
+                    miniboss::play();
+                }
+            }
+            ui.add_space(4.0);
+            note(
+                ui,
+                tr!("Der Tracker erkennt einen Miniboss im Kampflog: sobald er einen deiner Chars angreift oder der Char ihn (der Autohunt greift ihn an, sobald er im Bild ist). Dann kommt der Ton, und oben im Tracker steht, welcher Char an welchem Miniboss ist. Dafür müssen im Spiel die Kampfmeldungen über Schaden an sein."),
+                12.0,
+                MUTED,
+            );
+            ui.add_space(6.0);
+            if ui.button(RichText::new(tr!("Ton anhören")).font(semi(12.0)).color(TEXT)).clicked() {
+                miniboss::play();
+            }
+            ui.add_space(6.0);
+            note(ui, &trf!("Minibosse: {}", miniboss::MINIBOSSES.join(", ")), 11.0, MUTED);
         });
         ui.add_space(10.0);
         let book = mvp::book();

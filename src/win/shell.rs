@@ -12,6 +12,7 @@ use windows::Win32::System::Registry::{
 };
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::System::Diagnostics::Debug::MessageBeep;
+use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -425,6 +426,14 @@ pub fn flash(w: Window) {
 pub fn beep() {
     unsafe {
         let _ = MessageBeep(MB_ICONEXCLAMATION);
+    }
+}
+
+/// Plays a WAV file held in memory without waiting for it (ends a sound of the tracker still
+/// playing). Windows reads the bytes while it plays them, hence `'static`.
+pub fn play_wav(wav: &'static [u8]) {
+    unsafe {
+        let _ = PlaySoundW(PCWSTR(wav.as_ptr().cast()), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
     }
 }
 
