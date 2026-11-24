@@ -443,11 +443,15 @@ fn card_link(card_url: &str, lang: &str) -> String {
 pub(super) fn donate_window_body(ui: &mut egui::Ui, card_url: &str, iban: &str) {
     let copied_id = egui::Id::new("spende-kopiert");
     ui.set_width(330.0);
+    // Why a donation matters: what Grindwatch costs to run and to make, and what even a small
+    // one says.
+    ui.label(RichText::new(tr!("Grindwatch ist kostenlos. Der Marktserver kostet mich aber jeden Monat Geld, und ich stecke viele Stunden in die Entwicklung.")).font(reg(12.5)).color(TEXT));
+    ui.add_space(6.0);
+    ui.label(RichText::new(tr!("Schon eine kleine Spende zeigt mir, dass du Grindwatch wirklich brauchst und ich es weiterentwickeln soll.")).font(reg(12.5)).color(TEXT));
+    ui.add_space(10.0);
     if card_url.is_empty() {
-        ui.label(RichText::new(tr!("Grindwatch ist kostenlos. Wer den Marktserver mittragen will, kann per Überweisung spenden:")).font(reg(12.5)).color(TEXT));
+        ui.label(RichText::new(tr!("Per Überweisung:")).font(semi(12.5)).color(TEXT));
     } else {
-        ui.label(RichText::new(tr!("Grindwatch ist kostenlos. Wer den Marktserver mittragen will, kann spenden, mit Karte oder per Überweisung.")).font(reg(12.5)).color(TEXT));
-        ui.add_space(8.0);
         let card = egui::Button::new(RichText::new(tr!("Mit Karte spenden")).font(semi(13.5)).color(Color32::WHITE)).fill(DONATE_PINK).min_size(Vec2::new(330.0, 32.0));
         if ui.add(card).on_hover_text(card_url).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             platform::open(&card_link(card_url, grindwatch::i18n::lang().code()));
@@ -484,28 +488,60 @@ pub(super) fn donate_window_body(ui: &mut egui::Ui, card_url: &str, iban: &str) 
     }
 }
 
+/// The heartbeat of the "Spenden" button, so players notice it: every `BEAT_EVERY` seconds a
+/// double beat ("lub-dub", `heartbeat`) that grows the heart and lights it and the button up,
+/// and a pink ring that leaves the button and fades within `BEAT_LEN`; still in between. Only
+/// the beats repaint (about 30 frames a second), so between them the tracker stays as quiet as
+/// before.
+const BEAT_EVERY: f64 = 3.0;
+const BEAT_LEN: f64 = 0.9;
+
+/// The beat `t` seconds into its cycle: 0 at rest, 1 at the top of the first beat, 0.6 at the
+/// top of the second, which follows right after it.
+fn heartbeat(t: f64) -> f32 {
+    let bump = |at: f64, len: f64, top: f64| if (at..at + len).contains(&t) { top * (std::f64::consts::PI * (t - at) / len).sin() } else { 0.0 };
+    (bump(0.0, 0.2, 1.0) + bump(0.26, 0.22, 0.6)) as f32
+}
+
 /// The "Spenden" button of the footer: a small heart (our own drawing) and the word on a pink
-/// ground with a pink edge, brighter while hovered or while its window is open.
+/// ground with a pink edge, brighter while hovered or while its window is open. While the window
+/// is closed the heart beats (`heartbeat`), the button lights up with it and a ring leaves it.
 fn donate_button(ui: &mut egui::Ui, open: bool) -> egui::Response {
     let galley = ui.painter().layout_no_wrap(tr!("Spenden").to_string(), semi(11.5), Color32::PLACEHOLDER);
     let (r, resp) = ui.allocate_exact_size(Vec2::new(8.0 + 11.0 + 5.0 + galley.size().x + 9.0, 20.0), Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     if ui.is_rect_visible(r) {
+        let (beat, ring) = if open {
+            (0.0, None)
+        } else {
+            let t = ui.input(|i| i.time) % BEAT_EVERY;
+            ui.ctx().request_repaint_after(Duration::from_secs_f64(if t < BEAT_LEN { 1.0 / 30.0 } else { BEAT_EVERY - t }));
+            (heartbeat(t), (t < BEAT_LEN).then_some((t / BEAT_LEN) as f32))
+        };
         let p = ui.painter();
+        // The ring: from the button's edge outwards into the footer's margins (3 points above,
+        // the footer has 4), thinner and fainter as it goes.
+        if let Some(k) = ring {
+            let fade = (1.0 - k) * (1.0 - k);
+            p.rect_stroke(r.expand2(Vec2::new(7.0, 3.0) * k), CornerRadius::same(10 + (3.0 * k) as u8), egui::Stroke::new(2.0 - k, DONATE_PINK.gamma_multiply(fade)), egui::StrokeKind::Outside);
+        }
         let strong = resp.hovered() || open;
-        let fill = Color32::from_rgba_unmultiplied(240, 98, 132, if strong { 80 } else { 46 });
-        p.rect(r, CornerRadius::same(10), fill, egui::Stroke::new(1.0, DONATE_PINK.gamma_multiply(if strong { 1.0 } else { 0.7 })), egui::StrokeKind::Inside);
-        paint_heart(p, Pos2::new(r.left() + 8.0 + 5.5, r.center().y), DONATE_PINK);
+        let (alpha, edge) = if strong { (80.0, 1.0) } else { (46.0 + 110.0 * beat, 0.7 + 0.3 * beat) };
+        let fill = Color32::from_rgba_unmultiplied(240, 98, 132, alpha.round() as u8);
+        p.rect(r, CornerRadius::same(10), fill, egui::Stroke::new(1.0, DONATE_PINK.gamma_multiply(edge)), egui::StrokeKind::Inside);
+        let heart = DONATE_PINK.lerp_to_gamma(Color32::from_rgb(255, 214, 224), 0.6 * beat);
+        paint_heart(p, Pos2::new(r.left() + 8.0 + 5.5, r.center().y), heart, 1.0 + 0.5 * beat);
         p.galley(Pos2::new(r.left() + 8.0 + 11.0 + 5.0, r.center().y - galley.size().y / 2.0), galley, TEXT);
     }
     resp
 }
 
-/// A heart about 11 × 10 around `c`: two round tops and the point below.
-fn paint_heart(p: &egui::Painter, c: Pos2, col: Color32) {
-    p.circle_filled(c + Vec2::new(-2.6, -1.6), 2.9, col);
-    p.circle_filled(c + Vec2::new(2.6, -1.6), 2.9, col);
-    p.add(egui::Shape::convex_polygon(vec![c + Vec2::new(-5.4, -0.9), c + Vec2::new(5.4, -0.9), c + Vec2::new(0.0, 4.6)], col, egui::Stroke::NONE));
+/// A heart about 11 × 10 around `c`, times `scale`: two round tops and the point below.
+fn paint_heart(p: &egui::Painter, c: Pos2, col: Color32, scale: f32) {
+    let at = |x: f32, y: f32| c + Vec2::new(x, y) * scale;
+    p.circle_filled(at(-2.6, -1.6), 2.9 * scale, col);
+    p.circle_filled(at(2.6, -1.6), 2.9 * scale, col);
+    p.add(egui::Shape::convex_polygon(vec![at(-5.4, -0.9), at(5.4, -0.9), at(0.0, 4.6)], col, egui::Stroke::NONE));
 }
 
 /// What is new in the release (`notes_plain` of its Markdown), in a box that scrolls past 220
@@ -529,5 +565,15 @@ mod tests {
         assert!(DONATE_CARD_URL.starts_with("https://") && !DONATE_CARD_URL.contains('?'));
         assert_eq!(card_link(DONATE_CARD_URL, "fr"), format!("{DONATE_CARD_URL}?lang=fr"));
         assert_eq!(card_link("https://x.example/spende?a=1", "de"), "https://x.example/spende?a=1&lang=de");
+    }
+
+    #[test]
+    fn the_heart_beats_twice_then_rests() {
+        assert!((heartbeat(0.1) - 1.0).abs() < 1e-3, "{}", heartbeat(0.1));
+        assert!((heartbeat(0.37) - 0.6).abs() < 1e-3, "{}", heartbeat(0.37));
+        for t in [0.0, 0.23, 0.5, BEAT_LEN, 2.0, BEAT_EVERY - 0.01] {
+            assert!(heartbeat(t).abs() < 1e-3, "{t}: {}", heartbeat(t));
+        }
+        assert!(BEAT_LEN < BEAT_EVERY);
     }
 }
