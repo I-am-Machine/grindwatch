@@ -1,4 +1,5 @@
-//! The short item names of this PC's game client: `tools/kurznamen.py` writes them into the
+//! The short item names of this PC's game client: the button on the market page
+//! ([`crate::kurznamen_spiel`]) or `tools/kurznamen.py` writes them into the
 //! client's `System\iteminfo_enUS.lub` ("BluePot" for Blue Potion, "C-BlackWitchHatEarf(B)" for
 //! "[Costume] Black Witch Hat with Earflaps (Bound)") and the star crumbs of forged weapons into
 //! its data.grf ("VVVS " for "Very Very Very Strong"), because the game draws every letter of a

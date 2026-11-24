@@ -22,6 +22,8 @@ the loot reader still send the game's full names). `--zurueck` puts the original
     [--spiel C:\Gravity\RagnarokZero]
 
 A client patch writes the game's files anew (full names again): run `--anwenden` once more.
+Grindwatch's market page does the same with a button (src/kurznamen_spiel.rs, same files and
+state, `voll-lassen.txt` there for names that keep their full name); either may undo the other.
 The other tools that read the client's item names (item_names.py and its kin) read the kept
 original through `iteminfo_path`, never the short names.
 """
@@ -402,8 +404,19 @@ def letters(s):
     return sum(c.isalnum() for c in s)
 
 
-def shorten_all(names):
-    """A short name for each of `names`, as {name: short}; a name kept as it is maps to itself.
+def keep_full():
+    """The keys of the names that keep their full name: `voll-lassen.txt` in the keep folder, a
+    game name a line ("#" a remark). Grindwatch's button reads the same file."""
+    try:
+        with open(os.path.join(keep_dir(), "voll-lassen.txt"), encoding="utf-8-sig") as r:
+            return {key(l.strip()) for l in r if l.strip() and not l.strip().startswith("#")}
+    except OSError:
+        return set()
+
+
+def shorten_all(names, keep=frozenset()):
+    """A short name for each of `names`, as {name: short}; a name kept as it is maps to itself,
+    so does each whose key is in `keep`.
     Two names the tracker keys alike are one item to it (`key`), so one short name serves both.
     A short name is never what the tracker keys another item as, nor another item's short
     name, and has four letters or digits at least: a name whose short form would clash takes the
@@ -411,7 +424,7 @@ def shorten_all(names):
     groups = {}
     for n in names:
         groups.setdefault(key(n), []).append(n)
-    level = {n: 0 for n in names}
+    level = {n: len(LEVELS) if key(n) in keep else 0 for n in names}
     while True:
         short = {n: short_name(n, level[n]) for n in names}
         by_key = {}
@@ -628,7 +641,7 @@ def shortened_lub(original):
         raise ValueError("iteminfo_enUS.lub hat schon kurze Namen und kein Original ist da")
     before = item_table(original)
     names = display_names(before)
-    short = shorten_all(names)
+    short = shorten_all(names, keep_full())
     f = load_lub(original)
     if dump_lub(f) != original:
         raise ValueError("lub not written back byte for byte, nothing changed")

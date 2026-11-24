@@ -155,6 +155,73 @@ fn maps_note() -> &'static str {
     tr!("Gesendet wird pro Char und Map: die Map, was aufgehoben wurde (Items und Menge), Gewicht, Base-EXP und Kills mit der jeweils gemessenen Zeit, das Base-Level, die Klasse (aus dem Charakterfenster), ob er in einer Party war, und die Uhrzeit. Dazu für die EXP-Tabelle Strecken des EXP-Balkens: das Level, von welchem bis zu welchem Pixel der Balken lief und wie viel Base-EXP der Kampflog dazwischen zeigte. Kein Charname: ein Char ist nur eine Zufallskennung, die ohne deinen PC keinem Namen zuzuordnen ist.")
 }
 
+/// What the button for short item names in the game does, on hover.
+fn short_names_tip() -> &'static str {
+    tr!("Grindwatch schreibt dafür kurze Itemnamen (BluePot statt Blue Potion, HydraC statt Hydra Card) in die Item-Datei des Spiels auf diesem PC (iteminfo_enUS.lub im Ordner System, die englischen Namen) und hebt das Original auf. Ein weiterer Klick stellt es wieder her. So muss das Spiel in jedem Bild weniger Buchstaben zeichnen, vor allem bei vielen Verkaufsständen. Die Sterne geschmiedeter Waffen werden zu VS, VVS und VVVS: sie stehen in der data.grf, die sich nur ändern lässt, wenn kein Client läuft, und darauf wartet Grindwatch von selbst. Grindwatch erkennt kurze und volle Namen und schickt an den Markt immer die vollen. Nach einem Patch des Spiels stehen wieder die vollen Namen da: dann noch einmal klicken.")
+}
+
+/// On the market page, where this PC has the game: the button that writes short item names into
+/// its client or puts the game's back (`kurznamen_spiel`), with the note that a client shows them
+/// only after its restart.
+fn short_names_box(ui: &mut egui::Ui) {
+    use grindwatch::kurznamen_spiel::{self as kurz, Client, Failure, Outcome};
+    let s = kurz::status();
+    if s.client == Client::Missing {
+        return;
+    }
+    ui.add_space(8.0);
+    egui::Frame::NONE.fill(SURFACE).corner_radius(10).inner_margin(egui::Margin::symmetric(12, 9)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let short = s.client == Client::Short;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            let label = if s.busy {
+                tr!("Einen Moment…")
+            } else if short {
+                tr!("Originalnamen im Spiel zurückholen")
+            } else {
+                tr!("Namen im Spiel kürzen")
+            };
+            let button = egui::Button::new(RichText::new(label).font(semi(12.5)).color(TEXT)).fill(BG).stroke(Stroke::new(1.0, LINE)).corner_radius(8);
+            let enabled = !s.busy && s.client != Client::Foreign;
+            if ui.add_enabled(enabled, button).on_hover_text(short_names_tip()).on_disabled_hover_text(short_names_tip()).clicked() {
+                kurz::start(!short);
+            }
+            let now = match s.client {
+                Client::Short => tr!("Im Spiel stehen die kurzen Namen."),
+                Client::Foreign => tr!("Die Item-Datei des Spiels hat schon kurze Namen, die nicht von Grindwatch sind: Grindwatch lässt sie, wie sie ist."),
+                Client::Original | Client::Missing => tr!("Im Spiel stehen die vollen Namen. Grau neben jedem Item steht, wie es gekürzt hieße."),
+            };
+            ui.add(egui::Label::new(RichText::new(now).font(reg(12.0)).color(MUTED)).wrap());
+        });
+        ui.add_space(4.0);
+        ui.add(egui::Label::new(RichText::new(tr!("Wichtig: Das Spiel liest die Namen nur beim Start. Jeder Client, der gerade läuft, zeigt die alten Namen, bis du ihn neu startest.")).font(reg(11.5)).color(WARN)).wrap());
+        let line = |ui: &mut egui::Ui, text: String, color: Color32| {
+            ui.add_space(3.0);
+            ui.add(egui::Label::new(RichText::new(text).font(reg(11.5)).color(color)).wrap());
+        };
+        match &s.outcome {
+            Some(Outcome::Shortened(n)) => line(ui, trf!("{} Namen gekürzt. Starte das Spiel neu, dann siehst du sie.", fmt_int(*n as u64)), GOOD),
+            Some(Outcome::Restored) => line(ui, tr!("Die Originalnamen sind zurück. Starte das Spiel neu, dann siehst du sie.").into(), GOOD),
+            Some(Outcome::Failed(Failure::Foreign)) => line(ui, tr!("Nichts geändert: Die Item-Datei des Spiels hat kurze Namen, die nicht von Grindwatch sind.").into(), BAD),
+            Some(Outcome::Failed(Failure::Io(e))) => line(ui, trf!("Nichts geändert: Eine Datei des Spiels ließ sich nicht schreiben ({}).", e), BAD),
+            Some(Outcome::Failed(Failure::Check(e))) => line(ui, trf!("Nichts geändert: Die gekürzte Datei war nicht so, wie sie sein muss ({}).", e), BAD),
+            None => {}
+        }
+        match s.waiting {
+            Some(true) => line(ui, tr!("Die Sterne geschmiedeter Waffen (VVVS statt Very Very Very Strong) stehen in der data.grf. Die lässt sich nur ändern, wenn kein Client läuft: Grindwatch macht das von selbst, sobald alle Clients zu sind.").into(), MUTED),
+            Some(false) => line(ui, tr!("Die Sterne geschmiedeter Waffen kommen zurück, sobald alle Clients zu sind (vorher lässt sich die data.grf nicht ändern). Grindwatch macht das von selbst.").into(), MUTED),
+            None => {}
+        }
+        if let Some(e) = &s.stars_failed {
+            line(ui, trf!("Die Sterne geschmiedeter Waffen ließen sich nicht ändern ({}).", e), BAD);
+        }
+        if s.busy || s.waiting.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(500));
+        }
+    });
+}
+
 #[derive(Default)]
 pub(super) struct MarketUi {
     /// The item name searched for (a part of the name is enough), and, when the affix search is
@@ -1070,6 +1137,7 @@ impl App {
             });
         });
         ui.add(egui::Label::new(RichText::new(tr!("Preise aus Verkaufsständen und Kauf-Shops, gesammelt von allen Grindwatch-Nutzern.")).font(reg(12.0)).color(MUTED)).wrap());
+        short_names_box(ui);
         ui.add_space(10.0);
         self.market_search(ui, &st);
         if let Some(pick) = self.market.selected.clone() {
@@ -1856,6 +1924,10 @@ impl MarketUi {
         }
         let by = self.list_sort;
         let hits = sorted_hits(hits, by, search);
+        // The short names beside the items are being worked out (once, a moment).
+        if grindwatch::kurznamen_spiel::preview_pending() {
+            ui.ctx().request_repaint_after(Duration::from_millis(300));
+        }
         if !search {
             let place = self.kind_filter.map_or(String::new(), |k| format!(" {}", kind_place(k)));
             let items = hits.iter().map(|h| h.item.as_str()).collect::<std::collections::HashSet<_>>().len();
@@ -1918,7 +1990,15 @@ impl MarketUi {
         App::paint_icon(p, tex, r.left() + 8.0, mid);
         let x = r.left() + 42.0;
         let name = pick.name();
-        p.text(Pos2::new(x, mid - 8.0), Align2::LEFT_CENTER, cut(&name, (room / 7.4).max(12.0) as usize), reg(13.5), TEXT);
+        // Beside the name, grey: the item's short name in this PC's client (`kurznamen_spiel`),
+        // shortened there or not; the name gives it room up to 40 % of its own.
+        let short_name = grindwatch::kurznamen_spiel::short_of(&h.item);
+        let short = short_name.clone().map(|s| p.layout_no_wrap(s, reg(11.5), MUTED));
+        let name_room = short.as_ref().map_or(room, |g| (room - g.size().x - 10.0).max(room * 0.6));
+        let at = p.text(Pos2::new(x, mid - 8.0), Align2::LEFT_CENTER, cut(&name, (name_room / 7.4).max(12.0) as usize), reg(13.5), TEXT);
+        if let Some(g) = short.filter(|g| at.right() + 8.0 + g.size().x <= x + room) {
+            p.galley(Pos2::new(at.right() + 8.0, mid - 8.0 - g.size().y / 2.0), g, MUTED);
+        }
         if let Some(g) = options {
             p.galley(Pos2::new(x, mid + 1.0), g, AFFIX);
         }
@@ -1966,7 +2046,8 @@ impl MarketUi {
                 None
             }
         };
-        let tip: Vec<String> = pick.variant.then(|| variant_tip(&pick)).into_iter().chain(group.map(|n| group_tip(n, self.kind_filter))).chain(tip).collect();
+        let short_tip = short_name.map(|s| trf!("Kurzname im Spiel: {}", s));
+        let tip: Vec<String> = pick.variant.then(|| variant_tip(&pick)).into_iter().chain(group.map(|n| group_tip(n, self.kind_filter))).chain(tip).chain(short_tip).collect();
         let row = if tip.is_empty() { row } else { row.on_hover_text(tip.join("\n\n")) };
         if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.selected = Some(pick.clone());
@@ -2044,6 +2125,10 @@ impl MarketUi {
                 } else {
                     ui.add(egui::Label::new(affix_job(&pick.item, &pick.affixes, pick.enchants.as_deref(), ui.available_width())).wrap());
                 }
+            }
+            // The item's short name in this PC's client, shortened there or not.
+            if let Some(s) = grindwatch::kurznamen_spiel::short_of(item) {
+                ui.label(RichText::new(trf!("Kurzname im Spiel: {}", s)).font(reg(12.5)).color(MUTED)).on_hover_text(short_names_tip());
             }
             // The NPC price is always known: what the item brings at any NPC, as a floor.
             static NPC: std::sync::OnceLock<grindwatch::loot::Prices> = std::sync::OnceLock::new();
@@ -3990,8 +4075,19 @@ mod tests {
         st.search.result = Some(Ok(vec![hit("Nordfeld Soldier's Armor", 23, 40, 120_000, 35_000_000, 300), hit("+7 Nordfeld Soldier's Armor", 4, 4, 6_500_000, 6_500_000, 3_600)]));
         app.market.query = "nordfeld".into();
         app.market.grouped = true;
+        // With a client in the folder of GRINDWATCH_GRF: its short names beside the items, once
+        // worked out, and the button for them.
+        let _ = grindwatch::kurznamen_spiel::short_of("Fly Wing");
+        let asked = Instant::now();
+        while grindwatch::kurznamen_spiel::preview_pending() && asked.elapsed() < Duration::from_secs(30) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
         let img = draw_offscreen(900.0, 4, |ui| app.market_search(ui, &st));
         shot("markt", &img);
+        for w in [900.0, 420.0] {
+            let img = draw_offscreen(w, 4, short_names_box);
+            shot(&format!("kurznamen{w}"), &img);
+        }
     }
 
     /// The explanations of a character's values as their tooltips show them (500 px wide), for a
