@@ -473,6 +473,9 @@ pub struct OverlayFields {
     pub job_up: bool,
     pub zeny: bool,
     pub kills: bool,
+    /// Damage per second of the last 5 minutes (see `dps`). Off at first, like `job_up`: it
+    /// widens the card.
+    pub dps: bool,
     /// The character's next storage run.
     pub run: bool,
     /// SP and heal potions and the converters the autohunt uses.
@@ -482,7 +485,7 @@ pub struct OverlayFields {
 
 impl Default for OverlayFields {
     fn default() -> Self {
-        Self { exp: true, exp_short: true, level_up: true, job_up: false, zeny: true, kills: true, run: true, pots: true, warnings: true }
+        Self { exp: true, exp_short: true, level_up: true, job_up: false, zeny: true, kills: true, dps: false, run: true, pots: true, warnings: true }
     }
 }
 

@@ -2983,3 +2983,79 @@ de: und {} weiteren
 en: and {} more
 fr: et {} autres
 es: y {} más
+
+# DPS (grindwatch::dps): the overview's third row, the character's view and the panel's tip.
+de: Der Kampflog zeigt nur den Schaden, den der Char erhält. Für DPS im Spiel in den Einstellungen der Kampfmeldungen auch den zugefügten Schaden einschalten.
+en: The battle log only shows the damage the char takes. For DPS, also turn on the damage dealt in the game's battle message settings.
+fr: Le journal de combat ne montre que les dégâts que le perso reçoit. Pour le DPS, active aussi les dégâts infligés dans les réglages des messages de combat du jeu.
+es: El registro de combate solo muestra el daño que recibe el pj. Para el DPS, activa también el daño infligido en los ajustes de los mensajes de combate del juego.
+
+de: Noch keine Zeile über Schaden, den der Char zufügt. Dafür müssen im Spiel die Kampfmeldungen über zugefügten Schaden an sein, im Chatfenster, das der Tracker liest. Spanische, portugiesische und türkische Clients schreiben zugefügten und erhaltenen Schaden mit denselben Worten: dort gibt es keine DPS.
+en: No line yet about damage the char deals. For that, the battle messages about damage dealt must be on in the game, in the chat window the tracker reads. Spanish, Portuguese and Turkish clients write damage dealt and taken with the same words: there is no DPS there.
+fr: Encore aucune ligne sur les dégâts que le perso inflige. Pour cela, les messages de combat sur les dégâts infligés doivent être activés dans le jeu, dans la fenêtre de chat que le tracker lit. Les clients espagnols, portugais et turcs écrivent les dégâts infligés et reçus avec les mêmes mots : là, il n'y a pas de DPS.
+es: Aún no hay ninguna línea sobre el daño que inflige el pj. Para ello, los mensajes de combate sobre el daño infligido deben estar activados en el juego, en la ventana de chat que lee el tracker. Los clientes en español, portugués y turco escriben el daño infligido y el recibido con las mismas palabras: ahí no hay DPS.
+
+de: Schaden pro Sekunde im Kampf, aus den Kampfmeldungen über den Schaden, den dieser Char zufügt.
+en: Damage per second in combat, from the battle messages about the damage this char deals.
+fr: Dégâts par seconde en combat, d'après les messages de combat sur les dégâts que ce perso inflige.
+es: Daño por segundo en combate, según los mensajes de combate sobre el daño que inflige este pj.
+
+de: \nLetzte 5 Minuten: {} Schaden in {} Kampf = {} pro Sekunde.
+en: \nLast 5 minutes: {} damage in {} of combat = {} per second.
+fr: \n5 dernières minutes : {} dégâts en {} de combat = {} par seconde.
+es: \nÚltimos 5 minutos: {} de daño en {} de combate = {} por segundo.
+
+de: \n{} Treffer pro Sekunde, im Schnitt {} Schaden je Treffer, der stärkste {}.
+en: \n{} hits per second, on average {} damage per hit, the hardest {}.
+fr: \n{} coups par seconde, en moyenne {} dégâts par coup, le plus fort {}.
+es: \n{} golpes por segundo, de media {} de daño por golpe, el más fuerte {}.
+
+de: \nSeit Beginn der Messung: {} pro Sekunde in {} Kampf.
+en: \nSince the measurement started: {} per second in {} of combat.
+fr: \nDepuis le début de la mesure : {} par seconde en {} de combat.
+es: \nDesde el inicio de la medición: {} por segundo en {} de combate.
+
+de: \nLetzter eigener Treffer vor {}.
+en: \nLast own hit {} ago.
+fr: \nDernier coup du perso il y a {}.
+es: \nÚltimo golpe propio hace {}.
+
+de: \nDie erste Zahl kommt nach 5 Sekunden Kampf.
+en: \nThe first number comes after 5 seconds of combat.
+fr: \nLe premier chiffre arrive après 5 secondes de combat.
+es: \nEl primer número llega tras 5 segundos de combate.
+
+de: \nKampfzeit zählt von Treffer zu Treffer. Eine Pause von mehr als 5 Sekunden ohne eigenen Treffer beendet den Kampf und zählt nicht; der erste Treffer danach startet nur die Uhr. „Messung neu starten“ und ein Mapwechsel fangen neu an.
+en: \nCombat time counts from hit to hit. A pause of more than 5 seconds without an own hit ends the fight and does not count; the first hit after it only starts the clock. “Restart measurement” and a map change start over.
+fr: \nLe temps de combat compte d'un coup à l'autre. Une pause de plus de 5 secondes sans coup du perso termine le combat et ne compte pas ; le premier coup après ne fait que lancer le chrono. « Relancer la mesure » et un changement de map repartent de zéro.
+es: \nEl tiempo de combate cuenta de golpe a golpe. Una pausa de más de 5 segundos sin golpe propio termina el combate y no cuenta; el primer golpe después solo pone en marcha el reloj. «Reiniciar medición» y un cambio de mapa empiezan de nuevo.
+
+de: keine Schadenszeilen
+en: no damage lines
+fr: pas de lignes de dégâts
+es: sin líneas de daño
+
+de: Ø Treffer
+en: Avg hit
+fr: Coup moy.
+es: Golpe medio
+
+de: Treffer/s
+en: Hits/s
+fr: Coups/s
+es: Golpes/s
+
+de: {} pro Sekunde (letzte 5 Min.), Ø Treffer {}, der stärkste {}, {} Treffer/s
+en: {} per second (last 5 min), avg hit {}, hardest {}, {} hits/s
+fr: {} par seconde (5 dernières min), coup moyen {}, le plus fort {}, {} coups/s
+es: {} por segundo (últimos 5 min), golpe medio {}, el más fuerte {}, {} golpes/s
+
+de: , seit Beginn der Messung {}
+en: , since the measurement started {}
+fr: , depuis le début de la mesure {}
+es: , desde el inicio de la medición {}
+
+de: seit Beginn der Messung {} pro Sekunde, in den letzten 5 Min. kein Kampf
+en: {} per second since the measurement started, no combat in the last 5 min
+fr: {} par seconde depuis le début de la mesure, aucun combat ces 5 dernières min
+es: {} por segundo desde el inicio de la medición, sin combate en los últimos 5 min

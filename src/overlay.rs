@@ -728,6 +728,7 @@ impl App {
                         (&mut f.job_up, tr!("Job-Level-Up")),
                         (&mut f.zeny, "Zeny/h"),
                         (&mut f.kills, "Kills"),
+                        (&mut f.dps, "DPS"),
                         (&mut f.run, tr!("Entleeren")),
                         (&mut f.pots, tr!("Pots")),
                         (&mut f.warnings, tr!("Warnungen")),

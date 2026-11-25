@@ -27,7 +27,7 @@
 //! view. A second click within `RESET_CONFIRM` confirms it; until then the arrow is lit, and a
 //! tip of ours under it (the calculator button's tip window) says what the click does.
 
-use super::super::{job_up_cell, level_up_text, run_when_at, zeny_tiny};
+use super::super::{dps_cell, job_up_cell, level_up_text, run_when_at, zeny_tiny};
 use super::handle::{self, Event, Handle, Look};
 use super::{arrows_cell, conv_cell, duration_short, full_status, inv_hint, inv_short, pots_cell, reg, semi, status_line, text, weight_share, App, Target, ARROWS, BAD, BASE, BG, CONV, HP, LINE, MUTED, RESET_CONFIRM, RESET_FRESH, SP, SURFACE, TEXT, WARN};
 use crate::engine::{CharView, InvView, PotItem, Tone};
@@ -59,10 +59,10 @@ const FULL_W: f32 = 304.0;
 const PAD_X: f32 = 10.0;
 const PAD_Y: f32 = 8.0;
 /// The figures at the top, label over value: EXP/h (the most important, wider and larger), time to
-/// the level-up, Zeny/h, kills per hour, EXP/h of the last 5 minutes, and the time to the job
-/// level-up. The first four together are as wide as the card inside its padding; the others widen
-/// the card (see `card_width`).
-const STAT_W: [f32; 6] = [88.0, 64.0, 60.0, 72.0, 78.0, 86.0];
+/// the level-up, Zeny/h, kills per hour, EXP/h of the last 5 minutes, the time to the job
+/// level-up, and the damage per second. The first four together are as wide as the card inside
+/// its padding; the others widen the card (see `card_width`).
+const STAT_W: [f32; 7] = [88.0, 64.0, 60.0, 72.0, 78.0, 86.0, 60.0];
 const STAT_GAP: f32 = 4.0;
 const STATS_H: f32 = 31.0;
 /// Space around the line under the figures.
@@ -247,8 +247,9 @@ impl Panel {
 }
 
 /// The figures: EXP/h (the last 15 minutes) and beside it the last 5 minutes, time to the
-/// level-up and to the job level-up, Zeny/h and kills per hour (the count while there is no rate
-/// yet). Out of the game (character select) the values are from before: muted.
+/// level-up and to the job level-up, Zeny/h, kills per hour (the count while there is no rate
+/// yet) and the damage per second. Out of the game (character select) the values are from
+/// before: muted.
 fn stats(c: &CharView, f: &OverlayFields) -> Vec<Stat> {
     // At the highest level no EXP comes: nothing is being measured.
     let exp = match c.base_per_h {
@@ -292,6 +293,7 @@ fn stats(c: &CharView, f: &OverlayFields) -> Vec<Stat> {
         (f.job_up, stat(5, tr!("Job-Level-Up in", "Overlay"), job_up_cell(c))),
         (f.zeny, stat(2, "Zeny/h", zeny)),
         (f.kills, stat(3, kills_label, kills)),
+        (f.dps, stat(6, "DPS", dps_cell(c))),
     ];
     all.into_iter().filter(|(on, _)| *on).map(|(_, s)| s).collect()
 }
@@ -1688,16 +1690,17 @@ mod tests {
                 }
             };
             // The figures, label over value.
-            let stat_values: [&[&str]; 6] = [
+            let stat_values: [&[&str]; 7] = [
                 &["≈ 88,8 Mio", "≈ 8,88 Mio", MEASURING],
                 &["9:59 h", "123 h", "< 16 min", "≈ 9:59 h", MEASURING],
                 &["≈ 88,8k", "≈ 888k", "≈ 1,2M", MEASURING],
                 &["12.345", "1.412"],
                 &["≈ 88,8 Mio", "≈ 8,88 Mio", "888k", MEASURING],
                 &["9:59 h", "123 h", "< 16 min", MEASURING],
+                &["88,8k", "888k", "8,8M", "8.888", MEASURING],
             ];
-            let stat_labels: [&[&str]; 6] = [&["EXP/h"], &["Level-Up in"], &["Zeny/h"], &["Party-Kills/h", "Kills/h"], &["EXP/h 5 Min"], &["Job-Level-Up in"]];
-            for k in 0..6 {
+            let stat_labels: [&[&str]; 7] = [&["EXP/h"], &["Level-Up in"], &["Zeny/h"], &["Party-Kills/h", "Kills/h"], &["EXP/h 5 Min"], &["Job-Level-Up in"], &["DPS"]];
+            for k in 0..7 {
                 let room = STAT_W[k] - STAT_GAP;
                 for l in stat_labels[k] {
                     fits(l, w(l, reg(F_STAT_LABEL)), room);
@@ -1754,7 +1757,7 @@ mod tests {
                 fits(t("Party-Kills/h"), reg(F_STAT_LABEL), STAT_W[3] - STAT_GAP);
                 fits(t("EXP/h 5 Min"), reg(F_STAT_LABEL), STAT_W[4] - STAT_GAP);
                 fits(tr_ctx_in(l, "Overlay", "Job-Level-Up in").to_string(), reg(F_STAT_LABEL), STAT_W[5] - STAT_GAP);
-                for k in 1..6 {
+                for k in 1..7 {
                     fits(t("misst…"), semi(F_STAT), STAT_W[k] - STAT_GAP);
                 }
                 fits(t("misst…"), semi(F_EXP), STAT_W[0] - STAT_GAP);
@@ -1857,6 +1860,23 @@ mod tests {
         let no_short = OverlayFields { exp_short: false, ..some };
         assert_eq!(stats(&c, &no_short).iter().map(|s| s.label).collect::<Vec<_>>(), ["EXP/h", "Kills/h"]);
         assert_eq!(warnings(&c), vec![("In der Char-Auswahl seit 22:41".to_string(), WARN)]);
+    }
+
+    /// DPS: off at first (it widens the card); switched on, the last 5 minutes, muted after a
+    /// minute without an own hit.
+    #[test]
+    fn dps_is_a_figure_of_its_own() {
+        let mut c = char_view();
+        let all = OverlayFields::default();
+        assert!(!all.dps && stats(&c, &all).iter().all(|s| s.label != "DPS"));
+        let on = OverlayFields { dps: true, ..all };
+        let at = |c: &CharView| stats(c, &on).into_iter().find(|s| s.label == "DPS").expect("DPS");
+        assert_eq!((at(&c).value.as_str(), at(&c).color, at(&c).width), ("–", MUTED, STAT_W[6]));
+        let r = grindwatch::dps::Rate { dps: 12_345.0, hits_per_sec: 2.5, secs: 120.0, damage: 1_481_400, hits: 300, per_hit: 4938.0, max_hit: 9870 };
+        c.dps = grindwatch::dps::DpsView { recent: Some(r), session: Some(r), last_hit_ago: Some(1.0), hits_seen: 310, dealt_ever: true, taken_only: false };
+        assert_eq!((at(&c).value.as_str(), at(&c).color), ("12,3k", TEXT));
+        c.dps.last_hit_ago = Some(90.0);
+        assert_eq!(at(&c).color, MUTED);
     }
 
     #[test]
