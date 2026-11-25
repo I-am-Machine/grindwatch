@@ -1738,3 +1738,90 @@ de: Der Betreiber des Marktservers sucht gerade mit dir einen Fehler: Bis zum En
 en: The operator of the market server is looking for a fault with you right now: until the search ends, the diagnostic data go to the market server.
 fr: L'opérateur du serveur du marché cherche en ce moment une erreur avec toi : jusqu'à la fin de la recherche, les données de diagnostic sont envoyées au serveur du marché.
 es: El operador del servidor del mercado está buscando un fallo contigo: hasta que termine la búsqueda, los datos de diagnóstico se envían al servidor del mercado.
+
+# Markt-Seite: kurze Itemnamen im Spiel (src/kurznamen_spiel.rs)
+
+de: Grindwatch schreibt dafür kurze Itemnamen (BluePot statt Blue Potion, HydraC statt Hydra Card) in die Item-Datei des Spiels auf diesem PC (iteminfo_enUS.lub im Ordner System, die englischen Namen) und hebt das Original auf. Ein weiterer Klick stellt es wieder her. So muss das Spiel in jedem Bild weniger Buchstaben zeichnen, vor allem bei vielen Verkaufsständen. Die Sterne geschmiedeter Waffen werden zu VS, VVS und VVVS: sie stehen in der data.grf, die sich nur ändern lässt, wenn kein Client läuft, und darauf wartet Grindwatch von selbst. Grindwatch erkennt kurze und volle Namen und schickt an den Markt immer die vollen. Nach einem Patch des Spiels stehen wieder die vollen Namen da: dann noch einmal klicken.
+en: For this, Grindwatch writes short item names (BluePot instead of Blue Potion, HydraC instead of Hydra Card) into the game's item file on this PC (iteminfo_enUS.lub in the System folder, the English names) and keeps the original. Another click restores it. This way the game has to draw fewer letters in every frame, above all with many vending shops around. The stars of forged weapons become VS, VVS and VVVS: they are in data.grf, which can only be changed while no client is running, and Grindwatch waits for that by itself. Grindwatch recognises short and full names and always sends the full ones to the market. After a game patch the full names are back: then just click again.
+fr: Pour cela, Grindwatch écrit des noms d'objets courts (BluePot au lieu de Blue Potion, HydraC au lieu de Hydra Card) dans le fichier des objets du jeu sur ce PC (iteminfo_enUS.lub dans le dossier System, les noms anglais) et garde l'original. Un autre clic le remet. Ainsi le jeu doit dessiner moins de lettres à chaque image, surtout avec beaucoup de boutiques autour. Les étoiles des armes forgées deviennent VS, VVS et VVVS : elles sont dans data.grf, qui ne peut être modifié que si aucun client ne tourne, et Grindwatch attend cela tout seul. Grindwatch reconnaît les noms courts et complets et envoie toujours les noms complets au marché. Après un patch du jeu, les noms complets reviennent : il suffit alors de cliquer encore une fois.
+es: Para ello, Grindwatch escribe nombres cortos de objetos (BluePot en vez de Blue Potion, HydraC en vez de Hydra Card) en el archivo de objetos del juego en este PC (iteminfo_enUS.lub en la carpeta System, los nombres en inglés) y guarda el original. Otro clic lo restaura. Así el juego tiene que dibujar menos letras en cada imagen, sobre todo con muchas tiendas alrededor. Las estrellas de las armas forjadas pasan a ser VS, VVS y VVVS: están en data.grf, que solo se puede cambiar cuando no hay ningún cliente abierto, y Grindwatch lo espera por sí solo. Grindwatch reconoce los nombres cortos y completos y siempre envía al mercado los completos. Tras un parche del juego vuelven los nombres completos: entonces basta con hacer clic otra vez.
+
+de: Einen Moment…
+en: One moment…
+fr: Un instant…
+es: Un momento…
+
+de: Originalnamen im Spiel zurückholen
+en: Bring back the original names in the game
+fr: Remettre les noms d'origine dans le jeu
+es: Recuperar los nombres originales en el juego
+
+de: Namen im Spiel kürzen
+en: Shorten names in the game
+fr: Raccourcir les noms dans le jeu
+es: Acortar los nombres en el juego
+
+de: Im Spiel stehen die kurzen Namen.
+en: The game has the short names.
+fr: Le jeu a les noms courts.
+es: El juego tiene los nombres cortos.
+
+de: Die Item-Datei des Spiels hat schon kurze Namen, die nicht von Grindwatch sind: Grindwatch lässt sie, wie sie ist.
+en: The game's item file already has short names that aren't from Grindwatch: Grindwatch leaves it as it is.
+fr: Le fichier des objets du jeu a déjà des noms courts qui ne viennent pas de Grindwatch : Grindwatch le laisse tel quel.
+es: El archivo de objetos del juego ya tiene nombres cortos que no son de Grindwatch: Grindwatch lo deja como está.
+
+de: Im Spiel stehen die vollen Namen. Grau neben jedem Item steht, wie es gekürzt hieße.
+en: The game has the full names. In grey next to each item is what it would be called shortened.
+fr: Le jeu a les noms complets. En gris à côté de chaque objet figure son nom raccourci.
+es: El juego tiene los nombres completos. En gris junto a cada objeto aparece cómo se llamaría acortado.
+
+de: Wichtig: Das Spiel liest die Namen nur beim Start. Jeder Client, der gerade läuft, zeigt die alten Namen, bis du ihn neu startest.
+en: Important: the game reads the names only when it starts. Every client that is running now shows the old names until you restart it.
+fr: Important : le jeu ne lit les noms qu'au démarrage. Chaque client ouvert en ce moment affiche les anciens noms jusqu'à ce que tu le redémarres.
+es: Importante: el juego solo lee los nombres al arrancar. Cada cliente abierto ahora muestra los nombres antiguos hasta que lo reinicies.
+
+de: {} Namen gekürzt. Starte das Spiel neu, dann siehst du sie.
+en: {} names shortened. Restart the game to see them.
+fr: {} noms raccourcis. Redémarre le jeu pour les voir.
+es: {} nombres acortados. Reinicia el juego para verlos.
+
+de: Die Originalnamen sind zurück. Starte das Spiel neu, dann siehst du sie.
+en: The original names are back. Restart the game to see them.
+fr: Les noms d'origine sont de retour. Redémarre le jeu pour les voir.
+es: Los nombres originales han vuelto. Reinicia el juego para verlos.
+
+de: Nichts geändert: Die Item-Datei des Spiels hat kurze Namen, die nicht von Grindwatch sind.
+en: Nothing changed: the game's item file has short names that aren't from Grindwatch.
+fr: Rien de changé : le fichier des objets du jeu a des noms courts qui ne viennent pas de Grindwatch.
+es: No se ha cambiado nada: el archivo de objetos del juego tiene nombres cortos que no son de Grindwatch.
+
+de: Nichts geändert: Eine Datei des Spiels ließ sich nicht schreiben ({}).
+en: Nothing changed: a file of the game could not be written ({}).
+fr: Rien de changé : un fichier du jeu n'a pas pu être écrit ({}).
+es: No se ha cambiado nada: no se pudo escribir un archivo del juego ({}).
+
+de: Nichts geändert: Die gekürzte Datei war nicht so, wie sie sein muss ({}).
+en: Nothing changed: the shortened file was not as it must be ({}).
+fr: Rien de changé : le fichier raccourci n'était pas comme il doit être ({}).
+es: No se ha cambiado nada: el archivo acortado no era como debe ser ({}).
+
+de: Die Sterne geschmiedeter Waffen (VVVS statt Very Very Very Strong) stehen in der data.grf. Die lässt sich nur ändern, wenn kein Client läuft: Grindwatch macht das von selbst, sobald alle Clients zu sind.
+en: The stars of forged weapons (VVVS instead of Very Very Very Strong) are in data.grf. It can only be changed while no client is running: Grindwatch does it by itself as soon as all clients are closed.
+fr: Les étoiles des armes forgées (VVVS au lieu de Very Very Very Strong) sont dans data.grf. Il ne peut être modifié que si aucun client ne tourne : Grindwatch le fait tout seul dès que tous les clients sont fermés.
+es: Las estrellas de las armas forjadas (VVVS en vez de Very Very Very Strong) están en data.grf. Solo se puede cambiar cuando no hay ningún cliente abierto: Grindwatch lo hace por sí solo en cuanto todos los clientes estén cerrados.
+
+de: Die Sterne geschmiedeter Waffen kommen zurück, sobald alle Clients zu sind (vorher lässt sich die data.grf nicht ändern). Grindwatch macht das von selbst.
+en: The stars of forged weapons come back as soon as all clients are closed (data.grf can't be changed before that). Grindwatch does it by itself.
+fr: Les étoiles des armes forgées reviennent dès que tous les clients sont fermés (data.grf ne peut pas être modifié avant). Grindwatch le fait tout seul.
+es: Las estrellas de las armas forjadas vuelven en cuanto todos los clientes estén cerrados (antes no se puede cambiar data.grf). Grindwatch lo hace por sí solo.
+
+de: Die Sterne geschmiedeter Waffen ließen sich nicht ändern ({}).
+en: The stars of forged weapons could not be changed ({}).
+fr: Les étoiles des armes forgées n'ont pas pu être modifiées ({}).
+es: No se pudieron cambiar las estrellas de las armas forjadas ({}).
+
+de: Kurzname im Spiel: {}
+en: Short name in the game: {}
+fr: Nom court dans le jeu : {}
+es: Nombre corto en el juego: {}
