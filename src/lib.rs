@@ -21,6 +21,7 @@ pub mod funnel;
 pub mod gear;
 pub mod help;
 pub mod hits;
+pub mod dps;
 pub mod i18n;
 pub mod hotbar;
 pub mod hud;

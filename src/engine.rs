@@ -589,6 +589,9 @@ pub struct CharView {
     pub kills_secs: Option<f64>,
     pub zeny_secs: Option<f64>,
     pub kills_per_h: Option<f64>,
+    /// Damage per second from the battle log's lines about the damage it deals (see
+    /// `grindwatch::dps`): the last 5 minutes and this measurement.
+    pub dps: grindwatch::dps::DpsView,
     /// Where the count comes from; with `KillSource::Party` the count, rate and total are the
     /// party's kills (its EXP messages).
     pub kills_source: KillSource,
@@ -1722,6 +1725,9 @@ struct Client {
     kill_total_secs: f64,
     kill_clock: Option<f64>,
     kills_since: Option<f64>,
+    /// The character's damage per second in this measurement, from the battle log's lines about
+    /// the damage it deals (see `grindwatch::dps`).
+    dps: grindwatch::dps::DpsMeter,
     /// The window's bar-kill count already taken over from the kill thread.
     bar_seen: Option<u64>,
     /// Where the kill count shown comes from (see `killshare::kill_source`).
@@ -2074,6 +2080,7 @@ impl Client {
             kill_total_secs: 0.0,
             kill_clock: None,
             kills_since: None,
+            dps: Default::default(),
             bar_seen: None,
             kill_source: KillSource::Bars,
             exp_log: VecDeque::new(),
@@ -2627,7 +2634,7 @@ impl Client {
     }
 
     /// A new measurement ("Messung neu starten" or another map): the kill score and its clock
-    /// start at 0, the total stays.
+    /// start at 0, the total stays. The damage per second starts over too.
     fn restart_kills(&mut self) {
         self.kill_times.clear();
         self.kill_session = 0;
@@ -2636,6 +2643,7 @@ impl Client {
         self.exp_session = 0;
         self.bar_times.clear();
         self.bar_session = 0;
+        self.dps.reset();
     }
 
     /// The kill totals since the recording started (own and party kills with their counting
@@ -8079,6 +8087,12 @@ impl Engine {
         }
         let mut chat = self.read_chats(id, now);
         let hits = std::mem::take(&mut chat.hits);
+        // Its damage per second: the own hits of this read (see `grindwatch::dps`).
+        if !hits.is_empty() {
+            if let Some(c) = self.clients.get_mut(&id) {
+                c.dps.add(now, &hits);
+            }
+        }
         // Mini bosses (when switched on, the MVP page): the first hit between a character and
         // one brings the sound and a line on top (see `miniboss`).
         if grindwatch::miniboss::sound_on() && !hits.is_empty() {
@@ -9040,6 +9054,7 @@ impl Engine {
             kills_total_secs: c.kill_total_secs,
             kills_wall_since: c.kills_since.map(|t| (self.wall0 + chrono::Duration::milliseconds((t * 1000.0) as i64)).format("%H:%M").to_string()),
             kills_per_h,
+            dps: c.dps.view(now),
             kills_source: c.kill_source,
             kills_partners: c.partners.clone().unwrap_or_default(),
             kills_bars: c.bar_session,

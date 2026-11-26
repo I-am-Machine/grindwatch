@@ -949,6 +949,76 @@ fn kills_cell(c: &CharView) -> (String, Color32, String, String) {
     }
 }
 
+/// Seconds without an own hit after which the DPS of the last 5 minutes is shown muted: the
+/// character is not fighting now, the value is from before.
+const DPS_IDLE: f64 = 60.0;
+
+/// Seconds of fighting: "45 s" below 90 seconds, else minutes.
+fn fight_time(secs: f64) -> String {
+    if secs < 90.0 {
+        format!("{} s", secs.round() as i64)
+    } else {
+        duration_text(secs)
+    }
+}
+
+/// Damage per second of the last 5 minutes (`grindwatch::dps`) and its colour: muted while the
+/// character has not hit anything for a minute, "misst…" while it hits but has fought too few
+/// seconds yet, "–" without own hits in the last 5 minutes.
+fn dps_cell(c: &CharView) -> (String, Color32) {
+    let d = &c.dps;
+    match d.recent {
+        Some(r) if d.last_hit_ago.is_some_and(|a| a > DPS_IDLE) => (zeny_tiny(r.dps), MUTED),
+        Some(r) => (zeny_tiny(r.dps), TEXT),
+        None if d.last_hit_ago.is_some_and(|a| a <= grindwatch::dps::WINDOW) => (tr!("misst…").to_string(), MUTED),
+        None => ("–".to_string(), MUTED),
+    }
+}
+
+/// Why a character has no DPS: its client's battle log never showed one of its own hits since
+/// the tracker started.
+fn dps_missing(c: &CharView) -> Option<&'static str> {
+    if c.dps.dealt_ever {
+        return None;
+    }
+    Some(if c.dps.taken_only {
+        tr!("Der Kampflog zeigt nur den Schaden, den der Char erhält. Für DPS im Spiel in den Einstellungen der Kampfmeldungen auch den zugefügten Schaden einschalten.")
+    } else {
+        tr!("Noch keine Zeile über Schaden, den der Char zufügt. Dafür müssen im Spiel die Kampfmeldungen über zugefügten Schaden an sein, im Chatfenster, das der Tracker liest. Spanische, portugiesische und türkische Clients schreiben zugefügten und erhaltenen Schaden mit denselben Worten: dort gibt es keine DPS.")
+    })
+}
+
+/// What the DPS means and what it rests on.
+fn dps_tip(c: &CharView) -> String {
+    let d = &c.dps;
+    let mut t = tr!("Schaden pro Sekunde im Kampf, aus den Kampfmeldungen über den Schaden, den dieser Char zufügt.").to_string();
+    if let Some(r) = d.recent {
+        t.push_str(&trf!("\nLetzte 5 Minuten: {} Schaden in {} Kampf = {} pro Sekunde.", fmt_int(r.damage), fight_time(r.secs), fmt_int(r.dps.round() as u64)));
+        t.push_str(&trf!(
+            "\n{} Treffer pro Sekunde, im Schnitt {} Schaden je Treffer, der stärkste {}.",
+            decimal(&format!("{:.1}", r.hits_per_sec)),
+            fmt_int(r.per_hit.round() as u64),
+            fmt_int(r.max_hit as u64)
+        ));
+    }
+    if let Some(s) = d.session {
+        t.push_str(&trf!("\nSeit Beginn der Messung: {} pro Sekunde in {} Kampf.", fmt_int(s.dps.round() as u64), fight_time(s.secs)));
+    }
+    if let Some(a) = d.last_hit_ago.filter(|a| *a > DPS_IDLE) {
+        t.push_str(&trf!("\nLetzter eigener Treffer vor {}.", fight_time(a)));
+    }
+    match dps_missing(c) {
+        Some(why) => {
+            t.push('\n');
+            t.push_str(why);
+        }
+        None if d.recent.is_none() && d.session.is_none() => t.push_str(tr!("\nDie erste Zahl kommt nach 5 Sekunden Kampf.")),
+        None => {}
+    }
+    t.push_str(tr!("\nKampfzeit zählt von Treffer zu Treffer. Eine Pause von mehr als 5 Sekunden ohne eigenen Treffer beendet den Kampf und zählt nicht; der erste Treffer danach startet nur die Uhr. „Messung neu starten“ und ein Mapwechsel fangen neu an."));
+    t
+}
+
 /// What the session clock means.
 fn session_tip(c: &CharView) -> String {
     let mut t = trf!(
@@ -3625,6 +3695,31 @@ impl App {
             Self::notice(ui, tr!("Fenster verdecken die Kämpfe"), &t, WARN);
             ui.add_space(4.0);
         }
+        // Damage per second: the last 5 minutes, the whole measurement, and what it is made of.
+        ui.add_space(2.0);
+        let d = &c.dps;
+        let dps = match (d.recent, d.session) {
+            (Some(r), session) => {
+                let mut s = trf!(
+                    "{} pro Sekunde (letzte 5 Min.), Ø Treffer {}, der stärkste {}, {} Treffer/s",
+                    fmt_int(r.dps.round() as u64),
+                    fmt_int(r.per_hit.round() as u64),
+                    fmt_int(r.max_hit as u64),
+                    decimal(&format!("{:.1}", r.hits_per_sec))
+                );
+                if let Some(m) = session {
+                    s.push_str(&trf!(", seit Beginn der Messung {}", fmt_int(m.dps.round() as u64)));
+                }
+                let tone = if d.last_hit_ago.is_some_and(|a| a > DPS_IDLE) { Tone::Quiet } else { Tone::Good };
+                (tone, s)
+            }
+            (None, Some(m)) => (Tone::Quiet, trf!("seit Beginn der Messung {} pro Sekunde, in den letzten 5 Min. kein Kampf", fmt_int(m.dps.round() as u64))),
+            (None, None) => match dps_missing(c) {
+                Some(why) => (Tone::Quiet, why.to_string()),
+                None => (Tone::Quiet, dps_cell(c).0),
+            },
+        };
+        Self::status_row(ui, "DPS", &dps).on_hover_text(dps_tip(c));
         if let Some((z, since, secs)) = &c.zeny_total {
             ui.add_space(2.0);
             let mut tip = trf!(
@@ -4165,8 +4260,8 @@ impl App {
                     });
                 });
                 ui.add_space(1.0);
-                // Two rows in fixed columns: progress (EXP/h, level-up, kills) above, loot and
-                // inventory (Zeny/h, inventory full, weight) below.
+                // Three rows in fixed columns: progress (EXP/h, level-up, kills) above, loot and
+                // inventory (Zeny/h, inventory full, weight) in the middle, fighting (DPS) below.
                 let exp = match c.base_per_h {
                     _ if c.max_level => (tr!("Höchststufe").to_string(), MUTED, exp_tip(c)),
                     Some(v) if c.rate_by_bar => (fmt_compact(v), TEXT, exp_tip(c)),
@@ -4207,9 +4302,19 @@ impl App {
                     Some(1000) => tr!("aus %").to_string(),
                     _ => tr!("vom Balken").to_string(),
                 };
+                // Fighting: damage per second of the last 5 minutes, and what it is made of (the
+                // average hit, hits per second); without own hits in the battle log, why.
+                let dps = dps_cell(c);
+                let dps_tip = dps_tip(c);
+                let dps_sub = if dps_missing(c).is_some() { tr!("keine Schadenszeilen").to_string() } else { String::new() };
+                let (per_hit, per_sec) = match c.dps.recent {
+                    Some(r) => (zeny_tiny(r.per_hit), decimal(&format!("{:.1}", r.hits_per_sec))),
+                    None => (String::new(), String::new()),
+                };
+                let (hit_label, speed_label) = if c.dps.recent.is_some() { (tr!("Ø Treffer"), tr!("Treffer/s")) } else { ("", "") };
                 let w = ui.available_width();
                 let widths = [w * 0.32, w * 0.34, w * 0.34];
-                let rows: [[(&str, String, &str, Color32, String); 3]; 2] = [
+                let rows: [[(&str, String, &str, Color32, String); 3]; 3] = [
                     [
                         ("EXP/h", exp.0, &exp_sub, exp.1, exp.2),
                         (tr!("Level-Up in"), level_up.0, &level_sub, level_up.1, level_tip(c)),
@@ -4219,6 +4324,11 @@ impl App {
                         ("Zeny/h", zeny.0, &zeny_sub, zeny.1, zeny_tip(c)),
                         (tr!("Inventar voll in"), full.0, &full_sub, full.1, full_tip(c)),
                         (tr!("Gewicht"), weight.0, &weight.1, weight.2, weight_tip),
+                    ],
+                    [
+                        ("DPS", dps.0, &dps_sub, dps.1, dps_tip.clone()),
+                        (hit_label, per_hit, "", dps.1, dps_tip.clone()),
+                        (speed_label, per_sec, "", dps.1, dps_tip),
                     ],
                 ];
                 for (ri, row) in rows.iter().enumerate() {
