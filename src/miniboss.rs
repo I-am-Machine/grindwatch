@@ -13,8 +13,13 @@
 //! monster there: the game shows only its picture (General Orc and High Orc have the very same
 //! one, see `hits`), and its HP bar appears only to who hit it, without a name. So the battle
 //! messages about damage must be on in the game, as for the death report's "Wie:".
+//!
+//! A message per Telegram or WhatsApp too, with its own switch beside the sound's (the user,
+//! 27.11.2026: "optional neuer button das es per whatsapp oder telegram nachricht kommt sobald
+//! miniboss gesichtet wird"): `TelegramConfig::miniboss_msg`, the same moment as the sound.
 
 use crate::hits::Hit;
+use crate::trf;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
@@ -105,6 +110,23 @@ impl Fights {
         self.rang = Some(now);
         true
     }
+}
+
+/// The message per Telegram or WhatsApp when a character (`who`) meets a mini boss: which one,
+/// the character, its map if read, the time (`unix`, local clock).
+pub fn message(who: &str, boss: &str, map: Option<&str>, unix: i64) -> String {
+    let at = crate::mvp::clock(unix);
+    match map {
+        Some(m) => trf!("Miniboss {} bei {} auf {} ({}).", boss, who, m, at),
+        None => trf!("Miniboss {} bei {} ({}).", boss, who, at),
+    }
+}
+
+/// The key a message is held back under (`notify::Gate`, 10 minutes): per character and mini
+/// boss, so another character's fight or another mini boss still sends its own.
+pub fn note_key(who: &str, boss: &str) -> String {
+    let k = |s: &str| -> String { s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect() };
+    format!("miniboss:{}:{}", k(who), k(boss))
 }
 
 /// The sound, a WAV file in memory: a rising chime of three bell tones (A5, C♯6, E6), twice, about
@@ -205,6 +227,16 @@ mod tests {
         assert_eq!(f.fights("Hödr", 30.0, &[hit("Sieglouse")]), ["Sieglouse"]);
         assert!(f.fights("Fiese_Hexe", 59.0 + QUIET - 1.0, &[hit("Sieglouse")]).is_empty());
         assert_eq!(f.fights("Fiese_Hexe", 59.0 + QUIET - 1.0 + QUIET + 1.0, &[hit("Sieglouse")]), ["Sieglouse"]);
+    }
+
+    #[test]
+    fn the_message_names_boss_char_and_map() {
+        let unix = 1_764_250_000;
+        let at = crate::mvp::clock(unix);
+        assert_eq!(message("Fiese_Hexe", "Sieglouse", Some("Clock Tower 2F"), unix), format!("Miniboss Sieglouse bei Fiese_Hexe auf Clock Tower 2F ({at})."));
+        assert_eq!(message("Hödr", "Jeniffer", None, unix), format!("Miniboss Jeniffer bei Hödr ({at})."));
+        assert_eq!(note_key("Fiese_Hexe", "General Orc"), "miniboss:fiesehexe:generalorc");
+        assert_ne!(note_key("Fiese_Hexe", "Sieglouse"), note_key("Hödr", "Sieglouse"));
     }
 
     #[test]

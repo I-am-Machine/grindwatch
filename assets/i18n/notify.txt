@@ -892,3 +892,13 @@ de: {} hat {} gefunden
 en: {} found {}
 fr: {} a trouvé {}
 es: {} ha encontrado {}
+
+de: Miniboss {} bei {} auf {} ({}).
+en: Mini boss {} at {} on {} ({}).
+fr: Mini-boss {} chez {} sur {} ({}).
+es: Minijefe {} con {} en {} ({}).
+
+de: Miniboss {} bei {} ({}).
+en: Mini boss {} at {} ({}).
+fr: Mini-boss {} chez {} ({}).
+es: Minijefe {} con {} ({}).

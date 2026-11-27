@@ -2899,10 +2899,15 @@ en: Sound alert as soon as a mini boss shows up at one of your characters (for a
 fr: Signal sonore dès qu'un mini-boss apparaît chez l'un de tes personnages (pour tous les personnages)
 es: Señal sonora en cuanto aparece un minijefe junto a uno de tus personajes (para todos los personajes)
 
-de: Der Tracker erkennt einen Miniboss im Kampflog: sobald er einen deiner Chars angreift oder der Char ihn (der Autohunt greift ihn an, sobald er im Bild ist). Dann kommt der Ton, und oben im Tracker steht, welcher Char an welchem Miniboss ist. Dafür müssen im Spiel die Kampfmeldungen über Schaden an sein.
-en: The tracker spots a mini boss in the battle log: as soon as it attacks one of your characters or the character attacks it (the autohunt attacks it as soon as it is on screen). Then the sound plays, and the top of the tracker says which character is at which mini boss. For this, the battle messages about damage must be on in the game.
-fr: Le tracker repère un mini-boss dans le journal de combat : dès qu'il attaque l'un de tes personnages ou que le personnage l'attaque (l'autohunt l'attaque dès qu'il est à l'écran). Le son retentit alors, et le haut du tracker indique quel personnage est à quel mini-boss. Pour cela, les messages de combat sur les dégâts doivent être activés dans le jeu.
-es: El tracker detecta un minijefe en el registro de combate: en cuanto ataca a uno de tus personajes o el personaje lo ataca (el autohunt lo ataca en cuanto está en pantalla). Entonces suena la señal, y arriba en el tracker pone qué personaje está con qué minijefe. Para ello, los mensajes de combate sobre el daño deben estar activados en el juego.
+de: Nachricht per Telegram oder WhatsApp, sobald bei einem deiner Chars ein Miniboss auftaucht (für alle Chars)
+en: Message via Telegram or WhatsApp as soon as a mini boss shows up at one of your characters (for all characters)
+fr: Message par Telegram ou WhatsApp dès qu'un mini-boss apparaît chez l'un de tes personnages (pour tous les personnages)
+es: Mensaje por Telegram o WhatsApp en cuanto aparece un minijefe junto a uno de tus personajes (para todos los personajes)
+
+de: Der Tracker erkennt einen Miniboss im Kampflog: sobald er einen deiner Chars angreift oder der Char ihn (der Autohunt greift ihn an, sobald er im Bild ist). Dann kommt der Ton oder die Nachricht (je nachdem, was an ist), und oben im Tracker steht, welcher Char an welchem Miniboss ist und auf welcher Map. Eine Nachricht kommt höchstens alle 10 Minuten je Char und Miniboss. Dafür müssen im Spiel die Kampfmeldungen über Schaden an sein.
+en: The tracker spots a mini boss in the battle log: as soon as it attacks one of your characters or the character attacks it (the autohunt attacks it as soon as it is on screen). Then the sound or the message comes (whichever is on), and the top of the tracker says which character is at which mini boss and on which map. A message comes at most every 10 minutes per character and mini boss. For this, the battle messages about damage must be on in the game.
+fr: Le tracker repère un mini-boss dans le journal de combat : dès qu'il attaque l'un de tes personnages ou que le personnage l'attaque (l'autohunt l'attaque dès qu'il est à l'écran). Le son ou le message arrive alors (selon ce qui est activé), et le haut du tracker indique quel personnage est à quel mini-boss et sur quelle carte. Un message arrive au plus toutes les 10 minutes par personnage et par mini-boss. Pour cela, les messages de combat sur les dégâts doivent être activés dans le jeu.
+es: El tracker detecta un minijefe en el registro de combate: en cuanto ataca a uno de tus personajes o el personaje lo ataca (el autohunt lo ataca en cuanto está en pantalla). Entonces llega la señal o el mensaje (según lo que esté activado), y arriba en el tracker pone qué personaje está con qué minijefe y en qué mapa. Llega como mucho un mensaje cada 10 minutos por personaje y minijefe. Para ello, los mensajes de combate sobre el daño deben estar activados en el juego.
 
 de: Ton anhören
 en: Play the sound
@@ -2913,6 +2918,16 @@ de: Minibosse: {}
 en: Mini bosses: {}
 fr: Mini-boss : {}
 es: Minijefes: {}
+
+de: Miniboss gesichtet
+en: Mini boss spotted
+fr: Mini-boss repéré
+es: Minijefe avistado
+
+de: Sobald ein Miniboss wie Sieglouse oder Jeniffer einen deiner Chars angreift oder der Char ihn, für alle Chars: welcher Miniboss, bei welchem Char, auf welcher Map. Höchstens eine Nachricht alle 10 Minuten je Char und Miniboss. Den Signalton dazu gibt es auf der MVP-Seite (das MVP-Zeichen oben). Dafür müssen im Spiel die Kampfmeldungen über Schaden an sein.
+en: As soon as a mini boss such as Sieglouse or Jeniffer attacks one of your chars or the char attacks it, for all chars: which mini boss, at which char, on which map. At most one message every 10 minutes per char and mini boss. The sound alert for it is on the MVP page (the MVP sign at the top). For this, the battle messages about damage must be on in the game.
+fr: Dès qu'un mini-boss comme Sieglouse ou Jeniffer attaque l'un de tes persos ou que le perso l'attaque, pour tous les persos : quel mini-boss, chez quel perso, sur quelle carte. Au plus un message toutes les 10 minutes par perso et par mini-boss. Le signal sonore se trouve sur la page MVP (le signe MVP en haut). Pour cela, les messages de combat sur les dégâts doivent être activés dans le jeu.
+es: En cuanto un minijefe como Sieglouse o Jeniffer ataca a uno de tus pjs o el pj lo ataca, para todos los pjs: qué minijefe, con qué pj, en qué mapa. Como mucho un mensaje cada 10 minutos por pj y minijefe. La señal sonora está en la página MVP (el signo MVP de arriba). Para ello, los mensajes de combate sobre el daño deben estar activados en el juego.
 
 de: Bestimmte Items gefunden
 en: Chosen items found

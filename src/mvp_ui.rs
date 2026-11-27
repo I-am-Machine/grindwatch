@@ -142,9 +142,23 @@ impl App {
                 }
             }
             ui.add_space(4.0);
+            // The message per Telegram or WhatsApp, its own switch (off unless turned on).
+            let (msg, channel) = {
+                let s = self.notifier.state();
+                (s.cfg.miniboss_msg, s.cfg.any_channel())
+            };
+            if Self::switch_row(ui, msg, tr!("Nachricht per Telegram oder WhatsApp, sobald bei einem deiner Chars ein Miniboss auftaucht (für alle Chars)")) {
+                self.notifier.state().cfg.miniboss_msg = !msg;
+                self.notifier.send(Cmd::Save);
+            }
+            if msg && !channel {
+                ui.add_space(4.0);
+                note(ui, tr!("Telegram oder WhatsApp ist noch nicht eingerichtet: oben beim Papierflieger oder der grünen Sprechblase."), 12.0, WARN);
+            }
+            ui.add_space(4.0);
             note(
                 ui,
-                tr!("Der Tracker erkennt einen Miniboss im Kampflog: sobald er einen deiner Chars angreift oder der Char ihn (der Autohunt greift ihn an, sobald er im Bild ist). Dann kommt der Ton, und oben im Tracker steht, welcher Char an welchem Miniboss ist. Dafür müssen im Spiel die Kampfmeldungen über Schaden an sein."),
+                tr!("Der Tracker erkennt einen Miniboss im Kampflog: sobald er einen deiner Chars angreift oder der Char ihn (der Autohunt greift ihn an, sobald er im Bild ist). Dann kommt der Ton oder die Nachricht (je nachdem, was an ist), und oben im Tracker steht, welcher Char an welchem Miniboss ist und auf welcher Map. Eine Nachricht kommt höchstens alle 10 Minuten je Char und Miniboss. Dafür müssen im Spiel die Kampfmeldungen über Schaden an sein."),
                 12.0,
                 MUTED,
             );

@@ -2960,6 +2960,11 @@ impl App {
                     tr!("Fünf Minuten bevor ein MVP erscheint, so weit der MVP-Timer die Zeit kennt: laut Boss-Alarm des Spiels oder gelernt aus den Ansagen."),
                 ),
                 (
+                    &mut cfg.miniboss_msg,
+                    tr!("Miniboss gesichtet"),
+                    tr!("Sobald ein Miniboss wie Sieglouse oder Jeniffer einen deiner Chars angreift oder der Char ihn, für alle Chars: welcher Miniboss, bei welchem Char, auf welcher Map. Höchstens eine Nachricht alle 10 Minuten je Char und Miniboss. Den Signalton dazu gibt es auf der MVP-Seite (das MVP-Zeichen oben). Dafür müssen im Spiel die Kampfmeldungen über Schaden an sein."),
+                ),
+                (
                     &mut cfg.inv_msg,
                     tr!("Inventar zu"),
                     tr!("Wenn das Inventar eines farmenden Chars 10 Minuten zu ist: dann kann das Gewicht nicht gelesen werden. Im Pots-Modus oder mit Convertern auch, wenn es nicht im Tab mit den Tränken steht: dann werden sie nicht gezählt."),
@@ -3098,6 +3103,7 @@ impl App {
                 s.cfg.inv_msg = cfg.inv_msg;
                 s.cfg.mvp_msg = cfg.mvp_msg;
                 s.cfg.mvp_remind = cfg.mvp_remind;
+                s.cfg.miniboss_msg = cfg.miniboss_msg;
                 s.cfg.muted = cfg.muted.clone();
             }
             self.notifier.send(Cmd::Save);

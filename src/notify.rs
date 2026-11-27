@@ -118,6 +118,8 @@ pub enum Category {
     /// The game announced an MVP (appeared, defeated, the boss alarm's time) or one is due soon
     /// (see `mvp`): for all characters, not one.
     Mvp,
+    /// One of the characters meets a mini boss (see `miniboss`): one switch for all characters.
+    Miniboss,
 }
 
 /// Towns of Ragnarok Zero Global as the map-name box shows them (the client's map name table),
