@@ -8094,8 +8094,11 @@ impl Engine {
             }
         }
         // Mini bosses (when switched on, the MVP page): the first hit between a character and
-        // one brings the sound and a line on top (see `miniboss`).
-        if grindwatch::miniboss::sound_on() && !hits.is_empty() {
+        // one brings the sound, a message per Telegram or WhatsApp (each its own switch) and a
+        // line on top (see `miniboss`).
+        let sound = grindwatch::miniboss::sound_on();
+        let message = !hits.is_empty() && self.notifier.as_ref().is_some_and(|n| n.state().cfg.miniboss_msg);
+        if (sound || message) && !hits.is_empty() {
             if let Some((name, map)) = self.clients.get(&id).and_then(|c| Some((c.name.clone()?, c.map.clone()))) {
                 let met = self.minibosses.fights(&name, now, &hits);
                 for boss in &met {
@@ -8103,8 +8106,11 @@ impl Engine {
                         Some(m) => trf!("{}: Miniboss {} ({})", name, boss, m),
                         None => trf!("{}: Miniboss {}", name, boss),
                     });
+                    if message {
+                        self.miniboss_note(&name, boss, map.as_deref(), now);
+                    }
                 }
-                if !met.is_empty() && self.minibosses.ring(now) {
+                if sound && !met.is_empty() && self.minibosses.ring(now) {
                     grindwatch::miniboss::play();
                 }
             }
@@ -9589,6 +9595,17 @@ impl Engine {
             if remind { s.cfg.mvp_remind } else { s.cfg.mvp_msg }
         }) {
             n.send(Cmd::Note(Note { char: "Alle Chars".into(), category: Category::Mvp, key, text, item: None }));
+        }
+    }
+
+    /// A message that a character meets a mini boss (see `miniboss`), with the switch for it on:
+    /// for all characters (a muted one too, the switch is for all), held back per character and
+    /// mini boss for 10 minutes (`notify::Gate`).
+    fn miniboss_note(&self, who: &str, boss: &str, map: Option<&str>, now: f64) {
+        use grindwatch::notify::{Category, Note};
+        if let Some(n) = self.notifier.as_ref().filter(|n| n.state().cfg.miniboss_msg) {
+            let text = grindwatch::miniboss::message(who, boss, map, self.wall(now).timestamp());
+            n.send(Cmd::Note(Note { char: "Alle Chars".into(), category: Category::Miniboss, key: grindwatch::miniboss::note_key(who, boss), text, item: None }));
         }
     }
 

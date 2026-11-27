@@ -317,6 +317,9 @@ pub struct TelegramConfig {
     pub mvp_msg: bool,
     /// A reminder five minutes before an MVP is due (`mvp`). Off unless switched on.
     pub mvp_remind: bool,
+    /// A message when one of the characters meets a mini boss (`miniboss`), for all characters.
+    /// Off unless switched on (the MVP page, beside the sound).
+    pub miniboss_msg: bool,
     /// The taskbar button blinks at a warning until the window is brought up.
     pub flash_taskbar: bool,
     /// Characters without messages; every other character gets them, new ones too.
@@ -361,6 +364,7 @@ impl Default for TelegramConfig {
             inv_msg: true,
             mvp_msg: false,
             mvp_remind: false,
+            miniboss_msg: false,
             flash_taskbar: true,
             sp_pot_items: std::collections::BTreeMap::new(),
             sp_pot_removed: std::collections::BTreeMap::new(),
@@ -631,6 +635,7 @@ impl TelegramConfig {
             Inventory => self.inv_msg,
             // Announcements and reminders have a switch each (the engine asks the right one).
             Mvp => self.mvp_msg || self.mvp_remind,
+            Miniboss => self.miniboss_msg,
         }
     }
 
@@ -1434,6 +1439,20 @@ mod tests {
     }
 
     /// The death clips are off until the player turns them on, and the switch is kept.
+    #[test]
+    fn miniboss_messages_are_off_until_turned_on() {
+        use crate::notify::Category;
+        assert!(!TelegramConfig::default().miniboss_msg);
+        // A file of an earlier version: no such switch, so off.
+        let old: TelegramConfig = serde_json::from_str(r#"{"mvp_msg": true}"#).unwrap();
+        assert!(!old.miniboss_msg && !old.wants(Category::Miniboss) && old.wants(Category::Mvp));
+        let mut on = old.clone();
+        on.miniboss_msg = true;
+        assert!(on.wants(Category::Miniboss));
+        let back: TelegramConfig = serde_json::from_str(&serde_json::to_string(&on).unwrap()).unwrap();
+        assert!(back.miniboss_msg && back.mvp_msg);
+    }
+
     #[test]
     fn death_clips_are_off_until_turned_on() {
         let dir = std::env::temp_dir().join(format!("grindwatch_cfg_clips_{}", std::process::id()));
