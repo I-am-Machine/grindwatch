@@ -1,6 +1,7 @@
 //! The tracker's own logs to the market server: the end of the market log
 //! (`debug/markt-protokoll.txt`) and of the logs that tell what the tracker made of each client
-//! meanwhile (weight and map every minute, names, lobby screens, autohunt, updates, level-ups).
+//! meanwhile (weight and map every minute, names, lobby screens, autohunt, updates, level-ups, MVP
+//! lines).
 //! They go only while the market server asks this tracker for its debug data (`debugreq`): at
 //! once when that begins, as they are, then whenever one of them changed, at most every
 //! [`EVERY`].
@@ -38,6 +39,10 @@ pub const FILES: &[(&str, usize)] = &[
     // log's lines and estimates apart (NinaAckermann, 19.10.2026: whether her repeating battle
     // log lost kills was only on her PC).
     ("levelup-protokoll.csv", 32 * 1024),
+    // Every line the MVP timer read, with what it made of it (`mvp::log_path`): what a player's
+    // chat says when MVPs appear or die is only on their PC (the server's wording was never
+    // known; 28.11.2026: "mit den Bossen geht seit dem vorletzten Update nichts mehr").
+    ("mvp-ansagen.csv", 64 * 1024),
 ];
 /// The newest time of change of the logs when they last went (Unix seconds), in the data folder.
 pub const MARKER: &str = "debug/protokolle-gesendet.txt";
@@ -244,6 +249,25 @@ mod tests {
         let stamp = when.format("%H%M%S").to_string();
         assert_eq!(std::fs::read_to_string(dir.join(format!("{stamp}_gewicht-protokoll.csv"))).unwrap(), r.files[1].text);
         assert!(std::fs::read_to_string(dir.join(format!("{stamp}_version.txt"))).unwrap().contains(env!("CARGO_PKG_VERSION")));
+        let _ = std::fs::remove_dir_all(&data);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The lines the MVP timer read go along (a player whose timers stay empty: what did their
+    /// chat say?), and the server keeps them.
+    #[test]
+    fn the_mvp_lines_go_along() {
+        let data = folder("mvp");
+        let csv = "Datum;Uhrzeit;Charakter;MVP;Art;Zeile\n23.11.2026;15:16:20;Knechtus_Maximus;Baphomet;erwähnt;DeLapidis's Shout: T> Giant Schyte of Baphomet\n";
+        std::fs::write(data.join("mvp-ansagen.csv"), csv).unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let (r, _) = collect(&data, "3e6f8a44aa", now, true).expect("asked: the MVP lines go");
+        assert_eq!(r.files.iter().map(|f| (f.name.as_str(), f.text.as_str())).collect::<Vec<_>>(), [("mvp-ansagen.csv", csv)]);
+        assert_eq!(r.check(), Ok(()), "the server takes them");
+        let root = folder("mvp-server");
+        let when = chrono::Local::now();
+        let dir = store(&root, &r, when).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join(format!("{}_mvp-ansagen.csv", when.format("%H%M%S")))).unwrap(), csv);
         let _ = std::fs::remove_dir_all(&data);
         let _ = std::fs::remove_dir_all(&root);
     }
