@@ -25,6 +25,14 @@ pub struct Stay {
     pub kill_secs: f64,
     /// What it picked up there, with the seconds of hunting (as in `lootlog`).
     pub loot: MapLoot,
+    /// Its own damage there, the seconds of fighting it was dealt in and its hits, as the damage
+    /// per second counts them (`dps::Fought`). Missing in files from before 1.3.318.
+    #[serde(default)]
+    pub dmg: u64,
+    #[serde(default)]
+    pub dmg_secs: f64,
+    #[serde(default)]
+    pub dmg_hits: u64,
 }
 
 impl Stay {
@@ -32,9 +40,14 @@ impl Stay {
         Stay { map: map.to_string(), since, ..Default::default() }
     }
 
-    /// Nothing counted yet: no kill, no pickup.
+    /// Nothing counted yet: no kill, no pickup, no damage.
     fn is_empty(&self) -> bool {
-        self.kills == 0 && self.loot.items.is_empty()
+        self.kills == 0 && self.loot.items.is_empty() && self.dmg_hits == 0
+    }
+
+    /// Damage per second over the stay, once there is enough fighting in it (`dps::rate_of`).
+    pub fn dps(&self) -> Option<f64> {
+        crate::dps::rate_of(self.dmg_secs, self.dmg, self.dmg_hits)
     }
 
     /// Value of the loot, at the player's own prices where set.
@@ -130,6 +143,19 @@ impl Stays {
         self.dirty |= kept;
     }
 
+    /// Own damage of the character: what one read of its battle log added to its damage per
+    /// second (`dps::Fought`).
+    pub fn add_damage(&mut self, char: &str, f: crate::dps::Fought) {
+        if f.hits == 0 {
+            return;
+        }
+        let Some((s, kept)) = self.current(char) else { return };
+        s.dmg += f.damage;
+        s.dmg_secs += f.secs.max(0.0);
+        s.dmg_hits += f.hits as u64;
+        self.dirty |= kept;
+    }
+
     /// Seconds of hunting with the item messages read.
     pub fn add_time(&mut self, char: &str, dt: f64) {
         if dt <= 0.0 || dt > crate::lootlog::MAX_GAP {
@@ -173,7 +199,8 @@ mod tests {
         a == b
     }
 
-    /// `secs` seconds of hunting on `map` from `t` on, one kill and one Jellopy (3 z) every 10 s.
+    /// `secs` seconds of hunting on `map` from `t` on, one kill and one Jellopy (3 z) every 10 s,
+    /// and 4 seconds of fighting with 5 hits of 1.000 in them.
     fn hunt(s: &mut Stays, map: &str, t: &mut f64, secs: f64) {
         let end = *t + secs;
         while *t < end {
@@ -182,6 +209,7 @@ mod tests {
             s.add_kills("Sinx", 1, 10.0);
             s.add_time("Sinx", 10.0);
             s.add_pickup("Sinx", "Jellopy", 1, 3);
+            s.add_damage("Sinx", crate::dps::Fought { secs: 4.0, damage: 5_000, hits: 5 });
         }
     }
 
@@ -217,6 +245,9 @@ mod tests {
         assert_eq!(stay.loot.secs, 700.0);
         assert_eq!(stay.kill_secs, 700.0);
         assert_eq!(stay.since, 1_760_000_010);
+        // The damage goes on the same way: 70 times 4 s with 5.000.
+        assert_eq!((stay.dmg, stay.dmg_secs, stay.dmg_hits), (70 * 5_000, 280.0, 350));
+        assert_eq!(stay.dps(), Some(1_250.0));
     }
 
     #[test]
@@ -259,6 +290,16 @@ mod tests {
         hunt(&mut s, "Payon Cave 2F", &mut t, 180.0);
         hunt(&mut s, "Payon Cave 1F", &mut t, 10.0);
         assert_eq!(kills(&s, t), ("Payon Cave 1F".into(), 31, None));
+        assert_eq!(s.get("Sinx", t).unwrap().0.dmg_hits, 31 * 5);
+    }
+
+    /// A stay of a tracker before 1.3.318 has no damage: it loads with none.
+    #[test]
+    fn a_stay_from_before_the_damage_loads() {
+        let old = r#"{"chars": {"Sinx": {"map": "Payon Cave 1F", "since": 1760000010, "kills": 60, "kill_secs": 600.0, "loot": {"items": {}, "zeny": 0, "secs": 600.0}}}}"#;
+        let s: Stays = serde_json::from_str(old).unwrap();
+        let (stay, _) = s.get("Sinx", 0.0).unwrap();
+        assert_eq!((stay.kills, stay.dmg, stay.dmg_hits, stay.dps()), (60, 0, 0, None));
     }
 
     #[test]

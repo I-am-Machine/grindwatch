@@ -1100,7 +1100,8 @@ fn stay_line(ui: &mut egui::Ui, c: &CharView, show: &MapTotalShow) -> Option<Map
 
 /// The amounts of the "Map gesamt" line in the order shown, each with its average per hour once
 /// 5 minutes are behind it: the kills ("1.234 Kills", "317/h"), the loot's Zeny ("1,23 Mio z",
-/// "317k/h") and the chosen items ("57 Witch Starsand", "14/h"; 0 while none was picked up).
+/// "317k/h"), the damage per second over the fighting there ("12,3k DPS", once there is enough of
+/// it) and the chosen items ("57 Witch Starsand", "14/h"; 0 while none was picked up).
 fn stay_parts(c: &CharView, s: &StayView, show: &MapTotalShow) -> Vec<(String, Option<String>)> {
     let mut parts = Vec::new();
     if show.kills && c.kills.is_some() {
@@ -1111,6 +1112,10 @@ fn stay_parts(c: &CharView, s: &StayView, show: &MapTotalShow) -> Vec<(String, O
         let rate = (s.zeny_secs >= 300.0).then(|| format!("{}/h", zeny_tiny(s.zeny as f64 / s.zeny_secs * 3600.0)));
         parts.push((zeny_short(s.zeny as f64), rate));
     }
+    // Damage per second over the fighting on the map, once there are 5 seconds of it.
+    if let (true, Some(dps)) = (show.dps, s.dps) {
+        parts.push((format!("{} DPS", zeny_tiny(dps)), None));
+    }
     for item in &show.items {
         let n = stay_item(s, item);
         parts.push((format!("{} {}", fmt_int(n), item), (s.zeny_secs >= 300.0).then(|| format!("{}/h", items_per_hour(n, s.zeny_secs)))));
@@ -1118,7 +1123,7 @@ fn stay_parts(c: &CharView, s: &StayView, show: &MapTotalShow) -> Vec<(String, O
     parts
 }
 
-/// The choice of the "Map gesamt" line: kills, Zeny, and every item picked up on the map (most
+/// The choice of the "Map gesamt" line: kills, Zeny, DPS, and every item picked up on the map (most
 /// first, with the amount), ticked on and off. Items chosen earlier that were not picked up here
 /// stay in the list (with 0) so they can be ticked off. Returns the new choice once it changed.
 fn map_total_menu(ui: &mut egui::Ui, s: &StayView, show: &MapTotalShow) -> Option<MapTotalShow> {
@@ -1128,6 +1133,7 @@ fn map_total_menu(ui: &mut egui::Ui, s: &StayView, show: &MapTotalShow) -> Optio
     ui.add_space(2.0);
     ui.checkbox(&mut next.kills, RichText::new(tr!("Kills auf der Map")).font(reg(12.0)));
     ui.checkbox(&mut next.zeny, RichText::new(tr!("Zeny (Wert des Loots)")).font(reg(12.0)));
+    ui.checkbox(&mut next.dps, RichText::new(tr!("DPS (Schaden pro Sekunde)")).font(reg(12.0)));
     ui.separator();
     ui.label(RichText::new(trf!("Aufgehoben auf {}:", s.map)).font(reg(11.0)).color(MUTED));
     let gone: Vec<&String> = show.items.iter().filter(|i| !s.items.iter().any(|(k, _)| k == *i)).collect();
@@ -1195,6 +1201,13 @@ fn stay_tip(c: &CharView, s: &StayView, show: &MapTotalShow) -> String {
             trf!("{} in {} Farmzeit (pro Stunde ab 5 Minuten)", amount, duration_text(s.zeny_secs))
         };
         t.push_str(&format!("\n{}: {}.", item, calc));
+    }
+    // The damage per second: as in the row above, only the time of fighting counts.
+    if show.dps {
+        t.push_str(&match s.dps {
+            Some(dps) => trf!("\nDPS: {} Schaden in {} Kampf = {} pro Sekunde. Kampfzeit wie bei der DPS oben: Pausen von mehr als 5 Sekunden ohne eigenen Treffer zählen nicht.", fmt_int(s.dmg), fight_time(s.dmg_secs), zeny_tiny(dps)),
+            None => tr!("\nDPS: noch zu wenig Kampf auf der Map (ab 5 Sekunden und 3 eigenen Treffern in der Kampfmeldung).").to_string(),
+        });
     }
     if let Some(away) = s.away {
         let now_on = c.map.as_ref().map_or(tr!("auf einer anderen Map").to_string(), |m| trf!("auf {}", m));

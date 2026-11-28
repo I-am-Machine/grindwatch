@@ -111,6 +111,22 @@ impl Sum {
     }
 }
 
+/// What one read of the battle log added to the rate: the seconds of fighting and the damage and
+/// hits counted in them. A read that opens a fight adds none (it only starts the clock).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Fought {
+    pub secs: f64,
+    pub damage: u64,
+    pub hits: u32,
+}
+
+/// Damage per second of `damage` dealt with `hits` hits in `secs` seconds of fighting, once there
+/// is enough of it to show (`MIN_SECS`, `MIN_HITS`): the rate of totals summed from `Fought`
+/// elsewhere (the "Map gesamt" line).
+pub fn rate_of(secs: f64, damage: u64, hits: u64) -> Option<f64> {
+    (secs >= MIN_SECS && hits >= MIN_HITS as u64).then(|| damage as f64 / secs)
+}
+
 /// The damage of one character in the current measurement.
 #[derive(Clone, Debug, Default)]
 pub struct DpsMeter {
@@ -125,12 +141,14 @@ pub struct DpsMeter {
 }
 
 impl DpsMeter {
-    /// Takes the hits of one read of the battle log at `now` (seconds, rising).
-    pub fn add(&mut self, now: f64, hits: &[Hit]) {
+    /// Takes the hits of one read of the battle log at `now` (seconds, rising). Returns what the
+    /// read added to the rate, for totals kept elsewhere; `None` when it opened a fight or held no
+    /// own hit.
+    pub fn add(&mut self, now: f64, hits: &[Hit]) -> Option<Fought> {
         self.taken_ever |= hits.iter().any(|h| h.taken);
         let own: Vec<u32> = hits.iter().filter(|h| !h.taken).map(|h| h.dmg).collect();
         if own.is_empty() {
-            return;
+            return None;
         }
         self.dealt_ever = true;
         let gap = self.last.map(|t| now - t).filter(|g| (0.0..=FIGHT_GAP).contains(g));
@@ -141,6 +159,7 @@ impl DpsMeter {
         while self.batches.front().is_some_and(|b| now - b.at > WINDOW) {
             self.batches.pop_front();
         }
+        gap.map(|secs| Fought { secs, damage: b.damage, hits: b.hits })
     }
 
     /// A new measurement: no hit of before counts; what the battle log is known to show stays.
@@ -207,6 +226,25 @@ mod tests {
         // Every hit read counts for the average and the hardest one.
         assert_eq!(r.per_hit, 500.0);
         assert_eq!(m.view(33.0).hits_seen, 10);
+    }
+
+    /// What the reads hand on adds up to the rate of the measurement: the totals of the "Map
+    /// gesamt" line count the same fighting time and damage.
+    #[test]
+    fn what_the_reads_hand_on_adds_up_to_the_rate() {
+        let mut m = DpsMeter::default();
+        let mut sum = (0.0, 0u64, 0u64);
+        for t in [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 30.0, 31.0, 32.0, 33.0] {
+            if let Some(f) = m.add(t, &[dealt(500), dealt(300)]) {
+                sum = (sum.0 + f.secs, sum.1 + f.damage, sum.2 + f.hits as u64);
+            }
+        }
+        // The reads at 0 and 30 opened a fight: nothing handed on.
+        assert_eq!(sum, (8.0, 8 * 800, 16));
+        assert_eq!(rate_of(sum.0, sum.1, sum.2), Some(m.view(33.0).session.unwrap().dps));
+        assert_eq!(m.add(40.0, &[taken(100)]), None);
+        assert_eq!(rate_of(4.0, 4000, 8), None);
+        assert_eq!(rate_of(5.0, 4000, 2), None);
     }
 
     #[test]
