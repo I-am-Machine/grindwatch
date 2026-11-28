@@ -1,7 +1,8 @@
 //! The MVP page: the MVP sign among the buttons at the top (see `grindwatch::mvp`). What the game
 //! said about each MVP (appeared, defeated, the boss alarm's time) and when it appears next as
-//! far as that is known, the switches (the timer itself, the messages, the reminders), the sound
-//! when a character meets a mini boss (see `grindwatch::miniboss`) and the lines read lately.
+//! far as that is known (right under the switches: the timer itself, the messages, the reminders),
+//! the sound when a character meets a mini boss (see `grindwatch::miniboss`) and the lines read
+//! lately.
 
 use super::{reg, semi, App, CARD_EDGE, GOOD, MUTED, SURFACE, TEXT, WARN};
 use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
@@ -79,7 +80,10 @@ impl App {
         Self::page_button(ui, active, soon, false, tip, |p, c, lit, _| paint_mvp(p, c + Vec2::new(0.0, 0.5), 1.08, lit))
     }
 
-    /// The MVP page.
+    /// The MVP page, top down: the switches, the timers, the mini bosses, the lines read lately.
+    /// The timers come right under the switches, within the first screen: from 1.3.312 to 1.3.318
+    /// the mini boss card stood between them, and a player who does not scroll found the timers
+    /// gone ("mit den Bossen geht seit dem vorletzten Update nichts mehr", 28.11.2026).
     pub(super) fn mvp_view(&mut self, ui: &mut egui::Ui) {
         let now = chrono::Local::now().timestamp();
         ui.add_space(10.0);
@@ -91,13 +95,6 @@ impl App {
                 ui.label(RichText::new(tr!("MVP-Timer")).font(semi(14.5)).color(TEXT));
             });
             ui.add_space(8.0);
-            note(
-                ui,
-                tr!("Der Tracker liest den Chat aller Clients mit. Sagt das Spiel ein MVP an (erschienen oder besiegt) oder nennt der Boss-Alarm eines Boss-Detektors die Zeit bis zum Erscheinen, steht es hier mit seinem Timer. Die Zeit bis zum nächsten Erscheinen kennt der Tracker, sobald der Boss-Alarm sie sagt, oder sobald er nach einer Ansage „besiegt“ das nächste „erschienen“ gelesen hat: dann rechnet er mit der kürzesten Zeit, die er dazwischen gesehen hat."),
-                12.5,
-                MUTED,
-            );
-            ui.add_space(6.0);
             // The timer itself, the messages and the reminders: a switch each.
             let on = mvp::enabled();
             if Self::switch_row(ui, on, tr!("MVP-Timer: Ansagen und Boss-Alarm im Chat lesen")) {
@@ -127,6 +124,38 @@ impl App {
                 note(ui, tr!("Der MVP-Timer ist aus: der Tracker liest keine Ansagen, die Timer bleiben stehen, wie sie waren."), 12.0, WARN);
             }
         });
+        ui.add_space(10.0);
+        let book = mvp::book();
+        card(ui, |ui| {
+            ui.label(RichText::new(tr!("Timer")).font(semi(13.5)).color(TEXT));
+            ui.add_space(6.0);
+            let listed = book.timers.listed();
+            if listed.is_empty() {
+                note(ui, tr!("Noch keine Ansage zu einem MVP gelesen. Sobald das Spiel eins ansagt, steht es hier."), 12.5, MUTED);
+            }
+            for (name, t) in listed {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(name).font(semi(13.0)).color(GOLD));
+                    let (line, color) = timer_line(t, now);
+                    ui.label(RichText::new(line).font(reg(12.5)).color(color));
+                });
+                if let Some((lo, hi)) = t.respawn {
+                    let span = if lo == hi { duration_words(lo as f64) } else { format!("{} – {}", duration_words(lo as f64), duration_words(hi as f64)) };
+                    note(ui, &trf!("Zeit von „besiegt“ bis „erschienen“ bisher: {}", span), 11.5, MUTED);
+                }
+                ui.add_space(4.0);
+            }
+            ui.add_space(4.0);
+            note(
+                ui,
+                tr!("Der Tracker liest den Chat aller Clients mit. Sagt das Spiel ein MVP an (erschienen oder besiegt) oder nennt der Boss-Alarm eines Boss-Detektors die Zeit bis zum Erscheinen, steht es hier mit seinem Timer. Die Zeit bis zum nächsten Erscheinen kennt der Tracker, sobald der Boss-Alarm sie sagt, oder sobald er nach einer Ansage „besiegt“ das nächste „erschienen“ gelesen hat: dann rechnet er mit der kürzesten Zeit, die er dazwischen gesehen hat."),
+                12.0,
+                MUTED,
+            );
+            ui.add_space(4.0);
+            note(ui, &trf!("MVPs des Spiels: {}", mvp::MVPS.join(", ")), 11.0, MUTED);
+        });
+        drop(book);
         ui.add_space(10.0);
         // The mini bosses: one switch for all characters, a sound when one of them meets one.
         card(ui, |ui| {
@@ -171,29 +200,6 @@ impl App {
         });
         ui.add_space(10.0);
         let book = mvp::book();
-        card(ui, |ui| {
-            ui.label(RichText::new(tr!("Timer")).font(semi(13.5)).color(TEXT));
-            ui.add_space(6.0);
-            let listed = book.timers.listed();
-            if listed.is_empty() {
-                note(ui, tr!("Noch keine Ansage zu einem MVP gelesen. Sobald das Spiel eins ansagt, steht es hier."), 12.5, MUTED);
-            }
-            for (name, t) in listed {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(name).font(semi(13.0)).color(GOLD));
-                    let (line, color) = timer_line(t, now);
-                    ui.label(RichText::new(line).font(reg(12.5)).color(color));
-                });
-                if let Some((lo, hi)) = t.respawn {
-                    let span = if lo == hi { duration_words(lo as f64) } else { format!("{} – {}", duration_words(lo as f64), duration_words(hi as f64)) };
-                    note(ui, &trf!("Zeit von „besiegt“ bis „erschienen“ bisher: {}", span), 11.5, MUTED);
-                }
-                ui.add_space(4.0);
-            }
-            ui.add_space(4.0);
-            note(ui, &trf!("MVPs des Spiels: {}", mvp::MVPS.join(", ")), 11.0, MUTED);
-        });
-        ui.add_space(10.0);
         card(ui, |ui| {
             ui.label(RichText::new(tr!("Zuletzt gelesen")).font(semi(13.5)).color(TEXT));
             ui.add_space(6.0);
