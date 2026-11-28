@@ -17,6 +17,11 @@
 //! short name any more): a client started before still has the short names and is read right.
 //! Names in `voll-lassen.txt` there (one game name a line) keep their full name.
 //!
+//! A patch of the game brings back its own files and with them the full names. While the
+//! tracker runs it watches both files ([`watch`]): a new item file of the game is shortened again
+//! at once, without a click, and data.grf, changed by someone else since the stars were put, is
+//! looked at (it can be read while clients run) and gets the stars again once it is free.
+//!
 //! The market page shows each item's short name ([`short_of`]), shortened or not.
 
 use crate::lub::{self, Key, Value};
@@ -737,13 +742,24 @@ fn set_table_offset(f: &mut File, toff: u64) -> Result<(), String> {
     f.sync_all().map_err(io)
 }
 
-/// Replaces `name` in the open (read and write) data.grf `f` with `content`, then reads the table
-/// and the file back; anything amiss puts the header back on the old table (`old_toff`).
-fn grf_put(f: &mut File, old_toff: u64, entries: &mut [GrfEntry], pre: [u8; 4], name: &[u8], content: &[u8]) -> Result<(), String> {
+/// What replacing a file appends to data.grf, worked out before data.grf is opened for writing:
+/// it is held for writing only as long as the writing takes, since a client starting meanwhile
+/// could not open it.
+struct GrfPut {
+    /// The length of data.grf and the offset of its table this was worked out for.
+    end: u64,
+    old_toff: u64,
+    /// The packed file and the new table after it, and the new table's offset.
+    tail: Vec<u8>,
+    toff: u64,
+    entries: usize,
+}
+
+/// `name` replaced with `content` in a data.grf of length `end` whose table at `old_toff` holds
+/// `entries` (its entry of `name` is changed to the new place).
+fn grf_prepare(end: u64, old_toff: u64, entries: &mut [GrfEntry], pre: [u8; 4], name: &[u8], content: &[u8]) -> Result<GrfPut, String> {
     let i = grf_find(entries, name)?;
-    let end = f.seek(SeekFrom::End(0)).map_err(io)?;
     let packed = deflate(content, 9);
-    f.write_all(&packed).map_err(io)?;
     let e = &mut entries[i];
     (e.csize, e.csize_aligned, e.size, e.flags, e.offset) = (packed.len() as u32, packed.len() as u32, content.len() as u32, 1, end - GRF_HEAD);
     let mut tbl = Vec::new();
@@ -758,21 +774,37 @@ fn grf_put(f: &mut File, old_toff: u64, entries: &mut [GrfEntry], pre: [u8; 4], 
     }
     let ctbl = deflate(&tbl, 6);
     let toff = end + packed.len() as u64 - GRF_HEAD;
-    let mut tail = pre.to_vec();
+    let mut tail = packed;
+    tail.extend_from_slice(&pre);
     tail.extend_from_slice(&(ctbl.len() as u32).to_le_bytes());
     tail.extend_from_slice(&(tbl.len() as u32).to_le_bytes());
     tail.extend_from_slice(&ctbl);
-    f.write_all(&tail).map_err(io)?;
+    Ok(GrfPut { end, old_toff, tail, toff, entries: entries.len() })
+}
+
+/// Writes `put` into the open (read and write) data.grf `f`, then reads the table and `name`
+/// (`content`) back; anything amiss puts the header back on the old table. `Ok(false)`: data.grf
+/// is no longer the file `put` was worked out for (the patcher wrote it meanwhile), nothing was
+/// written.
+fn grf_commit(f: &mut File, put: &GrfPut, name: &[u8], content: &[u8]) -> Result<bool, String> {
+    let mut h = [0u8; GRF_HEAD as usize];
+    f.seek(SeekFrom::Start(0)).map_err(io)?;
+    f.read_exact(&mut h).map_err(io)?;
+    let end = f.seek(SeekFrom::End(0)).map_err(io)?;
+    if end != put.end || u64::from_le_bytes(h[30..38].try_into().unwrap()) != put.old_toff {
+        return Ok(false);
+    }
+    f.write_all(&put.tail).map_err(io)?;
     f.flush().map_err(io)?;
     f.sync_all().map_err(io)?;
     // Only now the header points at the new table: stopped before this, the file is as it was.
-    set_table_offset(f, toff)?;
-    let ok = grf_read_table(f).ok().is_some_and(|(_, _, back)| back.len() == entries.len() && grf_get(f, &back, name).ok().as_deref() == Some(content));
+    set_table_offset(f, put.toff)?;
+    let ok = grf_read_table(f).ok().is_some_and(|(_, _, back)| back.len() == put.entries && grf_get(f, &back, name).ok().as_deref() == Some(content));
     if !ok {
-        set_table_offset(f, old_toff)?;
+        set_table_offset(f, put.old_toff)?;
         return Err("data.grf nach dem Schreiben nicht wie gewollt: alte Tabelle zurück".into());
     }
-    Ok(())
+    Ok(true)
 }
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -855,7 +887,8 @@ fn stars_now(csv: &[u8]) -> HashMap<String, String> {
 // ---------------------------------------------------------------------------------------------
 // Files and state: in the data folder's `kurznamen\`, as tools/kurznamen.py keeps them
 // (`zustand.json`: iteminfo_original, iteminfo_short, grf_tabelle_vorher, grf_short; Grindwatch
-// adds `ziel_kurz`, what was clicked last).
+// adds `ziel_kurz`, what was clicked last, and `grf_stempel`, data.grf as the stars were put or
+// last looked at: [`file_stamp`]).
 
 /// Where the game's files and the kept ones are.
 #[derive(Clone, Debug)]
@@ -1033,36 +1066,147 @@ enum Stars {
     NoGrf,
 }
 
-/// The star crumbs in data.grf as `short` says; the list goes when the names are full and
-/// data.grf could be opened (no client runs).
-fn stars(p: &Places, short: bool) -> Result<Stars, String> {
-    let mut f = match std::fs::OpenOptions::new().read(true).write(true).open(p.grf()) {
+/// data.grf for writing: only while no client and no patcher holds it.
+fn open_grf_rw(p: &Places) -> Result<File, Stars> {
+    match std::fs::OpenOptions::new().read(true).write(true).open(p.grf()) {
+        Ok(f) => Ok(f),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(Stars::NoGrf),
+        Err(_) => Err(Stars::Held),
+    }
+}
+
+/// Whether all three star crumbs in `now` are short (or all full).
+fn stars_are(now: &HashMap<String, String>, short: bool) -> bool {
+    STARS.iter().all(|(k, full, s)| now.get(*k).map(String::as_str) == Some(if short { s } else { full }))
+}
+
+/// The star crumbs as `short` says, worked out for data.grf as it is now: read with a handle the
+/// clients allow beside theirs, so while they run, and ready to be written the moment the last one
+/// is closed ([`stars_commit`]).
+struct StarsPrep {
+    short: bool,
+    /// data.grf as it was read ([`file_stamp`]).
+    stamp: Option<String>,
+    /// What goes into data.grf; `None` when the stars are so already.
+    put: Option<(GrfPut, Vec<u8>)>,
+}
+
+/// `Err(Stars::NoGrf)` without a data.grf, `Err(Stars::Held)` while it cannot even be read (the
+/// patcher writes it).
+fn stars_prepare(p: &Places, short: bool) -> Result<Result<StarsPrep, Stars>, String> {
+    let stamp = file_stamp(&p.grf());
+    let mut f = match File::open(p.grf()) {
         Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Stars::NoGrf),
-        Err(_) => return Ok(Stars::Held),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Err(Stars::NoGrf)),
+        Err(_) => return Ok(Err(Stars::Held)),
     };
-    let done = (|| {
-        let (toff, pre, mut entries) = grf_read_table(&mut f)?;
-        let csv = grf_get(&mut f, &entries, MSGTABLE)?;
-        let now = stars_now(&csv);
-        let mut st = load_state(p);
-        if !STARS.iter().all(|(k, full, s)| now.get(*k).map(String::as_str) == Some(if short { s } else { full })) {
-            if short && STARS.iter().all(|(k, full, _)| now.get(*k).map(String::as_str) == Some(*full)) {
-                std::fs::create_dir_all(&p.keep).map_err(io)?;
-                write_atomic(&p.keep.join("msgstringtable_ml.csv"), &csv)?;
-                st.insert("grf_tabelle_vorher".into(), toff.into());
-            }
-            let new = with_stars(&csv, short)?;
-            grf_put(&mut f, toff, &mut entries, pre, MSGTABLE, &new)?;
-        }
-        st.insert("grf_short".into(), short.into());
-        save_state(p, &st)
-    })();
+    let end = f.seek(SeekFrom::End(0)).map_err(io)?;
+    let (toff, pre, mut entries) = grf_read_table(&mut f)?;
+    let csv = grf_get(&mut f, &entries, MSGTABLE)?;
     drop(f);
+    let now = stars_now(&csv);
+    if stars_are(&now, short) {
+        return Ok(Ok(StarsPrep { short, stamp, put: None }));
+    }
+    if short && stars_are(&now, false) {
+        // The game's own table, kept before its stars are changed.
+        std::fs::create_dir_all(&p.keep).map_err(io)?;
+        write_atomic(&p.keep.join("msgstringtable_ml.csv"), &csv)?;
+        let mut st = load_state(p);
+        st.insert("grf_tabelle_vorher".into(), toff.into());
+        save_state(p, &st)?;
+    }
+    let new = with_stars(&csv, short)?;
+    let put = grf_prepare(end, toff, &mut entries, pre, MSGTABLE, &new)?;
+    Ok(Ok(StarsPrep { short, stamp, put: Some((put, new)) }))
+}
+
+/// Writes what [`stars_prepare`] worked out, when data.grf is free (no client, no patcher): it is
+/// held for writing only for that. The list goes when the names are full and no client runs.
+/// `Held` also when data.grf changed since it was read: worked out again.
+fn stars_commit(p: &Places, prep: &StarsPrep) -> Result<Stars, String> {
+    let short = prep.short;
+    if prep.put.is_some() || !short {
+        let mut f = match open_grf_rw(p) {
+            Ok(f) => f,
+            Err(s) => return Ok(s),
+        };
+        if let Some((put, new)) = &prep.put {
+            if !grf_commit(&mut f, put, MSGTABLE, new)? {
+                return Ok(Stars::Held);
+            }
+        }
+    }
+    let mut st = load_state(p);
+    st.insert("grf_short".into(), short.into());
+    if let Some(stamp) = file_stamp(&p.grf()) {
+        st.insert("grf_stempel".into(), stamp.into());
+    }
+    save_state(p, &st)?;
     if !short {
         drop_mapping(p);
     }
-    done.map(|_| Stars::Done)
+    Ok(Stars::Done)
+}
+
+/// Worked out and written at once.
+#[cfg(test)]
+fn stars(p: &Places, short: bool) -> Result<Stars, String> {
+    match stars_prepare(p, short)? {
+        Ok(prep) => stars_commit(p, &prep),
+        Err(s) => Ok(s),
+    }
+}
+
+/// A file as it is now: its length and time of change, to see that someone else (the game's
+/// patcher) wrote it.
+fn file_stamp(path: &Path) -> Option<String> {
+    let m = std::fs::metadata(path).ok()?;
+    let t = m.modified().ok()?.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_nanos();
+    Some(format!("{}:{t}", m.len()))
+}
+
+/// After a patch: the game's own item file is back in the client while short names are wanted
+/// (clicked last, the tool's `--anwenden` too): shortened again from it, without a click; each
+/// client takes the names at its next start. Not after the game's names were put back (by a
+/// click or by the tool, which drops `iteminfo_short`), nor for short names of someone else.
+fn reshorten_after_patch(p: &Places) -> Option<Result<usize, Failure>> {
+    let st = load_state(p);
+    if st_bool(&st, "ziel_kurz") != Some(true) {
+        return None;
+    }
+    let short = st_str(&st, "iteminfo_short")?;
+    let live = std::fs::read(p.iteminfo()).ok()?;
+    if sha(&live) == short || looks_short(&live) {
+        return None;
+    }
+    Some(apply(p))
+}
+
+/// After a patch: data.grf, changed by someone else since the stars were put, may hold the
+/// game's stars again. Looked at with a handle the clients allow (so also while they run), and
+/// when they are full, `grf_short` says so: the stars are due again ([`stars_due`]). `Ok(false)`:
+/// data.grf cannot be read now (the patcher holds it), again later.
+fn recheck_stars(p: &Places) -> Result<bool, String> {
+    let mut st = load_state(p);
+    if st_bool(&st, "ziel_kurz") != Some(true) || st_bool(&st, "grf_short") != Some(true) {
+        return Ok(true);
+    }
+    let Some(stamp) = file_stamp(&p.grf()) else { return Ok(true) };
+    if st_str(&st, "grf_stempel") == Some(stamp.as_str()) {
+        return Ok(true);
+    }
+    let Ok(mut f) = File::open(p.grf()) else { return Ok(false) };
+    let (_, _, entries) = grf_read_table(&mut f)?;
+    let now = stars_now(&grf_get(&mut f, &entries, MSGTABLE)?);
+    drop(f);
+    if stars_are(&now, true) {
+        st.insert("grf_stempel".into(), stamp.into());
+    } else {
+        st.insert("grf_short".into(), false.into());
+    }
+    save_state(p, &st)?;
+    Ok(true)
 }
 
 fn drop_mapping(p: &Places) {
@@ -1086,6 +1230,9 @@ fn stars_due(p: &Places) -> Option<(bool, bool)> {
 pub enum Outcome {
     /// So many names shortened.
     Shortened(usize),
+    /// So many names shortened again, without a click: a patch of the game had brought its item
+    /// file back ([`reshorten_after_patch`]).
+    AfterPatch(usize),
     Restored,
     Failed(Failure),
 }
@@ -1119,7 +1266,8 @@ struct Shared {
     stamp: Option<(u64, Option<SystemTime>)>,
     /// The hash of the file the names are shortened from (the kept original while short).
     source: Option<String>,
-    worker: bool,
+    /// A click since the stars last could not be changed: [`watch`] tries again.
+    retry_stars: bool,
     preview: Preview,
 }
 
@@ -1132,7 +1280,7 @@ fn shared() -> &'static Mutex<Shared> {
             looked: None,
             stamp: None,
             source: None,
-            worker: false,
+            retry_stars: false,
             preview: Preview::None,
         })
     })
@@ -1146,8 +1294,14 @@ fn files_lock() -> std::sync::MutexGuard<'static, ()> {
 
 /// How often [`status`] looks whether the client's file changed (a patch, the tool).
 const LOOK_EVERY: Duration = Duration::from_secs(3);
-/// How often the stars wait for data.grf.
-const GRF_EVERY: Duration = Duration::from_secs(10);
+/// How often [`watch`] looks at the game's two files: their size and time of change.
+const WATCH_EVERY: Duration = Duration::from_secs(1);
+/// How often, while the stars are worked out and wait for data.grf, it is asked for writing (that
+/// fails at once while a client runs): the stars go in within a moment after the last client is
+/// closed, before the next one starts, and in the moment between the patcher and the first.
+const FREE_EVERY: Duration = Duration::from_millis(250);
+/// So long data.grf must be unchanged before the stars are written: the patcher is done with it.
+const GRF_SETTLE: Duration = Duration::from_secs(2);
 
 /// The game folder whose client has an English item file, and the data folder's `kurznamen\`.
 fn places() -> Option<Places> {
@@ -1186,16 +1340,11 @@ pub fn status() -> Status {
     s.status.clone()
 }
 
-/// At the start: stars or a list still waiting from a click before go on waiting.
+/// At the start: the watch over the game's files begins ([`watch`]); stars or a list still
+/// waiting from a click before go on waiting.
 pub fn resume() {
-    let Some(p) = places() else { return };
-    let mut s = shared().lock().unwrap_or_else(|e| e.into_inner());
-    s.places = Some(p.clone());
-    if stars_due(&p).is_some() && !s.worker {
-        s.worker = true;
-        drop(s);
-        spawn(move || wait_for_grf(p));
-    }
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| spawn(watch));
 }
 
 fn spawn(f: impl FnOnce() + Send + 'static) {
@@ -1212,7 +1361,10 @@ pub fn start(short: bool) {
     s.status.busy = true;
     s.status.outcome = None;
     s.status.stars_failed = None;
+    s.retry_stars = true;
     drop(s);
+    // The stars (and the list) after it: the watch, within a second.
+    resume();
     spawn(move || {
         let outcome = {
             let _files = files_lock();
@@ -1228,39 +1380,98 @@ pub fn start(short: bool) {
         s.status.outcome = Some(outcome);
         s.looked = None;
         s.stamp = None;
-        let go = !s.worker && stars_due(&p).is_some();
-        s.worker |= go;
-        drop(s);
-        if go {
-            wait_for_grf(p);
-        }
     });
 }
 
-/// Waits until data.grf is free, then puts the stars as clicked last (and drops the list after
-/// the game's names came back).
-fn wait_for_grf(p: Places) {
+/// Runs while the tracker does. After a patch of the game: its new item file is shortened again
+/// at once (clients may run; each takes the names at its next start), and data.grf is looked at
+/// for the game's stars. The stars as clicked last are worked out while clients run and put the
+/// moment data.grf is free (no client, no patcher), and the list goes after the game's names came
+/// back.
+fn watch() {
+    // The item file as looked at last, data.grf as seen and since when, and data.grf as it was
+    // when its stars could not be read or changed (not again until it changes or a click); the
+    // stars worked out and waiting for data.grf.
+    let mut item_seen: Option<String> = None;
+    let mut grf_seen: Option<(Option<String>, Instant)> = None;
+    let mut recheck_failed: Option<String> = None;
+    let mut stars_failed: Option<Option<String>> = None;
+    let mut prep: Option<StarsPrep> = None;
     loop {
-        let done = {
+        if let Some(p) = places() {
             let _files = files_lock();
-            match stars_due(&p) {
-                None => Ok(Stars::Done),
-                Some((want, differ)) => {
-                    shared().lock().unwrap_or_else(|e| e.into_inner()).status.waiting = differ.then_some(want);
-                    stars(&p, want)
+            let item = file_stamp(&p.iteminfo());
+            if item != item_seen {
+                if let Some(done) = reshorten_after_patch(&p) {
+                    let mut s = shared().lock().unwrap_or_else(|e| e.into_inner());
+                    s.status.outcome = Some(done.map(Outcome::AfterPatch).unwrap_or_else(Outcome::Failed));
+                    s.looked = None;
+                    s.stamp = None;
+                }
+                item_seen = file_stamp(&p.iteminfo());
+            }
+            let grf = file_stamp(&p.grf());
+            if grf_seen.as_ref().is_none_or(|(g, _)| *g != grf) {
+                grf_seen = Some((grf.clone(), Instant::now()));
+            }
+            if grf.is_some() && recheck_failed != grf {
+                match recheck_stars(&p) {
+                    Ok(_) => recheck_failed = None,
+                    Err(_) => recheck_failed = grf.clone(),
                 }
             }
-        };
-        match &done {
-            Ok(Stars::Held) => std::thread::sleep(GRF_EVERY),
-            Ok(Stars::Done | Stars::NoGrf) | Err(_) => {
-                let mut s = shared().lock().unwrap_or_else(|e| e.into_inner());
-                s.status.stars_failed = done.err();
-                s.status.waiting = None;
-                s.worker = false;
-                return;
+            if std::mem::take(&mut shared().lock().unwrap_or_else(|e| e.into_inner()).retry_stars) {
+                stars_failed = None;
+            }
+            let due = stars_due(&p);
+            let settled = grf_seen.as_ref().is_some_and(|(_, since)| since.elapsed() >= GRF_SETTLE);
+            let mut failed = None;
+            match due.filter(|_| settled && stars_failed.as_ref() != Some(&grf)) {
+                Some((want, _)) => {
+                    if prep.as_ref().is_none_or(|x| x.short != want || x.stamp != grf) {
+                        prep = match stars_prepare(&p, want) {
+                            Ok(Ok(x)) => Some(x),
+                            // The patcher writes it: again in a moment.
+                            Ok(Err(Stars::Held | Stars::Done)) => None,
+                            // Nothing to do without a data.grf, until there is one.
+                            Ok(Err(Stars::NoGrf)) => {
+                                stars_failed = Some(grf.clone());
+                                None
+                            }
+                            Err(e) => {
+                                stars_failed = Some(grf.clone());
+                                failed = Some(e);
+                                None
+                            }
+                        };
+                    }
+                    if let Some(x) = &prep {
+                        match stars_commit(&p, x) {
+                            // A client runs: asked again in a moment (FREE_EVERY).
+                            Ok(Stars::Held) => {}
+                            Ok(Stars::Done) => prep = None,
+                            Ok(Stars::NoGrf) => {
+                                stars_failed = Some(file_stamp(&p.grf()));
+                                prep = None;
+                            }
+                            Err(e) => {
+                                stars_failed = Some(file_stamp(&p.grf()));
+                                failed = Some(e);
+                                prep = None;
+                            }
+                        }
+                    }
+                }
+                None => prep = None,
+            }
+            let due = stars_due(&p).filter(|_| stars_failed.as_ref() != Some(&file_stamp(&p.grf())));
+            let mut s = shared().lock().unwrap_or_else(|e| e.into_inner());
+            s.status.waiting = due.and_then(|(want, differ)| differ.then_some(want));
+            if failed.is_some() {
+                s.status.stars_failed = failed;
             }
         }
+        std::thread::sleep(if prep.is_some() { FREE_EVERY } else { WATCH_EVERY });
     }
 }
 
@@ -1585,6 +1796,147 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    #[test]
+    fn a_patched_item_file_is_shortened_again_without_a_click() {
+        let d = temp("patch");
+        let p = Places { game: d.join("game"), keep: d.join("keep") };
+        std::fs::write(p.iteminfo(), item_file(&costume_names())).unwrap();
+        // Never shortened: nothing happens.
+        assert_eq!(reshorten_after_patch(&p), None);
+        apply(&p).unwrap();
+        // Short as written: nothing to do.
+        assert_eq!(reshorten_after_patch(&p), None);
+        // The patcher brings the game's file, with an item more.
+        let mut names = costume_names();
+        names.push("Blue Herb of the Patch".into());
+        let patched = item_file(&names);
+        std::fs::write(p.iteminfo(), &patched).unwrap();
+        assert_eq!(client_of(&p).0, Client::Original);
+        assert_eq!(reshorten_after_patch(&p), Some(Ok(65)));
+        assert_eq!(client_of(&p).0, Client::Short);
+        // The patched file is the kept original now, and the list knows the new item.
+        assert_eq!(std::fs::read(p.kept_iteminfo()).unwrap(), patched);
+        assert!(std::fs::read_to_string(p.mapping()).unwrap().contains("\tBlue Herb of the Patch\n"));
+        assert_eq!(reshorten_after_patch(&p), None);
+        // The game's names put back by a click: a patch after it stays as the game has it.
+        restore(&p).unwrap();
+        std::fs::write(p.iteminfo(), item_file(&costume_names())).unwrap();
+        assert_eq!(reshorten_after_patch(&p), None);
+        // Put back by the tool, which drops iteminfo_short (an older one left ziel_kurz): neither.
+        apply(&p).unwrap();
+        std::fs::write(p.iteminfo(), std::fs::read(p.kept_iteminfo()).unwrap()).unwrap();
+        let mut st = load_state(&p);
+        st.remove("iteminfo_short");
+        save_state(&p, &st).unwrap();
+        assert_eq!(reshorten_after_patch(&p), None);
+        // Short names of someone else after a patch are left alone.
+        apply(&p).unwrap();
+        std::fs::write(p.iteminfo(), item_file(&["Blue Potion".to_string()])).unwrap();
+        assert_eq!(reshorten_after_patch(&p), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_patched_data_grf_gets_the_stars_again() {
+        let d = temp("patch-grf");
+        let p = Places { game: d.join("game"), keep: d.join("keep") };
+        let game_grf = grf(&[(b"data\\other.txt", b"another file"), (MSGTABLE, &msg_table())]);
+        std::fs::write(p.grf(), &game_grf).unwrap();
+        let mut st = load_state(&p);
+        st.insert("ziel_kurz".into(), true.into());
+        save_state(&p, &st).unwrap();
+        assert_eq!(stars_due(&p), Some((true, true)));
+        assert_eq!(stars(&p, true), Ok(Stars::Done));
+        assert_eq!(stars_due(&p), None);
+        // Unchanged since the stars were put: nothing to look at, nothing due.
+        assert_eq!(recheck_stars(&p), Ok(true));
+        assert_eq!(stars_due(&p), None);
+        // The patcher writes the game's data.grf, the stars full again: due once more.
+        std::fs::write(p.grf(), &game_grf).unwrap();
+        assert_eq!(recheck_stars(&p), Ok(true));
+        assert_eq!(st_bool(&load_state(&p), "grf_short"), Some(false));
+        assert_eq!(stars_due(&p), Some((true, true)));
+        assert_eq!(stars(&p, true), Ok(Stars::Done));
+        assert_eq!(stars_due(&p), None);
+        let mut f = File::open(p.grf()).unwrap();
+        let (_, _, e) = grf_read_table(&mut f).unwrap();
+        assert_eq!(stars_now(&grf_get(&mut f, &e, MSGTABLE).unwrap())["MSI_THREE_STARPIECE"], "VVVS ");
+        assert_eq!(grf_get(&mut f, &e, b"data\\other.txt").unwrap(), b"another file");
+        drop(f);
+        // A patch that leaves the stars short: only the new data.grf is noted.
+        std::fs::OpenOptions::new().append(true).open(p.grf()).unwrap().write_all(b"patch").unwrap();
+        assert_eq!(recheck_stars(&p), Ok(true));
+        assert_eq!(st_str(&load_state(&p), "grf_stempel"), file_stamp(&p.grf()).as_deref());
+        assert_eq!(stars_due(&p), None);
+        // The game's names put back by a click: a patch is no reason to look.
+        let mut st = load_state(&p);
+        st.insert("ziel_kurz".into(), false.into());
+        save_state(&p, &st).unwrap();
+        std::fs::write(p.grf(), &game_grf).unwrap();
+        assert_eq!(recheck_stars(&p), Ok(true));
+        assert_eq!(st_bool(&load_state(&p), "grf_short"), Some(true));
+        // data.grf written between working out and writing: nothing is written.
+        let mut f = File::open(p.grf()).unwrap();
+        let end = f.seek(SeekFrom::End(0)).unwrap();
+        let (toff, pre, mut entries) = grf_read_table(&mut f).unwrap();
+        drop(f);
+        let new = with_stars(&msg_table(), true).unwrap();
+        let put = grf_prepare(end, toff, &mut entries, pre, MSGTABLE, &new).unwrap();
+        std::fs::OpenOptions::new().append(true).open(p.grf()).unwrap().write_all(b"more").unwrap();
+        let before = std::fs::read(p.grf()).unwrap();
+        let mut f = std::fs::OpenOptions::new().read(true).write(true).open(p.grf()).unwrap();
+        assert_eq!(grf_commit(&mut f, &put, MSGTABLE, &new), Ok(false));
+        drop(f);
+        assert_eq!(std::fs::read(p.grf()).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// While a client holds data.grf (it lets others read beside it, never write), the stars
+    /// wait, but whether a patch brought the game's back is seen.
+    #[cfg(windows)]
+    #[test]
+    fn a_held_data_grf_is_read_but_not_written() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = temp("gehalten");
+        let p = Places { game: d.join("game"), keep: d.join("keep") };
+        std::fs::write(p.grf(), grf(&[(MSGTABLE, &msg_table())])).unwrap();
+        let mut st = load_state(&p);
+        st.insert("ziel_kurz".into(), true.into());
+        st.insert("grf_short".into(), true.into());
+        save_state(&p, &st).unwrap();
+        // FILE_SHARE_READ only, as a client opens it.
+        let client = std::fs::OpenOptions::new().read(true).share_mode(1).open(p.grf()).unwrap();
+        assert_eq!(recheck_stars(&p), Ok(true));
+        assert_eq!(stars_due(&p), Some((true, true)));
+        assert_eq!(stars(&p, true), Ok(Stars::Held));
+        // Worked out while the client runs, written the moment it is closed.
+        let prep = stars_prepare(&p, true).unwrap().unwrap();
+        assert!(prep.put.is_some());
+        assert_eq!(stars_commit(&p, &prep), Ok(Stars::Held));
+        assert_eq!(stars_due(&p), Some((true, true)));
+        drop(client);
+        let t = Instant::now();
+        assert_eq!(stars_commit(&p, &prep), Ok(Stars::Done));
+        assert!(t.elapsed() < Duration::from_millis(500), "{:?}", t.elapsed());
+        assert_eq!(stars_due(&p), None);
+        let mut f = File::open(p.grf()).unwrap();
+        let (_, _, e) = grf_read_table(&mut f).unwrap();
+        assert_eq!(stars_now(&grf_get(&mut f, &e, MSGTABLE).unwrap())["MSI_THREE_STARPIECE"], "VVVS ");
+        drop(f);
+        // Worked out, then the patcher writes data.grf: nothing is written, it is worked out anew.
+        let mut st = load_state(&p);
+        st.insert("grf_short".into(), false.into());
+        save_state(&p, &st).unwrap();
+        std::fs::write(p.grf(), grf(&[(MSGTABLE, &msg_table())])).unwrap();
+        let prep = stars_prepare(&p, true).unwrap().unwrap();
+        std::fs::OpenOptions::new().append(true).open(p.grf()).unwrap().write_all(b"patch").unwrap();
+        let before = std::fs::read(p.grf()).unwrap();
+        assert_eq!(stars_commit(&p, &prep), Ok(Stars::Held));
+        assert_eq!(std::fs::read(p.grf()).unwrap(), before);
+        assert_ne!(prep.stamp, file_stamp(&p.grf()));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// The stars in a copy of the client's real data.grf (GRINDWATCH_KURZ_GRF; it is changed):
     /// short, back, and every other file still read by the tracker's own reader.
     #[test]
@@ -1615,7 +1967,17 @@ mod tests {
         assert!(seen.1.iter().all(Option::is_some));
         let full = star(&p);
         for short in [full != "VVVS ", full == "VVVS "] {
-            assert_eq!(stars(&p, short), Ok(Stars::Done));
+            // Worked out first (clients may run meanwhile); data.grf is held for writing only
+            // for the writing, so briefly that no client starting after the last one closed
+            // meets it.
+            let t = Instant::now();
+            let prep = stars_prepare(&p, short).unwrap().unwrap();
+            let worked = t.elapsed();
+            let t = Instant::now();
+            assert_eq!(stars_commit(&p, &prep), Ok(Stars::Done));
+            let held = t.elapsed();
+            eprintln!("Sterne {}: ausgerechnet in {worked:?}, data.grf zum Schreiben offen {held:?}", if short { "kurz" } else { "voll" });
+            assert!(held < Duration::from_secs(1), "{held:?}");
             assert_eq!(star(&p), if short { "VVVS " } else { "Very Very Very Strong" });
             assert_eq!(files(&p), before);
             assert_eq!(read(&p), seen);

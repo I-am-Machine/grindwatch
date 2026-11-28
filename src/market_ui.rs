@@ -157,12 +157,12 @@ fn maps_note() -> &'static str {
 
 /// What the button for short item names in the game does, on hover.
 fn short_names_tip() -> &'static str {
-    tr!("Grindwatch schreibt dafür kurze Itemnamen (BluePot statt Blue Potion, HydraC statt Hydra Card) in die Item-Datei des Spiels auf diesem PC (iteminfo_enUS.lub im Ordner System, die englischen Namen) und hebt das Original auf. Ein weiterer Klick stellt es wieder her. So muss das Spiel in jedem Bild weniger Buchstaben zeichnen, vor allem bei vielen Verkaufsständen. Die Sterne geschmiedeter Waffen werden zu VS, VVS und VVVS: sie stehen in der data.grf, die sich nur ändern lässt, wenn kein Client läuft, und darauf wartet Grindwatch von selbst. Grindwatch erkennt kurze und volle Namen und schickt an den Markt immer die vollen. Nach einem Patch des Spiels stehen wieder die vollen Namen da: dann noch einmal klicken.")
+    tr!("BluePot statt Blue Potion, VVVS statt Very Very Very Strong: weniger Text im Bild, weniger Lag bei vielen Shops. Das Original bleibt aufgehoben, nach einem Patch kürzt Grindwatch von selbst neu, und an den Markt gehen immer die vollen Namen.")
 }
 
 /// On the market page, where this PC has the game: the button that writes short item names into
-/// its client or puts the game's back (`kurznamen_spiel`), with the note that a client shows them
-/// only after its restart.
+/// its client or puts the game's back (`kurznamen_spiel`), how it is now in one line, and a second
+/// only while something waits (the stars for data.grf) or went wrong.
 fn short_names_box(ui: &mut egui::Ui) {
     use grindwatch::kurznamen_spiel::{self as kurz, Client, Failure, Outcome};
     let s = kurz::status();
@@ -187,34 +187,34 @@ fn short_names_box(ui: &mut egui::Ui) {
             if ui.add_enabled(enabled, button).on_hover_text(short_names_tip()).on_disabled_hover_text(short_names_tip()).clicked() {
                 kurz::start(!short);
             }
-            let now = match s.client {
-                Client::Short => tr!("Im Spiel stehen die kurzen Namen."),
-                Client::Foreign => tr!("Die Item-Datei des Spiels hat schon kurze Namen, die nicht von Grindwatch sind: Grindwatch lässt sie, wie sie ist."),
-                Client::Original | Client::Missing => tr!("Im Spiel stehen die vollen Namen. Grau neben jedem Item steht, wie es gekürzt hieße."),
+            // The last click (or the shortening after a patch), else how the game has it.
+            let restart = tr!("Gilt ab dem nächsten Client-Start.");
+            let (now, color) = match &s.outcome {
+                Some(Outcome::Shortened(n)) => (format!("{} {restart}", trf!("{} Namen gekürzt.", fmt_int(*n as u64))), GOOD),
+                Some(Outcome::AfterPatch(n)) => (format!("{} {restart}", trf!("Nach dem Patch {} Namen neu gekürzt.", fmt_int(*n as u64))), GOOD),
+                Some(Outcome::Restored) => (format!("{} {restart}", tr!("Originalnamen zurück.")), GOOD),
+                Some(Outcome::Failed(Failure::Foreign)) => (tr!("Nichts geändert: Die Item-Datei hat fremde Kurznamen.").into(), BAD),
+                Some(Outcome::Failed(Failure::Io(e))) => (trf!("Nichts geändert: Datei des Spiels nicht schreibbar ({}).", e), BAD),
+                Some(Outcome::Failed(Failure::Check(e))) => (trf!("Nichts geändert: Gekürzte Datei fehlerhaft ({}).", e), BAD),
+                None => match s.client {
+                    Client::Short => (tr!("Kurze Namen sind an.").into(), MUTED),
+                    Client::Foreign => (tr!("Die Item-Datei hat fremde Kurznamen: Grindwatch lässt sie.").into(), MUTED),
+                    Client::Original | Client::Missing => (tr!("Weniger Lag bei vielen Shops.").into(), MUTED),
+                },
             };
-            ui.add(egui::Label::new(RichText::new(now).font(reg(12.0)).color(MUTED)).wrap());
+            ui.add(egui::Label::new(RichText::new(now).font(reg(12.0)).color(color)).wrap());
         });
-        ui.add_space(4.0);
-        ui.add(egui::Label::new(RichText::new(tr!("Wichtig: Das Spiel liest die Namen nur beim Start. Jeder Client, der gerade läuft, zeigt die alten Namen, bis du ihn neu startest.")).font(reg(11.5)).color(WARN)).wrap());
         let line = |ui: &mut egui::Ui, text: String, color: Color32| {
             ui.add_space(3.0);
             ui.add(egui::Label::new(RichText::new(text).font(reg(11.5)).color(color)).wrap());
         };
-        match &s.outcome {
-            Some(Outcome::Shortened(n)) => line(ui, trf!("{} Namen gekürzt. Starte das Spiel neu, dann siehst du sie.", fmt_int(*n as u64)), GOOD),
-            Some(Outcome::Restored) => line(ui, tr!("Die Originalnamen sind zurück. Starte das Spiel neu, dann siehst du sie.").into(), GOOD),
-            Some(Outcome::Failed(Failure::Foreign)) => line(ui, tr!("Nichts geändert: Die Item-Datei des Spiels hat kurze Namen, die nicht von Grindwatch sind.").into(), BAD),
-            Some(Outcome::Failed(Failure::Io(e))) => line(ui, trf!("Nichts geändert: Eine Datei des Spiels ließ sich nicht schreiben ({}).", e), BAD),
-            Some(Outcome::Failed(Failure::Check(e))) => line(ui, trf!("Nichts geändert: Die gekürzte Datei war nicht so, wie sie sein muss ({}).", e), BAD),
-            None => {}
-        }
         match s.waiting {
-            Some(true) => line(ui, tr!("Die Sterne geschmiedeter Waffen (VVVS statt Very Very Very Strong) stehen in der data.grf. Die lässt sich nur ändern, wenn kein Client läuft: Grindwatch macht das von selbst, sobald alle Clients zu sind.").into(), MUTED),
-            Some(false) => line(ui, tr!("Die Sterne geschmiedeter Waffen kommen zurück, sobald alle Clients zu sind (vorher lässt sich die data.grf nicht ändern). Grindwatch macht das von selbst.").into(), MUTED),
+            Some(true) => line(ui, tr!("Sterne (VVVS) folgen, sobald alle Clients zu sind.").into(), MUTED),
+            Some(false) => line(ui, tr!("Sterne kommen zurück, sobald alle Clients zu sind.").into(), MUTED),
             None => {}
         }
         if let Some(e) = &s.stars_failed {
-            line(ui, trf!("Die Sterne geschmiedeter Waffen ließen sich nicht ändern ({}).", e), BAD);
+            line(ui, trf!("Sterne nicht geändert ({}).", e), BAD);
         }
         if s.busy || s.waiting.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(500));

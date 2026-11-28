@@ -1691,7 +1691,8 @@ fn set_app_look(ctx: &egui::Context) {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, shared: Arc<Mutex<Shared>>, notifier: Notifier, start_minimized: bool, _first_start: bool) -> Self {
         set_app_look(&cc.egui_ctx);
-        // Star crumbs still waiting for data.grf from a click on the market page before.
+        // The watch over the game's files: short names again after a patch, and star crumbs
+        // still waiting for data.grf from a click on the market page before.
         grindwatch::kurznamen_spiel::resume();
 
         let icon = grindwatch::imageops::load_png_rgba_bytes(ICON).ok().map(|i| {
