@@ -946,6 +946,41 @@ fn st_bool(st: &State, k: &str) -> Option<bool> {
     st.get(k).and_then(|v| v.as_bool())
 }
 
+/// The client's item file in `game_dir` as the game has it: the file itself, or, while it holds
+/// Grindwatch's short names, the original Grindwatch kept of it (only the names differ, so the
+/// descriptions are the same and every item has the game's name). The kept original is looked for
+/// in the data folder and in the installed tracker's own (`%APPDATA%\Grindwatch`): a test run or a
+/// tracker with a data folder of its own (`GRINDWATCH_HOME`) reads the client of this PC as the
+/// game has it too. It is taken only for exactly the short file it was kept for.
+pub fn games_item_file(game_dir: &Path) -> Option<Vec<u8>> {
+    let mut keeps = vec![crate::config::data_dir().join("kurznamen")];
+    if let Some(a) = std::env::var_os("APPDATA").filter(|a| !a.is_empty()) {
+        let own = PathBuf::from(a).join("Grindwatch").join("kurznamen");
+        if !keeps.contains(&own) {
+            keeps.push(own);
+        }
+    }
+    games_item_file_with(game_dir, keeps)
+}
+
+fn games_item_file_with(game_dir: &Path, keeps: Vec<PathBuf>) -> Option<Vec<u8>> {
+    let live = std::fs::read(game_dir.join("System").join("iteminfo_enUS.lub")).ok()?;
+    let live_sha = sha(&live);
+    for keep in keeps {
+        let p = Places { game: game_dir.to_path_buf(), keep };
+        let st = load_state(&p);
+        if st_str(&st, "iteminfo_short") != Some(live_sha.as_str()) {
+            continue;
+        }
+        if let Ok(kept) = std::fs::read(p.kept_iteminfo()) {
+            if st_str(&st, "iteminfo_original").is_none_or(|o| o == sha(&kept)) {
+                return Some(kept);
+            }
+        }
+    }
+    Some(live)
+}
+
 /// The names that keep their full name (`voll-lassen.txt`: a game name a line, "#" a remark), by
 /// key.
 fn keep_full(p: &Places) -> HashSet<String> {
@@ -1833,6 +1868,36 @@ mod tests {
         apply(&p).unwrap();
         std::fs::write(p.iteminfo(), item_file(&["Blue Potion".to_string()])).unwrap();
         assert_eq!(reshorten_after_patch(&p), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The readers of the client's descriptions get the game's file: the kept original while
+    /// Grindwatch's short names are in the client, looked for in every data folder given; the
+    /// client's own file otherwise.
+    #[test]
+    fn the_games_item_file_also_while_shortened() {
+        let d = temp("spieldatei");
+        let p = Places { game: d.join("game"), keep: d.join("keep") };
+        let original = item_file(&costume_names());
+        std::fs::write(p.iteminfo(), &original).unwrap();
+        let elsewhere = d.join("anderer-datenordner");
+        assert_eq!(games_item_file_with(&p.game, vec![p.keep.clone()]).unwrap(), original);
+        apply(&p).unwrap();
+        let short = std::fs::read(p.iteminfo()).unwrap();
+        assert_ne!(short, original);
+        assert_eq!(games_item_file_with(&p.game, vec![p.keep.clone()]).unwrap(), original);
+        assert_eq!(games_item_file_with(&p.game, vec![elsewhere.clone(), p.keep.clone()]).unwrap(), original);
+        assert_eq!(games_item_file_with(&p.game, vec![elsewhere.clone()]).unwrap(), short);
+        // A patch brought the game's new file: that one, not the original kept before.
+        let mut names = costume_names();
+        names.push("Blue Herb of the Patch".into());
+        std::fs::write(p.iteminfo(), item_file(&names)).unwrap();
+        assert_eq!(games_item_file_with(&p.game, vec![p.keep.clone()]).unwrap(), item_file(&names));
+        // A kept file that is not the original noted: the client's own.
+        apply(&p).unwrap();
+        let short = std::fs::read(p.iteminfo()).unwrap();
+        std::fs::write(p.kept_iteminfo(), b"something else").unwrap();
+        assert_eq!(games_item_file_with(&p.game, vec![p.keep.clone()]).unwrap(), short);
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -124,10 +124,11 @@ impl Descriptions {
         Some(Descriptions { by_name })
     }
 
-    /// The client in this game folder.
+    /// The client in this game folder, with the game's names also where Grindwatch shortened them
+    /// (`kurznamen_spiel::games_item_file`).
     pub fn read(game_dir: &Path) -> Option<Descriptions> {
         let system = game_dir.join("System");
-        let info = std::fs::read(system.join("iteminfo_enUS.lub")).ok()?;
+        let info = crate::kurznamen_spiel::games_item_file(game_dir)?;
         let data = std::fs::read(system.join("itemInfo_data.lub")).ok();
         Self::parse(&info, data.as_deref()).filter(|d| !d.is_empty())
     }
