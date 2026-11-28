@@ -745,6 +745,8 @@ def main():
             print("iteminfo_enUS.lub: hat schon die Namen des Spiels")
         st = load_state()
         st.pop("iteminfo_short", None)
+        # What was asked last, as Grindwatch keeps it: no short names again after a patch.
+        st["ziel_kurz"] = False
         save_state(st)
         drop_mapping()
         apply_grf(game, False, a.warten)
@@ -764,6 +766,8 @@ def main():
         write_atomic(os.path.join(keep_dir(), "iteminfo_enUS.lub"), live)
         st["iteminfo_original"] = sha(live)
     st["iteminfo_short"] = sha(new)
+    # What was asked last, as Grindwatch keeps it: while it runs, it shortens again after a patch.
+    st["ziel_kurz"] = True
     save_state(st)
     # The tracker's list first, then the game's file: the tracker never sees a short name it
     # does not know.
