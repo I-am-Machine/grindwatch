@@ -396,13 +396,15 @@ pub fn item_listed(list: &[String], item: &str) -> bool {
 }
 
 /// What the "Map gesamt" line of a character's row shows: its kills on the map, the loot's Zeny,
-/// and how many of the chosen items it picked up there (e.g. "1.234 Witch Starsand"). Without a
-/// choice: kills and Zeny, as before there was one.
+/// its damage per second there, and how many of the chosen items it picked up there (e.g.
+/// "1.234 Witch Starsand"). Without a choice: kills, Zeny and DPS; a choice saved before the DPS
+/// came (1.3.318) shows it too.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(default)]
 pub struct MapTotalShow {
     pub kills: bool,
     pub zeny: bool,
+    pub dps: bool,
     /// Items by their name in the game, in the order the player ticked them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<String>,
@@ -410,7 +412,7 @@ pub struct MapTotalShow {
 
 impl Default for MapTotalShow {
     fn default() -> Self {
-        MapTotalShow { kills: true, zeny: true, items: Vec::new() }
+        MapTotalShow { kills: true, zeny: true, dps: true, items: Vec::new() }
     }
 }
 
@@ -1250,7 +1252,7 @@ mod tests {
     #[test]
     fn map_total_choice_per_character() {
         let mut t: TelegramConfig = serde_json::from_str(r#"{"pot_rules": 2}"#).unwrap();
-        assert_eq!(t.map_total("Sinx"), MapTotalShow { kills: true, zeny: true, items: vec![] });
+        assert_eq!(t.map_total("Sinx"), MapTotalShow { kills: true, zeny: true, dps: true, items: vec![] });
         let mut show = t.map_total("Sinx");
         show.kills = false;
         show.toggle_item("Witch Starsand");
@@ -1264,7 +1266,7 @@ mod tests {
         let back: TelegramConfig = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
         assert_eq!(back.map_total("Sinx"), show);
         let old: MapTotalShow = serde_json::from_str(r#"{"kills": false}"#).unwrap();
-        assert_eq!(old, MapTotalShow { kills: false, zeny: true, items: vec![] });
+        assert_eq!(old, MapTotalShow { kills: false, zeny: true, dps: true, items: vec![] });
         // Back to kills and Zeny: nothing kept.
         t.set_map_total("SINX", MapTotalShow::default());
         assert!(t.map_total.is_empty() && !serde_json::to_string(&t).unwrap().contains("map_total"));

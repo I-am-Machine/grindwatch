@@ -3074,3 +3074,19 @@ de: seit Beginn der Messung {} pro Sekunde, in den letzten 5 Min. kein Kampf
 en: {} per second since the measurement started, no combat in the last 5 min
 fr: {} par seconde depuis le début de la mesure, aucun combat ces 5 dernières min
 es: {} por segundo desde el inicio de la medición, sin combate en los últimos 5 min
+
+# DPS in the "Map gesamt" line (ui::stay_parts, stay_tip, map_total_menu)
+de: DPS (Schaden pro Sekunde)
+en: DPS (damage per second)
+fr: DPS (dégâts par seconde)
+es: DPS (daño por segundo)
+
+de: \nDPS: {} Schaden in {} Kampf = {} pro Sekunde. Kampfzeit wie bei der DPS oben: Pausen von mehr als 5 Sekunden ohne eigenen Treffer zählen nicht.
+en: \nDPS: {} damage in {} of combat = {} per second. Combat time as for the DPS above: pauses of more than 5 seconds without an own hit don't count.
+fr: \nDPS : {} dégâts en {} de combat = {} par seconde. Temps de combat comme pour le DPS plus haut : les pauses de plus de 5 secondes sans coup propre ne comptent pas.
+es: \nDPS: {} de daño en {} de combate = {} por segundo. Tiempo de combate como en el DPS de arriba: las pausas de más de 5 segundos sin golpe propio no cuentan.
+
+de: \nDPS: noch zu wenig Kampf auf der Map (ab 5 Sekunden und 3 eigenen Treffern in der Kampfmeldung).
+en: \nDPS: not enough combat on the map yet (from 5 seconds and 3 own hits in the battle log).
+fr: \nDPS : pas encore assez de combat sur la carte (à partir de 5 secondes et 3 coups propres dans le journal de combat).
+es: \nDPS: todavía poco combate en el mapa (a partir de 5 segundos y 3 golpes propios en el registro de combate).

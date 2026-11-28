@@ -325,7 +325,7 @@ mod tests {
             pot_items: vec![PotItem { sig: "b1".into(), name: Some("Blue Potion"), icon: None, count: Some(649), uses: 0, removed: false }],
             heal_on: true,
             heal: Some((88, Some(40.0), 0.0)),
-            stay: Some(StayView { map: "Payon Cave 1F".into(), since: "14:05".into(), kills: 1234, kill_secs: 7800.0, zeny: 1_234_567, zeny_secs: 7600.0, items: vec![], away: None }),
+            stay: Some(StayView { map: "Payon Cave 1F".into(), since: "14:05".into(), kills: 1234, kill_secs: 7800.0, zeny: 1_234_567, zeny_secs: 7600.0, items: vec![], dmg: 0, dmg_secs: 0.0, dps: None, away: None }),
             ..Default::default()
         };
         let off = CharView { id: 2, name: "Bandito".into(), state: ClientState::Live, level: Some(80), autohunt: Some(false), hunt: (Tone::Bad, "Autohunt aus".into()), ..Default::default() };

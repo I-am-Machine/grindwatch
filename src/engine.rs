@@ -462,6 +462,11 @@ pub struct StayView {
     /// What it picked up there, item by item with the amount (most first), for the items the
     /// player can choose for the line (`config::MapTotalShow`); counted in `zeny_secs`.
     pub items: Vec<(String, u64)>,
+    /// Its own damage there in the seconds of fighting, and the damage per second of it once
+    /// there is enough fighting (`mapstay::Stay::dps`).
+    pub dmg: u64,
+    pub dmg_secs: f64,
+    pub dps: Option<f64>,
     /// Seconds since it left that map, while it visits another one.
     pub away: Option<f64>,
 }
@@ -8087,10 +8092,15 @@ impl Engine {
         }
         let mut chat = self.read_chats(id, now);
         let hits = std::mem::take(&mut chat.hits);
-        // Its damage per second: the own hits of this read (see `grindwatch::dps`).
+        // Its damage per second: the own hits of this read (see `grindwatch::dps`). What they
+        // add to it also goes to the "Map gesamt" line (`mapstay`), like its kills: not while the
+        // map is in doubt or another character takes over the window.
         if !hits.is_empty() {
             if let Some(c) = self.clients.get_mut(&id) {
-                c.dps.add(now, &hits);
+                let fought = c.dps.add(now, &hits);
+                if let (Some(f), Some(name), None, None) = (fought, &c.name, &c.doubt, &c.switch) {
+                    self.stays.add_damage(name, f);
+                }
             }
         }
         // Mini bosses (when switched on, the MVP page): the first hit between a character and
@@ -9052,6 +9062,9 @@ impl Engine {
                 zeny: s.zeny(&self.book),
                 zeny_secs: s.loot.secs,
                 items: stay_items(s),
+                dmg: s.dmg,
+                dmg_secs: s.dmg_secs,
+                dps: s.dps(),
                 away,
             }),
             loot_zeny: st.loot_value(&self.book),

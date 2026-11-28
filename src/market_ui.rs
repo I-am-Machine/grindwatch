@@ -3852,20 +3852,20 @@ mod tests {
         assert!((widths.0 - widths.1).abs() < 0.5, "{widths:?}");
     }
 
-    /// The "Map gesamt" line of a row in the overview: on the map the character farms, and on a
-    /// short visit elsewhere, where the map the totals belong to follows them. Nothing without a
+    /// The "Map gesamt" line of a row in the overview (kills, Zeny, DPS, chosen items): on the map
+    /// the character farms, and on a short visit elsewhere, where the map the totals belong to follows them. Nothing without a
     /// stay. `GRINDWATCH_UI_SHOT=<file.png>` saves the picture as `<file>.mapgesamt.png`.
     #[test]
     fn map_total_line_draws() {
         use crate::engine::{CharView, StayView};
         use grindwatch::config::MapTotalShow;
         let items = vec![("Jellopy".to_string(), 300), ("Witch Starsand".to_string(), 57)];
-        let stay = StayView { map: "Payon Cave 1F".into(), since: "14:05".into(), kills: 1234, kill_secs: 3600.0, zeny: 1_234_567, zeny_secs: 3600.0, items, away: None };
+        let stay = StayView { map: "Payon Cave 1F".into(), since: "14:05".into(), kills: 1234, kill_secs: 3600.0, zeny: 1_234_567, zeny_secs: 3600.0, items, dmg: 3_702_000, dmg_secs: 300.0, dps: Some(12_340.0), away: None };
         let here = CharView { name: "Sinx".into(), map: Some("Payon Cave 1F".into()), kills: Some(80), stay: Some(stay.clone()), ..Default::default() };
         let away = CharView { map: Some("Payon".into()), stay: Some(StayView { away: Some(200.0), ..stay.clone() }), ..here.clone() };
         let none = CharView { stay: None, ..here.clone() };
         let plain = MapTotalShow::default();
-        let starsand = MapTotalShow { kills: false, zeny: true, items: vec!["Witch Starsand".into()] };
+        let starsand = MapTotalShow { kills: false, zeny: true, dps: false, items: vec!["Witch Starsand".into()] };
         let img = draw_offscreen(420.0, 3, |ui| {
             super::super::stay_line(ui, &here, &plain);
             super::super::stay_line(ui, &away, &plain);
@@ -3883,10 +3883,19 @@ mod tests {
         // What shows follows the choice: plain = kills and Zeny; the Starsand choice = Zeny and the
         // item's amount with its rate (57 in one hour of farm time), not the kills.
         let texts = |show: &MapTotalShow| super::super::stay_parts(&here, &stay, show).into_iter().map(|(a, r)| format!("{a} {}", r.unwrap_or_default())).collect::<Vec<_>>();
-        assert_eq!(texts(&plain), ["1.234 Kills 1.234/h", "1,23 Mio z 1,2M/h"]);
+        assert_eq!(texts(&plain), ["1.234 Kills 1.234/h", "1,23 Mio z 1,2M/h", "12,3k DPS "]);
+        // The DPS: its calculation in the tooltip; without enough fighting no figure, the tooltip
+        // says why.
+        let tip = super::super::stay_tip(&here, &stay, &plain);
+        assert!(tip.contains("
+DPS: 3.702.000 Schaden in 5 min Kampf = 12,3k pro Sekunde."), "{tip}");
+        let calm = StayView { dmg: 0, dmg_secs: 0.0, dps: None, ..stay.clone() };
+        assert_eq!(texts(&plain).len(), 3);
+        assert_eq!(super::super::stay_parts(&here, &calm, &plain).len(), 2);
+        assert!(super::super::stay_tip(&here, &calm, &plain).contains("noch zu wenig Kampf auf der Map"));
         assert_eq!(texts(&starsand), ["1,23 Mio z 1,2M/h", "57 Witch Starsand 57/h"]);
         // An item chosen on another map shows 0 here; a rare one keeps a decimal per hour.
-        let other = MapTotalShow { kills: false, zeny: false, items: vec!["Elunium".into(), "Witch Starsand".into()] };
+        let other = MapTotalShow { kills: false, zeny: false, dps: false, items: vec!["Elunium".into(), "Witch Starsand".into()] };
         assert_eq!(texts(&other), ["0 Elunium 0/h", "57 Witch Starsand 57/h"]);
         let few = StayView { items: vec![("Witch Starsand".into(), 3)], zeny_secs: 7200.0, ..stay.clone() };
         assert_eq!(super::super::stay_parts(&here, &few, &starsand)[1].1.as_deref(), Some("1,5/h"));
@@ -3894,8 +3903,8 @@ mod tests {
         assert!(tip.contains("\nWitch Starsand: 57 Witch Starsand in 1 Stunde = 57 pro Stunde."), "{tip}");
         // All off: the line stays (with its "Map gesamt" to choose again), plain with nothing
         // counted yet: no line.
-        let off = MapTotalShow { kills: false, zeny: false, items: vec![] };
-        let blank = StayView { kills: 0, kill_secs: 0.0, zeny: 0, zeny_secs: 0.0, items: vec![], ..stay.clone() };
+        let off = MapTotalShow { kills: false, zeny: false, dps: false, items: vec![] };
+        let blank = StayView { kills: 0, kill_secs: 0.0, zeny: 0, zeny_secs: 0.0, items: vec![], dmg: 0, dmg_secs: 0.0, dps: None, ..stay.clone() };
         let fresh = CharView { kills: None, stay: Some(blank), ..here.clone() };
         let with_off = draw_offscreen(420.0, 3, |ui| {
             super::super::stay_line(ui, &here, &off);
@@ -3999,7 +4008,7 @@ mod tests {
             pot_items: vec![PotItem { sig: "b1".into(), name: Some("Blue Potion"), icon: None, count: Some(649), uses: 0, removed: false }],
             heal_on: true,
             heal: Some((88, Some(40.0), 0.0)),
-            stay: Some(StayView { map: "Payon Cave 1F".into(), since: "14:05".into(), kills: 1234, kill_secs: 7800.0, zeny: 1_234_567, zeny_secs: 7600.0, items: vec![], away: None }),
+            stay: Some(StayView { map: "Payon Cave 1F".into(), since: "14:05".into(), kills: 1234, kill_secs: 7800.0, zeny: 1_234_567, zeny_secs: 7600.0, items: vec![], dmg: 0, dmg_secs: 0.0, dps: None, away: None }),
             ..Default::default()
         };
         let unnamed = CharView { id: 2, name: crate::engine::UNNAMED.into(), state: ClientState::Live, hunt: (Tone::Warn, "Autohunt aus".into()), ..Default::default() };
@@ -4058,7 +4067,7 @@ mod tests {
         // The "Map gesamt" line with Witch Starsand chosen, and its choice as the click opens it.
         let items = vec![("Jellopy".to_string(), 412), ("Witch Starsand".to_string(), 57), ("Elunium".to_string(), 2)];
         let stay = StayView { items, zeny_secs: 3600.0, ..farmer.stay.clone().unwrap() };
-        let starsand = grindwatch::config::MapTotalShow { kills: true, zeny: false, items: vec!["Witch Starsand".into()] };
+        let starsand = grindwatch::config::MapTotalShow { kills: true, zeny: false, dps: true, items: vec!["Witch Starsand".into()] };
         let row = CharView { stay: Some(stay.clone()), ..farmer.clone() };
         let img = draw_offscreen(520.0, 4, |ui| {
             let _ = super::super::stay_line(ui, &row, &starsand);
@@ -4134,7 +4143,7 @@ mod tests {
             weight_full_secs: Some((3_740.0 - 2_100.0) / 410.0 * 3600.0),
             pots_on: true,
             pots: Some((649, Some(192.0), 0.0)),
-            stay: Some(StayView { map: "Payon Cave 1F".into(), since: "14:05".into(), kills: 1234, kill_secs: 7800.0, zeny: 1_234_567, zeny_secs: 7600.0, items: vec![], away: None }),
+            stay: Some(StayView { map: "Payon Cave 1F".into(), since: "14:05".into(), kills: 1234, kill_secs: 7800.0, zeny: 1_234_567, zeny_secs: 7600.0, items: vec![], dmg: 0, dmg_secs: 0.0, dps: None, away: None }),
             ..Default::default()
         };
         let tips = [
