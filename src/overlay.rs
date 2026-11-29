@@ -33,6 +33,9 @@ mod handle;
 // The overview as a picture for Telegram ("Status" to the bot).
 #[path = "overlay_shot.rs"]
 pub(super) mod shot;
+// The rings of mini bosses left alive on the game's minimap.
+#[path = "minimap_marker.rs"]
+mod marker;
 
 use handle::{Event, Handle, Look};
 
@@ -111,6 +114,8 @@ pub(super) struct OverlayUi {
     reset_all_sent: Option<Instant>,
     #[cfg(windows)]
     searched_buttons: Option<Instant>,
+    /// The rings of mini bosses left alive on the game windows' minimaps.
+    markers: marker::Markers,
 }
 
 /// What a strip of small buttons belongs to.
@@ -822,6 +827,8 @@ impl App {
             self.overlay.drag = None;
         }
         self.overlay_follow_pointer(ctx);
+        // Its own switch, also while the panels are off.
+        self.minimap_marks(ctx, views);
         let mut events = self.client_overlays(ctx, views, &o, plan_show);
         events.extend(self.overview_window(ctx, views, &o, plan_show));
         self.overlay_events(ctx, events);

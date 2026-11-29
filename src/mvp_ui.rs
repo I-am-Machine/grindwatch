@@ -228,6 +228,13 @@ impl App {
         let now = chrono::Local::now().timestamp();
         ui.label(RichText::new(tr!("Markiert (zurückgelassen)")).font(semi(12.5)).color(TEXT));
         ui.add_space(2.0);
+        // The ring on the game's minimap (see `super::overlay`), on unless turned off.
+        let on = bossmarks::overlay_on();
+        if Self::switch_row(ui, on, tr!("Markierung auch auf der Minikarte im Spiel zeigen (ein kleines Fenster über der Minikarte, jeder Klick geht durch zum Spiel)")) {
+            bossmarks::set_overlay(!on);
+            let _ = grindwatch::config::save_miniboss_overlay(&grindwatch::config::config_path(), !on);
+        }
+        ui.add_space(4.0);
         if marks.is_empty() {
             note(ui, tr!("Noch keiner."), 12.0, MUTED);
         }
@@ -237,26 +244,20 @@ impl App {
                 let (r, _) = ui.allocate_exact_size(Vec2::new(8.0, 14.0), Sense::hover());
                 ui.painter().circle_filled(r.center(), 3.0, WARN);
                 ui.label(RichText::new(&m.boss).font(semi(12.0)).color(WARN));
-                ui.label(RichText::new(trf!("{} bei {}, {} · vor {} · {}, {}", m.map, m.x, m.y, m.ago(now), m.char, m.away.word())).font(reg(12.0)).color(TEXT)).on_hover_text(bossmarks::tip(m));
-                if let Some(cmd) = m.navi() {
-                    let key = egui::Id::new(("bossmark-page", &m.boss, &m.map));
-                    let copied = ui.ctx().data(|d| d.get_temp::<std::time::Instant>(key)).is_some_and(|t| t.elapsed() < Duration::from_secs(3));
-                    let label = if copied { tr!("kopiert").to_string() } else { trf!("{} kopieren", cmd) };
-                    if ui.small_button(RichText::new(label).font(reg(11.5)).color(if copied { GOOD } else { TEXT })).on_hover_text(bossmarks::tip(m)).clicked() {
-                        ui.ctx().copy_text(cmd);
-                        ui.ctx().data_mut(|d| d.insert_temp(key, std::time::Instant::now()));
-                        ui.ctx().request_repaint_after(Duration::from_secs(3));
-                    }
-                }
+                ui.label(RichText::new(trf!("{} bei {}, {} · vor {} · {}, {}", m.map, m.x, m.y, m.ago(now), m.char, m.away.word())).font(reg(12.0)).color(TEXT)).on_hover_text(bossmarks::tip(m, None));
                 if ui.small_button(RichText::new("×").font(semi(12.0)).color(MUTED)).on_hover_text(tr!("Markierung entfernen")).clicked() {
                     bossmarks::book().remove(&m.boss, &m.map);
                 }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(14.0);
+                super::navi_picker(ui, m, &m.char, 11.5);
             });
         }
         ui.add_space(2.0);
         note(
             ui,
-            tr!("Fliegt ein Char kurz nach einem Treffer mit einem Miniboss weg (Fliegenflügel, Teleport), verlässt er die Map oder stirbt er dort, merkt sich der Tracker die Stelle, an der er mit ihm gekämpft hat. Sie steht hier und auf der Karte jedes Chars auf dieser Map, bis einer deiner Chars den Miniboss wieder trifft. Ein Klick auf den /navi-Befehl kopiert ihn: im Spiel in die Chatzeile einfügen (Strg+V) und Enter drücken, dann zeigt die Navigation des Spiels den Weg. Hat der Char nach dem letzten Treffer etwas aufgehoben, war der Miniboss wohl tot: dann keine Markierung. Ob ein anderer Spieler ihn inzwischen getötet hat, weiß der Tracker nicht."),
+            tr!("Fliegt ein Char kurz nach einem Treffer mit einem Miniboss weg (Fliegenflügel, Teleport), verlässt er die Map oder stirbt er dort, merkt sich der Tracker die Stelle, an der er mit ihm gekämpft hat. Sie steht hier und unter der Karte jedes Chars auf dieser Map, und auf der Minikarte im Spiel zeigt ein goldener Ring die Stelle, bis einer deiner Chars den Miniboss wieder trifft. Ein Klick auf den /navi-Befehl kopiert ihn: im Spiel in die Chatzeile einfügen (Strg+V) und Enter drücken, dann zeigt die Navigation des Spiels den Weg. Die meisten Maps laufen auf Kanälen (a, b, c, d, y, z): den Buchstaben deines Kanals anklicken, „ohne“ für die Original-Map. Hat der Char nach dem letzten Treffer etwas aufgehoben, war der Miniboss wohl tot: dann keine Markierung. Ob ein anderer Spieler ihn inzwischen getötet hat, weiß der Tracker nicht."),
             12.0,
             MUTED,
         );
@@ -273,12 +274,12 @@ mod tests {
     #[test]
     fn a_mini_boss_left_behind_shows_on_the_page_and_the_card() {
         let now = chrono::Local::now().timestamp();
-        let m = bossmarks::Mark { boss: "Mastering".into(), map: "Prontera Field (prt_fild08)".into(), x: 121, y: 80, char: "Fiese_Hexe".into(), away: bossmarks::Away::Teleport, at: now - 720 };
+        let m = bossmarks::Mark { boss: "Extra Joker".into(), map: "Clock Tower B4F".into(), x: 243, y: 192, char: "Fiese_Hexe".into(), away: bossmarks::Away::Teleport, at: now - 720, side: Some(300.0) };
         bossmarks::book().marks.push(m.clone());
         let img = super::super::market_ui::draw_offscreen(470.0, 3, |ui| {
             App::boss_marks(ui);
             ui.add_space(12.0);
-            super::super::boss_mark_line(ui, &m, now);
+            super::super::boss_mark_line(ui, &m, "Fiese_Hexe", now);
         });
         bossmarks::book().marks.retain(|o| o != &m);
         if let Some(path) = std::env::var_os("GRINDWATCH_UI_SHOT") {
