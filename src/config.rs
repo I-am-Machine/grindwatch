@@ -128,6 +128,9 @@ pub struct AppConfig {
     /// The marks of mini bosses left alive also as a ring on the game's minimap (see
     /// `bossmarks`). On unless the player turns it off (the MVP sign at the top).
     pub miniboss_overlay: bool,
+    /// The channel the /navi commands of the mini boss marks are for (see `bossmarks::channel`):
+    /// "a" to "z", empty for the original map.
+    pub navi_channel: String,
     /// Characters whose EXP/h comes from the steps of the Base bar (or of the share in the small
     /// character window) instead of their battle log: a click on their EXP/h (see
     /// `barsteps::by_bar`). For hunts that kill many monsters at once.
@@ -975,6 +978,7 @@ impl Default for AppConfig {
             mvp_timer: true,
             miniboss_sound: false,
             miniboss_overlay: true,
+            navi_channel: String::new(),
             exp_from_bar: Vec::new(),
         }
     }
@@ -1118,6 +1122,15 @@ pub fn save_miniboss_overlay(path: &Path, on: bool) -> Result<(), String> {
     let _guard = PART_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut cfg = AppConfig::load(path);
     cfg.miniboss_overlay = on;
+    cfg.save(path)
+}
+
+/// Writes the channel of the /navi commands (`AppConfig::navi_channel`) into `config.json` and
+/// leaves everything else in it as it is.
+pub fn save_navi_channel(path: &Path, c: Option<char>) -> Result<(), String> {
+    let _guard = PART_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cfg = AppConfig::load(path);
+    cfg.navi_channel = c.map(String::from).unwrap_or_default();
     cfg.save(path)
 }
 

@@ -39,7 +39,7 @@ use crate::{tr, trf};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 /// A fight ends this many seconds after the last line between the character and the mini boss:
@@ -52,6 +52,22 @@ pub const JUMP: u16 = 20;
 pub const WALK: f64 = 11.0;
 /// The ring on the game's minimap (`AppConfig::miniboss_overlay`, on unless turned off).
 static OVERLAY: AtomicBool = AtomicBool::new(true);
+
+/// The channel the /navi commands are for (`AppConfig::navi_channel`): the letter last clicked,
+/// for every character and over a restart. The game shows a character's channel nowhere the
+/// tracker can read it (only the channel device leaves it out of its list), and the player's
+/// characters keep to one (the user, 29.11.2026: "wir sind die ganze zeit auf channel d").
+static CHANNEL: AtomicU32 = AtomicU32::new(0);
+
+/// Sets the channel (`None`: the original map), at the start and when a letter is clicked.
+pub fn set_channel(c: Option<char>) {
+    CHANNEL.store(c.map_or(0, u32::from), Ordering::Relaxed);
+}
+
+/// The channel the /navi commands are for, `None` for the original map.
+pub fn channel() -> Option<char> {
+    char::from_u32(CHANNEL.load(Ordering::Relaxed)).filter(|c| *c != '\0')
+}
 
 /// Sets the switch, at the start and when it is clicked.
 pub fn set_overlay(on: bool) {
@@ -565,6 +581,16 @@ mod tests {
             assert!(b.tick(&other((100, 101)), 100.0 + i as f64 * 60.0, 1100).is_empty());
         }
         assert_eq!(b.marks.len(), 1);
+    }
+
+    /// The channel kept for every character.
+    #[test]
+    fn the_channel_is_kept() {
+        assert_eq!(channel(), None);
+        set_channel(Some('d'));
+        assert_eq!(channel(), Some('d'));
+        set_channel(None);
+        assert_eq!(channel(), None);
     }
 
     /// One mark per mini boss and map: the newer getaway replaces the older.
