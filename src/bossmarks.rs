@@ -79,8 +79,22 @@ pub struct Mark {
 
 impl Mark {
     /// The game's command that guides a character there, where the game's navigation knows the
-    /// map.
+    /// map and its name stands for this map alone. "Clock Tower 1F" is the classic c_tower1 and
+    /// Ragnarok Zero's own tow_d01_a to _z alike, and /navi knows only the first: the first mark,
+    /// Sieglouse on 29.11.2026, would have been sent to the wrong map. Channel copies count as
+    /// their map ("alde_d01_a" is "alde_dun01").
     pub fn navi(&self) -> Option<String> {
+        let full = crate::mapnames::full_name(&self.map)?;
+        if crate::mapnames::split_field(&full).1.is_none() {
+            let key = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+            let name = key(crate::mapnames::base(&full));
+            let mut maps: Vec<String> = crate::mapnames::codes().filter(|(_, n)| key(n) == name).map(|(c, _)| original(c)).collect();
+            maps.sort();
+            maps.dedup();
+            if maps.len() > 1 {
+                return None;
+            }
+        }
         crate::mapnames::navi_command(&self.map, self.x, self.y)
     }
 
@@ -168,6 +182,18 @@ pub fn book() -> MutexGuard<'static, Marks> {
         }
     }
     b
+}
+
+/// The map a channel copy belongs to: "alde_d01_a" → "alde_dun01", "moc_f13_b" → "moc_fild13";
+/// any other code as it is.
+fn original(code: &str) -> String {
+    let b = code.as_bytes();
+    let n = b.len();
+    if n >= 7 && b[n - 2] == b'_' && b[n - 1].is_ascii_lowercase() && b[n - 3].is_ascii_digit() && b[n - 4].is_ascii_digit() && b[n - 6] == b'_' && matches!(b[n - 5], b'd' | b'f') {
+        let kind = if b[n - 5] == b'd' { "dun" } else { "fild" };
+        return format!("{}_{}{}", &code[..n - 6], kind, &code[n - 4..n - 2]);
+    }
+    code.to_string()
 }
 
 /// Cells between two places (the larger of the two axes: the game walks diagonally as fast).
@@ -295,7 +321,7 @@ pub fn tip(m: &Mark) -> String {
     let how = trf!("{} war bei ihm, dann {} ({}).", m.char, m.away.word(), crate::mvp::clock(m.at));
     match m.navi() {
         Some(cmd) => format!("{how}\n{}", trf!("Klick kopiert {}. Im Spiel in die Chatzeile einfügen (Strg+V) und Enter drücken: die Navigation des Spiels zeigt dir den Weg dorthin. Die Markierung bleibt, bis einer deiner Chars den Miniboss wieder trifft.", cmd)),
-        None => format!("{how}\n{}", tr!("Für diese Map kennt die Navigation des Spiels keinen /navi-Befehl. Die Markierung bleibt, bis einer deiner Chars den Miniboss wieder trifft.")),
+        None => format!("{how}\n{}", tr!("Für diese Map gibt es keinen sicheren /navi-Befehl: die Navigation des Spiels kennt sie nicht, oder ihr Name steht im Spiel für mehrere Maps. Die Markierung bleibt, bis einer deiner Chars den Miniboss wieder trifft.")),
     }
 }
 
@@ -391,6 +417,14 @@ mod tests {
         assert_eq!(m.log_line(), "Miniboss Mastering markiert: Prontera Field (prt_fild08) bei 121, 80 (weggeflogen)");
         // A map the game's navigation does not know: no command.
         assert_eq!(Mark { map: "Nowhere Land".into(), ..m.clone() }.navi(), None);
+        // A name of two maps (the classic c_tower1 and Zero's tow_d01_*): no command, it could
+        // send the player to the wrong one. Channel copies of one map are that map.
+        assert_eq!(Mark { map: "Clock Tower 1F".into(), x: 294, y: 243, ..m.clone() }.navi(), None);
+        assert_eq!(Mark { map: "Clock Tower B1F".into(), x: 100, y: 100, ..m.clone() }.navi().as_deref(), Some("/navi alde_dun01 100/100"));
+        assert_eq!(
+            [original("alde_d01_a"), original("moc_f13_b"), original("tow_d01_z"), original("c_tower1"), original("prt_fild08")],
+            ["alde_dun01", "moc_fild13", "tow_dun01", "c_tower1", "prt_fild08"]
+        );
         assert_eq!(card_line(&m, 1000 + 720), "Miniboss Mastering hier zuletzt bei 121, 80 · vor 12 min");
     }
 }
