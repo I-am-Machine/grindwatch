@@ -10868,6 +10868,10 @@ mod tests {
         let known = vec!["Northern Cave Lu".to_string()];
         assert_eq!(canonical_map("Northern Cave Lut".into(), &known), "Northern Cave Lu");
         assert_eq!(canonical_map("Undersea Cave 1F".into(), &known), "Undersea Cave 1F");
+        // The basement is no slip of the floor above: Clock Tower B1F, named right by its
+        // minimap, became the known Clock Tower 1F up to 1.3.322 (HolyMorningStar, 29.11.2026).
+        let known = vec!["Clock Tower 1F".to_string()];
+        assert_eq!(canonical_map("Clock Tower B1F".into(), &known), "Clock Tower B1F");
         // Fields of one name: each its own map, the bare name none of them.
         assert!(same_map("Prontera Field (prt_fild08)", "Prontera Field (prt_fild08)"));
         assert!(!same_map("Prontera Field (prt_fild08)", "Prontera Field (prt_fild07)"));

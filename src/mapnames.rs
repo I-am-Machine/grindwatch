@@ -527,6 +527,19 @@ pub fn same_map(a: &str, b: &str) -> bool {
     if field_a != field_b {
         return false;
     }
+    // The letters a floor's number starts with must match: "B1F" is the basement under "1F". Up
+    // to 1.3.322 "Clock Tower B1F" counted as "Clock Tower 1F" read with a slip (same digits, 92 %
+    // alike), and a character that went down the stairs kept the floor above for hours
+    // (HolyMorningStar, 29.11.2026, classic look). A slip after the number ("1E") is a slip.
+    let floors = |s: &str| -> Vec<String> {
+        s.split(|c: char| !c.is_alphanumeric())
+            .filter(|t| t.chars().any(|c| c.is_ascii_digit()))
+            .map(|t| t.chars().take_while(|c| !c.is_ascii_digit()).flat_map(char::to_lowercase).collect())
+            .collect()
+    };
+    if floors(a) != floors(b) {
+        return false;
+    }
     let key = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
     let (a, b) = (key(a), key(b));
     if a == b {
@@ -773,6 +786,18 @@ mod tests {
     }
 
     /// /navi takes the map's code, the one of its name the client's navigation knows.
+    /// Floors: the basement is another map than the floor of the same number above it; a slip
+    /// after the number is a slip.
+    #[test]
+    fn a_basement_is_no_slip_of_the_floor_above() {
+        assert!(!same_map("Clock Tower B1F", "Clock Tower 1F"));
+        assert!(!same_map("Clock Tower 1F", "Clock Tower B1F"));
+        assert!(same_map("Clock Tower B1F", "clock tower b1f"));
+        assert!(same_map("Undersea Cave 1F", "Undersea Cave 1E"));
+        assert!(same_map("Northern Cave Lu", "Northern Cave Lut"));
+        assert!(!same_map("Clock Tower B2F", "Clock Tower B1F"));
+    }
+
     /// The channels of the client's resnametable: six per map, its letter last; Zero's own copies
     /// of the classic Clock Tower 1F are its channels (tow_d01_a draws with c_tower1).
     #[test]
