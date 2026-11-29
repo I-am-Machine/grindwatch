@@ -16,7 +16,8 @@
 //! character played (`REASON_BLIP`), a window counted out of the game for a minute although its
 //! screen's words tell no lobby screen (`REASON_OUT`), a character farming without EXP
 //! (`REASON_EXP`), and one on the highest level farming without a kill seen (`REASON_KILLS`):
-//! only when something looks wrong. Up to 1.3.226 also once a day per character a
+//! only when something looks wrong; and while asked, a sample of the damage per second
+//! (`REASON_DPS`). Up to 1.3.226 also once a day per character a
 //! picture of it playing (`REASON_DAY`, 441 MB from all trackers on 19.10.2026); none is made any
 //! more, and one still waiting is dropped instead of sent.
 //!
@@ -67,6 +68,12 @@ pub const REASON_EXP: &str = "exp-fehlt";
 /// monster bars alone) farming for 10 minutes while the kill thread saw no monster hit: the
 /// window and how often and how fast the kill thread looked at it.
 pub const REASON_KILLS: &str = "kills-fehlen";
+/// While the market server asks the tracker for its debug data, once per client and run, a
+/// character hitting monsters: the battle log as the game draws it and what the damage per second
+/// made of its last reads (29.11.2026, Artjom: "sein sage macht 50-60k hits aber die dps ist
+/// low"; what the lines of a caster look like and whether some scroll by unread was known only on
+/// his PC). Made only while asked: nothing looks wrong, so none would be wanted otherwise.
+pub const REASON_DPS: &str = "dps-stichprobe";
 /// Every reason with what it means, for the server's sheet.
 pub const REASONS: &[(&str, &str)] = &[
     (REASON_BLIP, "für einen Moment als Lobby- oder Ladebild gezählt, kurz danach wieder im Spiel"),
@@ -74,6 +81,7 @@ pub const REASONS: &[(&str, &str)] = &[
     (REASON_DAY, "Tagesbild: der Char beim Spielen, einmal am Tag"),
     (REASON_EXP, "jagt seit 10 Minuten mit Autohunt, aber keine EXP kam an (weder gelesen noch geschätzt), obwohl das Gewicht stieg, Monster getroffen wurden oder der EXP-Balken wuchs"),
     (REASON_KILLS, "Höchststufe (keine EXP-Zeilen, Kills nur aus den Monster-Balken), seit 10 Minuten Autohunt an, aber der Kill-Thread sah kein getroffenes Monster"),
+    (REASON_DPS, "Stichprobe der DPS während der Fehlersuche: der Char trifft Monster, die Kampfmeldung im Bild und was die DPS aus ihren letzten Lesungen machte"),
 ];
 
 /// One report (`POST` [`PATH`]).

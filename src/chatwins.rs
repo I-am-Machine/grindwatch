@@ -158,6 +158,24 @@ struct Read {
     slain: Vec<String>,
     /// Its new lines that name an MVP (see `mvp::read`), with what they say.
     mvp: Vec<(String, crate::mvp::Sighting)>,
+    /// How it fitted the frame before (see `HitRead`).
+    resynced: bool,
+    pending: bool,
+}
+
+/// One read of the window the hits come from, for the diagnostic picture of the damage per
+/// second (`diagreport::REASON_DPS`): its new lines, and whether lines in between may be gone.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HitRead {
+    /// Its new lines, top first (all of them, not only the hits).
+    pub fresh: Vec<String>,
+    /// It fitted the frame before only by way of the read before, which fitted nothing of it:
+    /// more lines came in than the window shows, those in between scrolled by unread.
+    pub resynced: bool,
+    /// It fitted nothing of the frame before and waits for the next read: its lines count later.
+    pub pending: bool,
+    /// Lines the window shows.
+    pub slots: usize,
 }
 
 pub struct ChatWin {
@@ -347,6 +365,8 @@ pub struct ChatTick {
     pub items: Vec<(String, u32)>,
     /// Hits the character took, from the new lines of the window that shows them.
     pub hits: Vec<Hit>,
+    /// The read of that window this tick, if it was read.
+    pub hit_read: Option<HitRead>,
     /// Players the character knocked down, from the new lines of any window (each once).
     pub slain: Vec<String>,
     /// New lines of any window that name an MVP (an announcement of the server, the game's boss
@@ -506,6 +526,11 @@ impl ChatWins {
         (self.exp_src.map(|s| s.id), self.item_src.map(|s| s.id))
     }
 
+    /// The window the hits come from.
+    pub fn hit_source(&self) -> Option<u64> {
+        self.hit_src.map(|s| s.id)
+    }
+
     /// Whether a window shows its first tab: yes if any does, no if one does not.
     pub fn first_tab(&self) -> Option<bool> {
         let tabs = self.wins.iter().filter_map(|w| w.first_tab);
@@ -640,7 +665,9 @@ impl ChatWins {
         // The same pixels as the last read: the same lines read again; other pixels: news.
         let picture = if w.fp.is_some() && w.taken_fp == w.fp { Picture::Same } else { Picture::Changed };
         w.taken_fp = w.fp;
+        let resyncs = w.lines.resyncs;
         let out = w.lines.read(&raw, now, picture);
+        let (resynced, pending) = (w.lines.resyncs > resyncs, w.lines.unsure());
         let unit = repeat_unit(&w.lines, parser);
         if unit != w.unit {
             w.next_kill = 0;
@@ -690,7 +717,7 @@ impl ChatWins {
                 v.pop_front();
             }
         }
-        w.read = Some(Read { raw, out, kinds, kills, hits, slain, mvp });
+        w.read = Some(Read { raw, out, kinds, kills, hits, slain, mvp, resynced, pending });
     }
 
     /// Chooses the windows EXP and pickups count from and hands out what they brought this tick.
@@ -707,7 +734,7 @@ impl ChatWins {
         let mut kills = 0;
         let mut tick = ChatTick::default();
         for w in &mut self.wins {
-            let Some(Read { raw, mut out, kinds, kills: k, hits, slain, mvp }) = w.read.take() else { continue };
+            let Some(Read { raw, mut out, kinds, kills: k, hits, slain, mvp, resynced, pending }) = w.read.take() else { continue };
             // The chat and the battle log may both show an announcement: each once.
             for (line, s) in mvp {
                 if !tick.mvp.iter().any(|(l, _)| crate::lootmap::key(l) == crate::lootmap::key(&line)) {
@@ -730,6 +757,7 @@ impl ChatWins {
                 src.last_read = w.last_read;
                 if now >= src.from {
                     tick.hits.extend(hits);
+                    tick.hit_read = Some(HitRead { fresh: out.fresh.clone(), resynced, pending, slots: w.slots() });
                 }
             }
             if let Some(src) = self.item_src.as_mut().filter(|s| s.id == w.id) {
@@ -1035,6 +1063,42 @@ mod tests {
         assert_eq!(total, 2099);
         assert_eq!((cw.wins[0].every(now), cw.wins[1].every(now)), (FAST_EVERY, FAST_EVERY));
         assert!(cw.wins[1].slots() > FAST_SLOTS);
+    }
+
+    /// The window the hits come from hands on each read's new lines (for the sample of the damage
+    /// per second, `diagreport::REASON_DPS`), and tells when a burst of lines ran past it: the
+    /// read that fits nothing of the frame before waits, the next one finds it again over it.
+    #[test]
+    fn the_hit_window_tells_its_new_lines_and_a_burst_that_ran_past() {
+        let p = parser();
+        let mut s = Screen::default();
+        kill(&mut s, LOG, 5970);
+        let mut cw = ChatWins::default();
+        cw.scan(0.0, &[LOG], |_| None);
+        let mut now = 0.0;
+        let mut reads: Vec<HitRead> = Vec::new();
+        let step = |cw: &mut ChatWins, s: &Screen, now: &mut f64, reads: &mut Vec<HitRead>| {
+            for _ in 0..4 {
+                *now += 0.75;
+                reads.extend(tick(cw, s, *now, &p).0.hit_read);
+            }
+        };
+        step(&mut cw, &s, &mut now, &mut reads);
+        s.push(LOG, "[Alarm] received '55,123' damage.");
+        s.push(LOG, "[Alarm] received '54,980' damage.");
+        step(&mut cw, &s, &mut now, &mut reads);
+        let fresh: Vec<&String> = reads.iter().flat_map(|r| &r.fresh).collect();
+        assert_eq!(fresh, ["[Alarm] received '55,123' damage.", "[Alarm] received '54,980' damage."]);
+        assert!(reads.iter().all(|r| !r.resynced && !r.pending && r.slots == cw.wins[0].slots()));
+        // A burst of more lines than the window shows between two reads.
+        reads.clear();
+        for k in 0..2 * cw.wins[0].slots() {
+            s.push(LOG, format!("[Clock] received '{}' damage.", 40_000 + 137 * k));
+        }
+        step(&mut cw, &s, &mut now, &mut reads);
+        assert!(reads.iter().any(|r| r.pending && r.fresh.is_empty()), "{reads:?}");
+        let found = reads.iter().find(|r| r.resynced).expect("found again");
+        assert_eq!(found.fresh.len(), cw.wins[0].slots(), "only what the window shows of the burst");
     }
 
     /// Ticks of 0.75 s for `secs`, adding the base EXP counted to `total`.
