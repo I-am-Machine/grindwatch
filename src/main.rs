@@ -380,6 +380,7 @@ fn main() {
     grindwatch::mvp::set_enabled(cfg.mvp_timer);
     grindwatch::miniboss::set_sound(cfg.miniboss_sound);
     grindwatch::bossmarks::set_overlay(cfg.miniboss_overlay);
+    grindwatch::bossmarks::set_channel(cfg.navi_channel.chars().next());
     // The characters whose EXP/h comes from the bar (a click on their EXP/h).
     grindwatch::barsteps::set_by_bar(cfg.exp_from_bar.clone());
 
