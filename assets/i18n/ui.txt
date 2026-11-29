@@ -3123,10 +3123,10 @@ en: A click copies {}. Paste it into the chat line in the game (Ctrl+V) and pres
 fr: Un clic copie {}. Dans le jeu, colle-le dans la ligne de chat (Ctrl+V) et appuie sur Entrée : la navigation du jeu t'indique le chemin. Le marquage reste jusqu'à ce qu'un de tes personnages retrouve le mini-boss.
 es: Un clic copia {}. En el juego, pégalo en la línea de chat (Ctrl+V) y pulsa Intro: la navegación del juego te muestra el camino. La marca se queda hasta que uno de tus personajes vuelva a encontrarse con el minijefe.
 
-de: Für diese Map kennt die Navigation des Spiels keinen /navi-Befehl. Die Markierung bleibt, bis einer deiner Chars den Miniboss wieder trifft.
-en: The game's navigation knows no /navi command for this map. The mark stays until one of your characters meets the mini boss again.
-fr: La navigation du jeu ne connaît pas de commande /navi pour cette carte. Le marquage reste jusqu'à ce qu'un de tes personnages retrouve le mini-boss.
-es: La navegación del juego no conoce ningún comando /navi para este mapa. La marca se queda hasta que uno de tus personajes vuelva a encontrarse con el minijefe.
+de: Für diese Map gibt es keinen sicheren /navi-Befehl: die Navigation des Spiels kennt sie nicht, oder ihr Name steht im Spiel für mehrere Maps. Die Markierung bleibt, bis einer deiner Chars den Miniboss wieder trifft.
+en: There is no safe /navi command for this map: the game's navigation does not know it, or its name stands for several maps in the game. The mark stays until one of your characters meets the mini boss again.
+fr: Il n'y a pas de commande /navi sûre pour cette carte : la navigation du jeu ne la connaît pas, ou son nom désigne plusieurs cartes dans le jeu. Le marquage reste jusqu'à ce qu'un de tes personnages retrouve le mini-boss.
+es: No hay un comando /navi seguro para este mapa: la navegación del juego no lo conoce, o su nombre corresponde a varios mapas en el juego. La marca se queda hasta que uno de tus personajes vuelva a encontrarse con el minijefe.
 
 de: /navi kopiert
 en: /navi copied
