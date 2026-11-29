@@ -8136,12 +8136,12 @@ impl Engine {
         // are read every tick. When it gets away (a teleport, another map, its death), a mark
         // stays where it fought, on the cards of the characters on that map and on the MVP page,
         // until a character meets it again.
-        if let Some(name) = self.clients.get(&id).and_then(|c| c.name.clone()) {
-            if grindwatch::bossmarks::book().wants_position(&name, now, &hits) {
+        let who = self.clients.get(&id).and_then(|c| Some((c.name.clone()?, c.map.clone().filter(|_| c.doubt.is_none() && c.switch.is_none()))));
+        if let Some((name, map)) = who {
+            if grindwatch::bossmarks::book().wants_position(&name, map.as_deref(), now, &hits) {
                 let (pos, side) = self.read_minimap(id, (w.w, w.h));
                 let unix = self.wall(now).timestamp();
                 if let Some(c) = self.clients.get_mut(&id) {
-                    let map = c.map.clone().filter(|_| c.doubt.is_none() && c.switch.is_none());
                     let dead = c.hp.is_some_and(|v| v.cur == 0);
                     let tick = grindwatch::bossmarks::Tick { char: &name, map: map.as_deref(), pos, side, dead, picked_up: !chat.items.is_empty(), hits: &hits };
                     let changes = grindwatch::bossmarks::book().tick(&tick, now, unix);
@@ -8149,6 +8149,7 @@ impl Engine {
                         c.map_event(match change {
                             grindwatch::bossmarks::Change::Marked(m) => m.log_line(),
                             grindwatch::bossmarks::Change::Met(m) => format!("Miniboss {} wieder getroffen: Markierung bei {}, {} weg", m.boss, m.x, m.y),
+                            grindwatch::bossmarks::Change::Searched(m) => format!("Miniboss {} bei {}, {} abgesucht und nicht gefunden: Markierung weg", m.boss, m.x, m.y),
                         });
                     }
                 }

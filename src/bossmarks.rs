@@ -14,6 +14,13 @@
 //! seconds after it got away are from before (the battle log is read a moment after it shows a
 //! line): they neither take the mark away nor start a fight.
 //!
+//! Searched and not found (the user, 29.11.2026: "ich bin gerade über eine markierte position
+//! gelaufen und hab großzügig abgesucht und nichts gefunden ich würde erwarten das die markierung
+//! von selbst verschwindet"): a character of this tracker alive within [`NEAR`] cells of a mark
+//! for [`SEARCH`] seconds in all, without a line with its mini boss, takes the mark away. A mini
+//! boss attacks a character in its sight, and the autohunt attacks it, so where nothing came of
+//! that long a stay it has gone (killed by someone else, or wandered off).
+//!
 //! On the minimap of the game (the user, 29.11.2026: "ich wollte eine markierung als overlay auf
 //! der minimap"): a small window of the tracker over the minimap of every client on that map
 //! draws a ring where the mini boss was (`Mark::on_minimap`, switch `overlay_on`). The minimap
@@ -55,6 +62,14 @@ pub fn set_overlay(on: bool) {
 pub fn overlay_on() -> bool {
     OVERLAY.load(Ordering::Relaxed)
 }
+
+/// A character this close to a mark (cells each way, about what its screen shows around it)...
+pub const NEAR: u16 = 14;
+/// ...this many seconds in all without meeting the mini boss: it is not there any more.
+pub const SEARCH: f64 = 8.0;
+/// Two reads of a character at most this many seconds apart count their time for the search (a
+/// longer gap: the window was not read, a loading screen, it came from elsewhere).
+const SEARCH_STEP: f64 = 2.0;
 
 /// Lines read this many seconds after a getaway were shown before it.
 pub const LATE: f64 = 4.0;
@@ -163,6 +178,8 @@ pub enum Change {
     Marked(Mark),
     /// A character met a marked mini boss again: its mark is gone.
     Met(Mark),
+    /// Characters searched around a mark long enough without meeting the mini boss: gone.
+    Searched(Mark),
 }
 
 /// What the engine read of one character in a tick.
@@ -205,6 +222,8 @@ struct Trail {
     fight: Option<Fight>,
     /// When it last got away from a mini boss.
     left: Option<f64>,
+    /// When its coordinates were last read on a map with a mark (for the time it searched).
+    near_read: Option<f64>,
 }
 
 /// The marks, and the fights they come from.
@@ -213,6 +232,8 @@ pub struct Marks {
     /// Newest last.
     pub marks: Vec<Mark>,
     chars: HashMap<String, Trail>,
+    /// Per mark (mini boss, map): seconds the characters searched around it so far.
+    searched: HashMap<(String, String), f64>,
     loaded: bool,
 }
 
@@ -270,9 +291,11 @@ fn cells(a: (u16, u16), b: (u16, u16)) -> u16 {
 
 impl Marks {
     /// Whether the engine should read the character's coordinates in this tick: it fights a mini
-    /// boss, or one of its new lines names one.
-    pub fn wants_position(&self, char: &str, now: f64, hits: &[Hit]) -> bool {
-        hits.iter().any(|h| miniboss_named(&h.monster).is_some()) || self.chars.get(char).and_then(|t| t.fight.as_ref()).is_some_and(|f| now - f.last <= LEAVE)
+    /// boss, one of its new lines names one, or its map (`map`) has a mark it may search around.
+    pub fn wants_position(&self, char: &str, map: Option<&str>, now: f64, hits: &[Hit]) -> bool {
+        hits.iter().any(|h| miniboss_named(&h.monster).is_some())
+            || self.chars.get(char).and_then(|t| t.fight.as_ref()).is_some_and(|f| now - f.last <= LEAVE)
+            || map.is_some_and(|m| self.on_map(m).next().is_some())
     }
 
     /// The marks on the map `map`, newest first.
@@ -327,6 +350,7 @@ impl Marks {
                         let side = decide_side(&f.map, &f.sides);
                         let m = Mark { boss: f.boss.to_string(), map: f.map, x, y, char: t.char.to_string(), away, at: unix, side };
                         self.marks.retain(|o| !(o.boss == m.boss && crate::mapnames::same_map(&o.map, &m.map)));
+                        self.searched.retain(|(boss, map), _| !(*boss == m.boss && crate::mapnames::same_map(map, &m.map)));
                         self.marks.push(m.clone());
                         if self.marks.len() > KEEP {
                             let cut = self.marks.len() - KEEP;
@@ -363,6 +387,29 @@ impl Marks {
                 }
             }
         }
+        // Searched around a mark without meeting its mini boss: the time counts, and once it is
+        // enough the mark goes.
+        let step = trail.near_read.map(|at| now - at).filter(|d| (0.0..=SEARCH_STEP).contains(d));
+        trail.near_read = None;
+        if let (Some(map), Some(pos), false) = (t.map, t.pos, t.dead) {
+            trail.near_read = Some(now);
+            let near: Vec<(String, String)> = self
+                .marks
+                .iter()
+                .filter(|m| crate::mapnames::same_map(&m.map, map) && cells(pos, (m.x, m.y)) <= NEAR && met != Some(m.boss.as_str()))
+                .map(|m| (m.boss.clone(), m.map.clone()))
+                .collect();
+            for key in near {
+                let done = self.searched.entry(key.clone()).or_insert(0.0);
+                *done += step.unwrap_or(0.0);
+                if *done >= SEARCH {
+                    self.searched.remove(&key);
+                    if let Some(i) = self.marks.iter().position(|m| m.boss == key.0 && m.map == key.1) {
+                        out.push(Change::Searched(self.marks.remove(i)));
+                    }
+                }
+            }
+        }
         // What the arrow told of the map's size, while the fight goes on.
         if let (Some(side), Some(f)) = (t.side, trail.fight.as_mut()) {
             if f.sides.len() < SIDES {
@@ -395,8 +442,8 @@ pub fn card_line(m: &Mark, now: i64) -> String {
 pub fn tip(m: &Mark, cmd: Option<&str>) -> String {
     let how = trf!("{} war bei ihm, dann {} ({}).", m.char, m.away.word(), crate::mvp::clock(m.at));
     match cmd {
-        Some(cmd) => format!("{how}\n{}", trf!("Klick kopiert {}. Im Spiel in die Chatzeile einfügen (Strg+V) und Enter drücken: die Navigation des Spiels zeigt dir den Weg dorthin. Die Markierung bleibt, bis einer deiner Chars den Miniboss wieder trifft.", cmd)),
-        None => format!("{how}\n{}", tr!("Für diese Map gibt es keinen sicheren /navi-Befehl: die Navigation des Spiels kennt sie nicht, oder ihr Name steht im Spiel für mehrere Maps. Die Markierung bleibt, bis einer deiner Chars den Miniboss wieder trifft.")),
+        Some(cmd) => format!("{how}\n{}", trf!("Klick kopiert {}. Im Spiel in die Chatzeile einfügen (Strg+V) und Enter drücken: die Navigation des Spiels zeigt dir den Weg dorthin. Die Markierung bleibt, bis einer deiner Chars den Miniboss wieder trifft oder 8 Sekunden lang in seiner Nähe war, ohne ihn zu treffen.", cmd)),
+        None => format!("{how}\n{}", tr!("Für diese Map gibt es keinen sicheren /navi-Befehl: die Navigation des Spiels kennt sie nicht, oder ihr Name steht im Spiel für mehrere Maps. Die Markierung bleibt, bis einer deiner Chars den Miniboss wieder trifft oder 8 Sekunden lang in seiner Nähe war, ohne ihn zu treffen.")),
     }
 }
 
@@ -421,7 +468,7 @@ mod tests {
         let mut b = Marks::default();
         let fight = [hit("Mastering", true), hit("Mastering", false)];
         assert!(b.tick(&tick(MAP, Some((120, 80)), &fight), 0.0, 1000).is_empty());
-        assert!(b.wants_position("Foo", 5.0, &[]));
+        assert!(b.wants_position("Foo", Some(MAP), 5.0, &[]));
         assert!(b.tick(&tick(MAP, Some((121, 80)), &fight), 0.75, 1001).is_empty());
         // Walking is no getaway.
         assert!(b.tick(&tick(MAP, Some((125, 82)), &[]), 1.5, 1002).is_empty());
@@ -455,7 +502,7 @@ mod tests {
         let mut b = Marks::default();
         b.tick(&tick(MAP, Some((120, 80)), &[hit("Vocal", true)]), 0.0, 1000);
         assert!(b.tick(&tick(MAP, None, &[]), LEAVE + 1.0, 1016).is_empty());
-        assert!(!b.wants_position("Foo", LEAVE + 2.0, &[]));
+        assert!(!b.wants_position("Foo", Some(MAP), LEAVE + 2.0, &[]));
         assert!(b.tick(&tick(MAP, Some((10, 10)), &[]), LEAVE + 3.0, 1018).is_empty());
         assert!(b.marks.is_empty());
     }
@@ -471,6 +518,53 @@ mod tests {
         b.tick(&tick(MAP, Some((60, 60)), &[hit("Toad", true)]), 0.0, 1000);
         let dead = Tick { dead: true, ..tick(MAP, Some((60, 60)), &[]) };
         assert!(matches!(&b.tick(&dead, 1.0, 1001)[..], [Change::Marked(m)] if m.away == Away::Died));
+    }
+
+    /// Searched and not found: a character near the mark for `SEARCH` seconds without a line with
+    /// its mini boss takes it away; far off, dead, or meeting the boss does not search.
+    #[test]
+    fn a_mark_searched_without_the_boss_goes() {
+        let mark = |b: &mut Marks| {
+            b.tick(&tick(MAP, Some((100, 100)), &[hit("Mastering", true)]), 0.0, 1000);
+            assert!(matches!(&b.tick(&tick(MAP, Some((300, 300)), &[]), 1.0, 1001)[..], [Change::Marked(_)]));
+        };
+        let other = |pos: (u16, u16)| Tick { char: "Bar", ..tick(MAP, Some(pos), &[]) };
+        let mut b = Marks::default();
+        mark(&mut b);
+        // A character on the map with a mark has its coordinates read.
+        assert!(b.wants_position("Bar", Some(MAP), 100.0, &[]));
+        assert!(!b.wants_position("Bar", Some("Prontera"), 100.0, &[]));
+        // Far off: nothing.
+        for i in 0..20 {
+            assert!(b.tick(&other((140, 100)), 100.0 + i as f64 * 0.75, 1100).is_empty());
+        }
+        // Near: the first read starts the search, every further one adds its time. After 7.5 s
+        // still there, at 8.25 s gone.
+        let mut when = None;
+        for i in 0..=12 {
+            let c = b.tick(&other((110, 92)), 200.0 + i as f64 * 0.75, 1200);
+            if !c.is_empty() {
+                assert!(matches!(&c[..], [Change::Searched(m)] if m.boss == "Mastering"), "{c:?}");
+                when = Some(i);
+            }
+        }
+        assert_eq!(when, Some(11));
+        assert!(b.marks.is_empty());
+        // Dead on the spot: no search.
+        let mut b = Marks::default();
+        mark(&mut b);
+        for i in 0..30 {
+            let dead = Tick { dead: true, ..other((100, 100)) };
+            assert!(b.tick(&dead, 100.0 + i as f64 * 0.75, 1100).is_empty());
+        }
+        assert_eq!(b.marks.len(), 1);
+        // A long gap between reads counts a little only.
+        let mut b = Marks::default();
+        mark(&mut b);
+        for i in 0..4 {
+            assert!(b.tick(&other((100, 101)), 100.0 + i as f64 * 60.0, 1100).is_empty());
+        }
+        assert_eq!(b.marks.len(), 1);
     }
 
     /// One mark per mini boss and map: the newer getaway replaces the older.
