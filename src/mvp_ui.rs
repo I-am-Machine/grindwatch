@@ -1,11 +1,12 @@
 //! The MVP page: the MVP sign among the buttons at the top (see `grindwatch::mvp`). What the game
 //! said about each MVP (appeared, defeated, the boss alarm's time) and when it appears next as
 //! far as that is known (right under the switches: the timer itself, the messages, the reminders),
-//! the sound when a character meets a mini boss (see `grindwatch::miniboss`) and the lines read
-//! lately.
+//! the mini bosses left alive (see `grindwatch::bossmarks`), the sound when a character meets a
+//! mini boss (see `grindwatch::miniboss`) and the lines read lately.
 
 use super::{reg, semi, App, CARD_EDGE, GOOD, MUTED, SURFACE, TEXT, WARN};
 use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
+use grindwatch::bossmarks;
 use grindwatch::miniboss;
 use grindwatch::mvp::{self, Timer};
 use grindwatch::notify::duration_words;
@@ -161,6 +162,8 @@ impl App {
         card(ui, |ui| {
             ui.label(RichText::new(tr!("Minibosse")).font(semi(13.5)).color(TEXT));
             ui.add_space(6.0);
+            Self::boss_marks(ui);
+            ui.add_space(8.0);
             let on = miniboss::sound_on();
             if Self::switch_row(ui, on, tr!("Signalton, sobald bei einem deiner Chars ein Miniboss auftaucht (für alle Chars)")) {
                 miniboss::set_sound(!on);
@@ -216,9 +219,77 @@ impl App {
     }
 }
 
+impl App {
+    /// The mini bosses left alive (see `grindwatch::bossmarks`), newest first: where, how long
+    /// ago, which character got away; the game's /navi command to copy, and a cross that takes
+    /// the mark away.
+    fn boss_marks(ui: &mut egui::Ui) {
+        let marks: Vec<bossmarks::Mark> = bossmarks::book().marks.iter().rev().cloned().collect();
+        let now = chrono::Local::now().timestamp();
+        ui.label(RichText::new(tr!("Markiert (zurückgelassen)")).font(semi(12.5)).color(TEXT));
+        ui.add_space(2.0);
+        if marks.is_empty() {
+            note(ui, tr!("Noch keiner."), 12.0, MUTED);
+        }
+        for m in &marks {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let (r, _) = ui.allocate_exact_size(Vec2::new(8.0, 14.0), Sense::hover());
+                ui.painter().circle_filled(r.center(), 3.0, WARN);
+                ui.label(RichText::new(&m.boss).font(semi(12.0)).color(WARN));
+                ui.label(RichText::new(trf!("{} bei {}, {} · vor {} · {}, {}", m.map, m.x, m.y, m.ago(now), m.char, m.away.word())).font(reg(12.0)).color(TEXT)).on_hover_text(bossmarks::tip(m));
+                if let Some(cmd) = m.navi() {
+                    let key = egui::Id::new(("bossmark-page", &m.boss, &m.map));
+                    let copied = ui.ctx().data(|d| d.get_temp::<std::time::Instant>(key)).is_some_and(|t| t.elapsed() < Duration::from_secs(3));
+                    let label = if copied { tr!("kopiert").to_string() } else { trf!("{} kopieren", cmd) };
+                    if ui.small_button(RichText::new(label).font(reg(11.5)).color(if copied { GOOD } else { TEXT })).on_hover_text(bossmarks::tip(m)).clicked() {
+                        ui.ctx().copy_text(cmd);
+                        ui.ctx().data_mut(|d| d.insert_temp(key, std::time::Instant::now()));
+                        ui.ctx().request_repaint_after(Duration::from_secs(3));
+                    }
+                }
+                if ui.small_button(RichText::new("×").font(semi(12.0)).color(MUTED)).on_hover_text(tr!("Markierung entfernen")).clicked() {
+                    bossmarks::book().remove(&m.boss, &m.map);
+                }
+            });
+        }
+        ui.add_space(2.0);
+        note(
+            ui,
+            tr!("Fliegt ein Char kurz nach einem Treffer mit einem Miniboss weg (Fliegenflügel, Teleport), verlässt er die Map oder stirbt er dort, merkt sich der Tracker die Stelle, an der er mit ihm gekämpft hat. Sie steht hier und auf der Karte jedes Chars auf dieser Map, bis einer deiner Chars den Miniboss wieder trifft. Ein Klick auf den /navi-Befehl kopiert ihn: im Spiel in die Chatzeile einfügen (Strg+V) und Enter drücken, dann zeigt die Navigation des Spiels den Weg. Hat der Char nach dem letzten Treffer etwas aufgehoben, war der Miniboss wohl tot: dann keine Markierung. Ob ein anderer Spieler ihn inzwischen getötet hat, weiß der Tracker nicht."),
+            12.0,
+            MUTED,
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A mini boss left behind (see `grindwatch::bossmarks`), as the MVP page lists it and as the
+    /// card of a character on its map shows it (`GRINDWATCH_UI_SHOT=<file.png>` gives
+    /// `<file>.bossmarks.png`): every part drawn, nothing cut off in the 520 px window.
+    #[test]
+    fn a_mini_boss_left_behind_shows_on_the_page_and_the_card() {
+        let now = chrono::Local::now().timestamp();
+        let m = bossmarks::Mark { boss: "Mastering".into(), map: "Prontera Field (prt_fild08)".into(), x: 121, y: 80, char: "Fiese_Hexe".into(), away: bossmarks::Away::Teleport, at: now - 720 };
+        bossmarks::book().marks.push(m.clone());
+        let img = super::super::market_ui::draw_offscreen(470.0, 3, |ui| {
+            App::boss_marks(ui);
+            ui.add_space(12.0);
+            super::super::boss_mark_line(ui, &m, now);
+        });
+        bossmarks::book().marks.retain(|o| o != &m);
+        if let Some(path) = std::env::var_os("GRINDWATCH_UI_SHOT") {
+            grindwatch::imageops::save_png_rgba(&std::path::PathBuf::from(path).with_extension("bossmarks.png"), &img).unwrap();
+        }
+        let warm = (0..img.h).flat_map(|y| (0..img.w).map(move |x| (x, y))).filter(|&(x, y)| {
+            let i = ((y * img.w + x) * 4) as usize;
+            img.data[i] > 200 && img.data[i + 1] > 150 && img.data[i + 2] < 130
+        });
+        assert!(warm.count() > 200, "the mini boss's name and the card line in the warning colour");
+    }
 
     /// The MVP sign (the user, 22.11.2026: "ein MVP-Symbol, wo auch MVP drin steht"), drawn large
     /// and as big as at the top (`GRINDWATCH_UI_SHOT=<file.png>` gives `<file>.mvp.png`): a red plate

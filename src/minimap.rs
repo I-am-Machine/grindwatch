@@ -166,6 +166,11 @@ pub fn position(frame: &Rgba, at: (u32, u32)) -> Option<(u16, u16)> {
     })
 }
 
+/// The part of a picture [`position`] reads, from the minimap's top left corner: grabbed alone
+/// at the minimap's place, `position(&part, (0, 0))` reads the coordinates (every tick while a
+/// character fights a mini boss, see `bossmarks`).
+pub const POSITION_AREA: (u32, u32) = (XY_END, XY_TOP + crate::uifont::CELL);
+
 /// Where the client draws the minimap: its left edge this far left of the picture's right edge,
 /// its top this far down (in every frame of the author's clients, both looks).
 const USUAL: (u32, u32) = (144, 16);
@@ -488,6 +493,19 @@ mod tests {
             }
         }
         assert_eq!(position(&paving, at), Some((71, 70)));
+    }
+
+    /// The small part at the minimap's place alone reads as the whole picture does.
+    #[test]
+    fn the_coordinates_read_from_the_small_part_alone() {
+        crate::skip_without_fixtures!();
+        for (name, xy) in [("hud_win5.png", (71, 70)), ("minimap_zero_sograt.png", (125, 277)), ("shop_frame_affixes.png", (155, 151)), ("minimap_classic_northern.png", (115, 146))] {
+            let f = fixture(name);
+            let at = find(&f).unwrap_or_else(|| panic!("{name}"));
+            let part = f.crop(at.0 as i32, at.1 as i32, POSITION_AREA.0, POSITION_AREA.1);
+            assert_eq!((part.w, part.h), POSITION_AREA);
+            assert_eq!(position(&part, (0, 0)), Some(xy), "{name}");
+        }
     }
 
     /// The classic look on Prontera Market Street (Mafioso, 17.10.2026): the magnifier lost on
