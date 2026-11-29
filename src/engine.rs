@@ -1737,6 +1737,11 @@ struct Client {
     /// The character's damage per second in this measurement, from the battle log's lines about
     /// the damage it deals (see `grindwatch::dps`).
     dps: grindwatch::dps::DpsMeter,
+    /// The last reads of the window the hits come from that brought new lines (at most
+    /// `HIT_LOG`, oldest first), and whether its sample of the damage per second went this run
+    /// (`dps_report`, `diagreport::REASON_DPS`).
+    hit_log: VecDeque<HitLog>,
+    dps_probed: bool,
     /// The window's bar-kill count already taken over from the kill thread.
     bar_seen: Option<u64>,
     /// Where the kill count shown comes from (see `killshare::kill_source`).
@@ -2090,6 +2095,8 @@ impl Client {
             kill_clock: None,
             kills_since: None,
             dps: Default::default(),
+            hit_log: VecDeque::new(),
+            dps_probed: false,
             bar_seen: None,
             kill_source: KillSource::Bars,
             exp_log: VecDeque::new(),
@@ -3639,6 +3646,113 @@ fn exp_report(c: &Client, slot: usize, clients: usize, screen_read: bool, kills:
     lines
 }
 
+/// One read of the window the hits come from that brought new lines (`Client::hit_log`): when,
+/// the read, the own hits in its new lines with their damage, and what it added to the damage
+/// per second (`None`: nothing, it opened a fight or held no own hit).
+#[derive(Clone, Debug)]
+struct HitLog {
+    at: f64,
+    read: grindwatch::chatwins::HitRead,
+    own: u32,
+    damage: u64,
+    fought: Option<grindwatch::dps::Fought>,
+}
+
+/// Reads a client remembers for its sample of the damage per second.
+const HIT_LOG: usize = 25;
+/// Samples of the damage per second per run (one per client), and what a client needs to make
+/// one: this many own hits read in the last minute, and this many reads with new lines kept.
+const DPS_PROBES: usize = 6;
+const DPS_PROBE_HITS: u32 = 10;
+const DPS_PROBE_READS: usize = 20;
+
+/// Whether client `c` makes its sample of the damage per second now (`dps_report`, asked only
+/// while the market server wants this tracker's debug data): named, in the game, hitting monsters
+/// lately, with enough reads kept to show how its battle log ran; once per client and run.
+fn dps_probe_due(c: &Client, now: f64) -> bool {
+    let recent: u32 = c.hit_log.iter().filter(|h| now - h.at <= 60.0).map(|h| h.own).sum();
+    !c.dps_probed && c.name.is_some() && c.switch.is_none() && c.lobby.is_none() && !c.loading && c.hit_log.len() >= DPS_PROBE_READS && recent >= DPS_PROBE_HITS
+}
+
+/// The sheet of the sample of the damage per second (`diagreport::REASON_DPS`, window `slot` of
+/// `clients`): the client as for every picture (`diag_state`), its rates as the overview shows
+/// them, its last reads of the window the hits come from (`hit_log_lines`), and each chat window
+/// with its last lines. Together with the picture: whether the lines of a caster's spells are read
+/// as they stand, and whether more of them come in between two reads than the window shows.
+fn dps_report(c: &Client, slot: usize, clients: usize, screen_read: bool, now: f64) -> Vec<String> {
+    use grindwatch::util::fmt_int;
+    let v = c.dps.view(now);
+    let rate = |r: Option<grindwatch::dps::Rate>| match r {
+        Some(r) => format!(
+            "{} pro Sekunde: {} Schaden in {:.1} s Kampf, {} Treffer ({:.2} je Sekunde), im Schnitt {} je Treffer, der stärkste {}",
+            fmt_int(r.dps.round() as u64),
+            fmt_int(r.damage),
+            r.secs,
+            r.hits,
+            r.hits_per_sec,
+            fmt_int(r.per_hit.round() as u64),
+            fmt_int(r.max_hit as u64)
+        ),
+        None => "noch keine (unter 5 s Kampf oder 3 Treffern)".to_string(),
+    };
+    let mut lines = diag_state(c, slot, clients, screen_read, now);
+    lines.push(format!("DPS der letzten 5 Minuten (Karte): {}", rate(v.recent)));
+    lines.push(format!("DPS seit Beginn der Messung: {}", rate(v.session)));
+    lines.push(format!(
+        "Eigene Treffer gelesen in dieser Messung: {}, der letzte vor {}",
+        v.hits_seen,
+        v.last_hit_ago.map_or("-".to_string(), |a| format!("{a:.1} s"))
+    ));
+    let src = c.chats.hit_source().and_then(|id| c.chats.wins.iter().position(|w| w.id == id));
+    lines.push(format!("Treffer kommen aus: {}", src.map_or("keinem Fenster".to_string(), |i| format!("Fenster {}", i + 1))));
+    lines.extend(hit_log_lines(&c.hit_log, now));
+    lines.push(format!("Chatfenster: {}", c.chats.describe(now)));
+    lines.extend(chat_window_lines(c, now));
+    lines
+}
+
+/// The reads of the window the hits come from (`Client::hit_log`, oldest first), two lines each:
+/// when, how long after the read before, how many new lines of how many the window shows, the own
+/// hits in them with their damage, what that added to the damage per second, and how the read
+/// fitted the frame before (lines that ran past unread show there); then its new lines, each
+/// marked: "+<damage>" an own hit as read, "-<damage>" a hit taken, "?" a line with a bracket and
+/// a number that reads as neither (perhaps a misread damage line), "·" any other line.
+fn hit_log_lines(log: &VecDeque<HitLog>, now: f64) -> Vec<String> {
+    use grindwatch::util::fmt_int;
+    let mut out = vec![format!("Die letzten {} Lesungen des Trefferfensters mit neuen Zeilen, die älteste zuerst:", log.len())];
+    let mut before: Option<f64> = None;
+    for h in log {
+        let gap = before.map_or(String::new(), |b| format!(", {:.1} s nach der vorigen", h.at - b));
+        before = Some(h.at);
+        let dps = match (h.own, h.fought) {
+            (0, _) => "keine eigenen Treffer".to_string(),
+            (n, Some(f)) => format!("{n} eigene Treffer, {} Schaden; DPS: {:.1} s Kampf und dieser Schaden gezählt", fmt_int(h.damage), f.secs),
+            (n, None) => format!("{n} eigene Treffer, {} Schaden; DPS: neuer Kampf (über 5 s seit dem letzten eigenen Treffer), nur die Uhr startet", fmt_int(h.damage)),
+        };
+        let fit = match (h.read.resynced, h.read.pending) {
+            (_, true) => "; passt zu nichts im Bild davor (mehr neue Zeilen als das Fenster zeigt, oder etwas lag darüber), wartet auf die nächste Lesung",
+            (true, false) => "; erst über die Lesung davor wiedergefunden: was dazwischen kam, lief ungelesen durch",
+            (false, false) => "",
+        };
+        out.push(format!("vor {:.1} s{gap}: {} neue Zeilen (das Fenster zeigt {}), {dps}{fit}", now - h.at, h.read.fresh.len(), h.read.slots));
+        if !h.read.fresh.is_empty() {
+            let marked: Vec<String> = h.read.fresh.iter().map(|l| format!("{} {l}", hit_mark(l))).collect();
+            out.push(format!("    {}", marked.join(" ‖ ")));
+        }
+    }
+    out
+}
+
+/// How `hit_log_lines` marks a line read in the window the hits come from.
+fn hit_mark(line: &str) -> String {
+    match grindwatch::hits::parse_hit(line) {
+        Some(h) if h.taken => format!("-{}", h.dmg),
+        Some(h) => format!("+{}", h.dmg),
+        None if line.contains(['[', '(', '{']) && line.chars().any(|c| c.is_ascii_digit()) => "?".to_string(),
+        None => "·".to_string(),
+    }
+}
+
 /// What client `c` (window `slot` of `clients`) tells the market server when it loots without
 /// one item message read (`marketreport::REASON_LOOT`): the character, its map, how long the
 /// battle log was read and what weight came in meanwhile, each chat window found (where, how
@@ -4743,6 +4857,8 @@ struct Engine {
     diag_outs: usize,
     /// Diagnostic pictures of farming without EXP sent this run (`DIAG_EXPS`).
     diag_exps: usize,
+    /// Samples of the damage per second made this run (`DPS_PROBES`).
+    dps_probes: usize,
     /// Reports of an interface drawn larger than 1:1 sent this run (`marketreport::PER_RUN`).
     display_reports: usize,
     /// The picture of the big character window `read_basic` took this tick: the reads of own
@@ -4898,6 +5014,7 @@ impl Engine {
             diag_blips: 0,
             diag_outs: 0,
             diag_exps: 0,
+            dps_probes: 0,
             display_reports: 0,
             basic_shot: None,
             window_names: windownames::load(&data_dir().join(windownames::FILE), chrono::Utc::now().timestamp()),
@@ -6519,6 +6636,16 @@ impl Engine {
             let lines = exp_report(c, slot, n_clients, self.grabber.screen_read(id), kills.as_ref(), now);
             diag_queue(slot, self.grabber.screen_read(id) || foreign_look, reason, frame.clone(), lines);
         }
+        // While the market server asks for this tracker's debug data: once per client and run, a
+        // character hitting monsters, the battle log in the picture and what the damage per
+        // second made of its last reads (`dps_report`).
+        if self.dps_probes < DPS_PROBES && grindwatch::market::debug_sending() && dps_probe_due(c, now) {
+            c.dps_probed = true;
+            self.dps_probes += 1;
+            let slot = self.order.iter().position(|o| *o == id).unwrap_or(0) + 1;
+            let lines = dps_report(c, slot, n_clients, self.grabber.screen_read(id), now);
+            diag_queue(slot, self.grabber.screen_read(id) || foreign_look, grindwatch::diagreport::REASON_DPS, frame.clone(), lines);
+        }
         // Only the equipment window shows the character from the front on a plain background;
         // shots from the game world were mostly backs and pets, so they are not used.
         let Some(name) = c.name.clone() else {
@@ -8102,12 +8229,22 @@ impl Engine {
         // Its damage per second: the own hits of this read (see `grindwatch::dps`). What they
         // add to it also goes to the "Map gesamt" line (`mapstay`), like its kills: not while the
         // map is in doubt or another character takes over the window.
+        let mut fought = None;
         if !hits.is_empty() {
             if let Some(c) = self.clients.get_mut(&id) {
-                let fought = c.dps.add(now, &hits);
+                fought = c.dps.add(now, &hits);
                 if let (Some(f), Some(name), None, None) = (fought, &c.name, &c.doubt, &c.switch) {
                     self.stays.add_damage(name, f);
                 }
+            }
+        }
+        // The reads of that window with new lines, for the sample of the damage per second
+        // (`dps_report`).
+        if let (Some(read), Some(c)) = (chat.hit_read.take().filter(|r| !r.fresh.is_empty() || r.pending), self.clients.get_mut(&id)) {
+            let own = || hits.iter().filter(|h| !h.taken);
+            c.hit_log.push_back(HitLog { at: now, read, own: own().count() as u32, damage: own().map(|h| h.dmg as u64).sum(), fought });
+            while c.hit_log.len() > HIT_LOG {
+                c.hit_log.pop_front();
             }
         }
         // Mini bosses (when switched on, the MVP page): the first hit between a character and
@@ -11983,6 +12120,60 @@ mod tests {
         assert!(r.check().is_ok(), "the server takes it");
         still.exp_quiet.sent = true;
         assert!(!exp_report_due(&still, 700.0), "once per run");
+    }
+
+    /// The sample of the damage per second (Artjom, 29.11.2026: "sein sage macht 50-60k hits
+    /// aber die dps ist low"): once a character hits monsters, while asked, its last reads of the
+    /// battle log go with the picture, each with its new lines as read, what counted for the
+    /// damage per second and where lines ran past unread.
+    #[test]
+    fn the_sample_of_the_damage_per_second_shows_each_read() {
+        use grindwatch::chatwins::HitRead;
+        let mut c = hunting("Artjom");
+        let line = |dmg: u32| format!("[Clock] received '{}' damage.", grindwatch::util::fmt_int(dmg as u64).replace('.', ","));
+        let push = |c: &mut Client, at: f64, fresh: Vec<String>, resynced: bool, pending: bool| {
+            let hits: Vec<grindwatch::hits::Hit> = fresh.iter().filter_map(|l| grindwatch::hits::parse_hit(l)).collect();
+            let fought = c.dps.add(at, &hits);
+            let own = hits.iter().filter(|h| !h.taken);
+            c.hit_log.push_back(HitLog { at, own: own.clone().count() as u32, damage: own.map(|h| h.dmg as u64).sum(), fought, read: HitRead { fresh, resynced, pending, slots: 12 } });
+        };
+        // A caster hitting every 2 s for 40 s, one line per spell.
+        for k in 0..20 {
+            if k == 19 {
+                assert!(!dps_probe_due(&c, 138.0), "not yet with {} reads", c.hit_log.len());
+            }
+            push(&mut c, 100.0 + 2.0 * k as f64, vec![line(55_000 + 100 * k), "4512' EXP received".into()], false, false);
+        }
+        // Then a burst: the read fits nothing, the next one finds it again, what came between
+        // ran past unread; and a damage line misread.
+        push(&mut c, 140.7, Vec::new(), false, true);
+        push(&mut c, 141.4, (0..12).map(|k| line(54_000 + k)).collect(), true, false);
+        push(&mut c, 143.0, vec!["[Clock] recievd '5S,OOO' darnaqe.".into(), "[Clock] inflicted '812' damage.".into()], false, false);
+        assert!(dps_probe_due(&c, 143.0));
+        let lines = dps_report(&c, 2, 5, false, 143.0);
+        let sheet = lines.join("\n");
+        for want in [
+            "Client 2 von 5, Char: Artjom",
+            "DPS der letzten 5 Minuten (Karte): ",
+            "Eigene Treffer gelesen in dieser Messung: 32",
+            "Die letzten 23 Lesungen des Trefferfensters mit neuen Zeilen, die älteste zuerst:",
+            "vor 43.0 s: 2 neue Zeilen (das Fenster zeigt 12), 1 eigene Treffer, 55.000 Schaden; DPS: neuer Kampf",
+            "vor 41.0 s, 2.0 s nach der vorigen: 2 neue Zeilen (das Fenster zeigt 12), 1 eigene Treffer, 55.100 Schaden; DPS: 2.0 s Kampf und dieser Schaden gezählt",
+            "    +55100 [Clock] received '55,100' damage. ‖ · 4512' EXP received",
+            "0 neue Zeilen (das Fenster zeigt 12), keine eigenen Treffer; passt zu nichts im Bild davor",
+            "12 neue Zeilen (das Fenster zeigt 12), 12 eigene Treffer, 648.066 Schaden; DPS: 3.4 s Kampf und dieser Schaden gezählt; erst über die Lesung davor wiedergefunden",
+            "? [Clock] recievd '5S,OOO' darnaqe. ‖ -812 [Clock] inflicted '812' damage.",
+            "Treffer kommen aus: keinem Fenster",
+            "Chatfenster: [",
+        ] {
+            assert!(sheet.contains(want), "{want}\n{sheet}");
+        }
+        assert!(lines.len() <= grindwatch::diagreport::MAX_LINES - 20, "{} lines leave room for what the readers see", lines.len());
+        let r = grindwatch::diagreport::DiagReport { install: "59f7a4baa8d5ae60f3b25f74e0cbfd10".into(), ..grindwatch::diagreport::DiagReport::new(grindwatch::diagreport::REASON_DPS, 2, (1280, 1024), &lines) };
+        assert!(r.check().is_ok(), "the server takes it");
+        // Once per run; and only the newest `HIT_LOG` reads are kept by the engine.
+        c.dps_probed = true;
+        assert!(!dps_probe_due(&c, 143.0));
     }
 
     /// SchwengelSchwinger (Priest, base level 70, 04.11.2026): alone in Clock Tower B2F his battle
