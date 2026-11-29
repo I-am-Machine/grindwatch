@@ -1082,7 +1082,7 @@ fn named(c: &CharView) -> bool {
 
 /// One of our windows over a game window that never takes the focus: borderless, transparent,
 /// always on top, not in the taskbar. `passthrough`: every click goes to the game below.
-fn own_window(title: String, pos: Pos2, size: Vec2, visible: bool, passthrough: bool) -> egui::ViewportBuilder {
+pub(super) fn own_window(title: String, pos: Pos2, size: Vec2, visible: bool, passthrough: bool) -> egui::ViewportBuilder {
     egui::ViewportBuilder::default()
         .with_title(title)
         .with_decorations(false)

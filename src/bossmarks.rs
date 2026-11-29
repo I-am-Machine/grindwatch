@@ -14,9 +14,17 @@
 //! seconds after it got away are from before (the battle log is read a moment after it shows a
 //! line): they neither take the mark away nor start a fight.
 //!
-//! The tracker draws nothing into the game. The mark comes with the game's own command
-//! `/navi <map> x/y` (`mapnames::navi_command`): pasted into the chat line, the game's navigation
-//! shows the way there.
+//! On the minimap of the game (the user, 29.11.2026: "ich wollte eine markierung als overlay auf
+//! der minimap"): a small window of the tracker over the minimap of every client on that map
+//! draws a ring where the mini boss was (`Mark::on_minimap`, switch `overlay_on`). The minimap
+//! shows the whole map; where a cell is drawn on it depends on the map's size, which the
+//! character's arrow tells while it fights (`minimap::map_side`), so a map name read wrongly does
+//! not misplace the ring. The navigation table's size is taken where the two agree.
+//!
+//! And the game's own command `/navi <map> x/y`, to copy: pasted into the chat line, the game's
+//! navigation shows the way there. Most maps run as six channels (a, b, c, d, y, z) besides the
+//! original map, each with its own code, and nothing on the screen tells which channel a
+//! character is on: the player picks the letter (`Mark::navi`).
 
 use crate::hits::Hit;
 use crate::miniboss::miniboss_named;
@@ -24,6 +32,7 @@ use crate::{tr, trf};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 /// A fight ends this many seconds after the last line between the character and the mini boss:
@@ -34,6 +43,19 @@ pub const JUMP: u16 = 20;
 /// ...faster than this many cells a second is a teleport: walking takes 0.15 s a cell, with a
 /// speed potion or a mount about 0.1 s.
 pub const WALK: f64 = 11.0;
+/// The ring on the game's minimap (`AppConfig::miniboss_overlay`, on unless turned off).
+static OVERLAY: AtomicBool = AtomicBool::new(true);
+
+/// Sets the switch, at the start and when it is clicked.
+pub fn set_overlay(on: bool) {
+    OVERLAY.store(on, Ordering::Relaxed);
+}
+
+/// Whether the marks show on the game's minimap.
+pub fn overlay_on() -> bool {
+    OVERLAY.load(Ordering::Relaxed)
+}
+
 /// Lines read this many seconds after a getaway were shown before it.
 pub const LATE: f64 = 4.0;
 /// At most this many marks are kept, the newest.
@@ -75,27 +97,52 @@ pub struct Mark {
     pub away: Away,
     /// When (Unix seconds).
     pub at: i64,
+    /// The map's size in cells as the minimap draws it (see `decide_side`), where known.
+    #[serde(default)]
+    pub side: Option<f32>,
 }
 
 impl Mark {
-    /// The game's command that guides a character there, where the game's navigation knows the
-    /// map and its name stands for this map alone. "Clock Tower 1F" is the classic c_tower1 and
-    /// Ragnarok Zero's own tow_d01_a to _z alike, and /navi knows only the first: the first mark,
-    /// Sieglouse on 29.11.2026, would have been sent to the wrong map. Channel copies count as
-    /// their map ("alde_d01_a" is "alde_dun01").
-    pub fn navi(&self) -> Option<String> {
-        let full = crate::mapnames::full_name(&self.map)?;
-        if crate::mapnames::split_field(&full).1.is_none() {
-            let key = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
-            let name = key(crate::mapnames::base(&full));
-            let mut maps: Vec<String> = crate::mapnames::codes().filter(|(_, n)| key(n) == name).map(|(c, _)| original(c)).collect();
-            maps.sort();
-            maps.dedup();
-            if maps.len() > 1 {
-                return None;
-            }
+    /// The map's code (channels counted as their map), when its name stands for one map.
+    pub fn code(&self) -> Option<&'static str> {
+        crate::mapnames::map_code(&self.map)
+    }
+
+    /// Whether the map's name fits the map the arrow measured: the navigation's size of the
+    /// named map is the size the minimap drew (within `SIDE_AGREE`), or nothing was measured.
+    /// Clock Tower B1F (320 cells) once read as "Clock Tower 1F" (400) from the minimap of the
+    /// classic look (29.11.2026): a /navi to it would guide to another map.
+    pub fn name_fits(&self) -> bool {
+        match (self.code().and_then(named_side), self.side) {
+            (Some(n), Some(s)) => (s - n).abs() <= SIDE_AGREE * n,
+            (Some(_), None) => true,
+            (None, _) => false,
         }
-        crate::mapnames::navi_command(&self.map, self.x, self.y)
+    }
+
+    /// The game's command that guides a character there: on the channel with the letter
+    /// `channel` ('a' to 'z'), or on the original map (`None`). `None` where the navigation does
+    /// not know the map, the map has no such channel, or the name does not fit (`name_fits`).
+    pub fn navi(&self, channel: Option<char>) -> Option<String> {
+        let code = self.code().filter(|_| self.name_fits())?;
+        let target = match channel {
+            Some(c) => crate::mapnames::channels_of(code).iter().find(|(l, _)| *l == c)?.1,
+            None => code,
+        };
+        crate::mapnames::navi_command_code(target, self.x, self.y)
+    }
+
+    /// The letters of the map's channels ("abcdyz"), none for a map without.
+    pub fn channels(&self) -> Vec<char> {
+        self.code().map_or_else(Vec::new, |c| crate::mapnames::channels_of(c).iter().map(|(l, _)| *l).collect())
+    }
+
+    /// Where the ring goes on the minimap (pixels from its top left corner, 128 x 128), when the
+    /// map's size is known: as the arrow told it, else the navigation's (a mark of 1.3.320 and
+    /// 1.3.321, before the arrow was read; a fight the arrow told nothing in).
+    pub fn on_minimap(&self) -> Option<(f32, f32)> {
+        let side = self.side.or_else(|| self.code().and_then(named_side))?;
+        Some(crate::minimap::cell_on_minimap((self.x, self.y), side))
     }
 
     /// How long ago, at Unix time `now`: "12 min".
@@ -126,6 +173,8 @@ pub struct Tick<'a> {
     /// Its coordinates, read in this tick (only while it fights a mini boss, see
     /// [`Marks::wants_position`]).
     pub pos: Option<(u16, u16)>,
+    /// The map's size its arrow on the minimap tells in this tick (`minimap::map_side`).
+    pub side: Option<f32>,
     /// It is dead (HP 0).
     pub dead: bool,
     /// It picked something up.
@@ -144,6 +193,8 @@ struct Fight {
     last: f64,
     /// It picked something up after that line.
     looted: bool,
+    /// The map's sizes its arrow told during the fight (at most `SIDES` kept).
+    sides: Vec<f32>,
 }
 
 /// What is kept per character.
@@ -184,16 +235,32 @@ pub fn book() -> MutexGuard<'static, Marks> {
     b
 }
 
-/// The map a channel copy belongs to: "alde_d01_a" → "alde_dun01", "moc_f13_b" → "moc_fild13";
-/// any other code as it is.
-fn original(code: &str) -> String {
-    let b = code.as_bytes();
-    let n = b.len();
-    if n >= 7 && b[n - 2] == b'_' && b[n - 1].is_ascii_lowercase() && b[n - 3].is_ascii_digit() && b[n - 4].is_ascii_digit() && b[n - 6] == b'_' && matches!(b[n - 5], b'd' | b'f') {
-        let kind = if b[n - 5] == b'd' { "dun" } else { "fild" };
-        return format!("{}_{}{}", &code[..n - 6], kind, &code[n - 4..n - 2]);
+/// The navigation's size of a square map, by its code.
+fn named_side(code: &str) -> Option<f32> {
+    crate::mapnames::navi_size(code).filter(|(w, h)| w == h).map(|(w, _)| f32::from(w))
+}
+
+/// Sizes of a map the arrow told agree with the navigation's this closely, or the name is another
+/// map (300 against 320 cells is 6 %).
+const SIDE_AGREE: f32 = 0.04;
+/// Sizes kept per fight.
+const SIDES: usize = 40;
+
+/// The size the minimap draws the map `map` at, from what the arrow told during the fight
+/// (`sides`): the navigation's exact size where the middle one agrees with it, else the middle
+/// one (the name was read wrongly), else the navigation's.
+pub fn decide_side(map: &str, sides: &[f32]) -> Option<f32> {
+    let named = crate::mapnames::map_code(map).and_then(named_side);
+    let measured = (!sides.is_empty()).then(|| {
+        let mut v = sides.to_vec();
+        v.sort_by(f32::total_cmp);
+        v[v.len() / 2]
+    });
+    match (named, measured) {
+        (Some(n), Some(m)) if (m - n).abs() <= SIDE_AGREE * n => Some(n),
+        (_, Some(m)) => Some(m),
+        (n, None) => n,
     }
-    code.to_string()
 }
 
 /// Cells between two places (the larger of the two axes: the game walks diagonally as fast).
@@ -257,7 +324,8 @@ impl Marks {
                 (Some(away), Some((x, y))) => {
                     trail.left = Some(now);
                     if !f.looted {
-                        let m = Mark { boss: f.boss.to_string(), map: f.map, x, y, char: t.char.to_string(), away, at: unix };
+                        let side = decide_side(&f.map, &f.sides);
+                        let m = Mark { boss: f.boss.to_string(), map: f.map, x, y, char: t.char.to_string(), away, at: unix, side };
                         self.marks.retain(|o| !(o.boss == m.boss && crate::mapnames::same_map(&o.map, &m.map)));
                         self.marks.push(m.clone());
                         if self.marks.len() > KEEP {
@@ -284,7 +352,8 @@ impl Marks {
                     if let Some(i) = self.marks.iter().position(|m| m.boss == boss && crate::mapnames::same_map(&m.map, &map)) {
                         out.push(Change::Met(self.marks.remove(i)));
                     }
-                    trail.fight = Some(Fight { boss, map, spot, last: now, looted: false });
+                    let sides = same.map(|f| f.sides.clone()).unwrap_or_default();
+                    trail.fight = Some(Fight { boss, map, spot, last: now, looted: false, sides });
                 }
             }
             (Some(_), true) => {}
@@ -292,6 +361,12 @@ impl Marks {
                 if let Some(f) = trail.fight.as_mut().filter(|_| t.picked_up) {
                     f.looted = true;
                 }
+            }
+        }
+        // What the arrow told of the map's size, while the fight goes on.
+        if let (Some(side), Some(f)) = (t.side, trail.fight.as_mut()) {
+            if f.sides.len() < SIDES {
+                f.sides.push(side);
             }
         }
         if !out.is_empty() {
@@ -316,10 +391,10 @@ pub fn card_line(m: &Mark, now: i64) -> String {
     trf!("Miniboss {} hier zuletzt bei {}, {} · vor {}", m.boss, m.x, m.y, m.ago(now))
 }
 
-/// What a click on a mark's line does, and where the mark comes from.
-pub fn tip(m: &Mark) -> String {
+/// What a click on a mark's command does (`cmd`, the one shown), and where the mark comes from.
+pub fn tip(m: &Mark, cmd: Option<&str>) -> String {
     let how = trf!("{} war bei ihm, dann {} ({}).", m.char, m.away.word(), crate::mvp::clock(m.at));
-    match m.navi() {
+    match cmd {
         Some(cmd) => format!("{how}\n{}", trf!("Klick kopiert {}. Im Spiel in die Chatzeile einfügen (Strg+V) und Enter drücken: die Navigation des Spiels zeigt dir den Weg dorthin. Die Markierung bleibt, bis einer deiner Chars den Miniboss wieder trifft.", cmd)),
         None => format!("{how}\n{}", tr!("Für diese Map gibt es keinen sicheren /navi-Befehl: die Navigation des Spiels kennt sie nicht, oder ihr Name steht im Spiel für mehrere Maps. Die Markierung bleibt, bis einer deiner Chars den Miniboss wieder trifft.")),
     }
@@ -334,7 +409,7 @@ mod tests {
     }
 
     fn tick<'a>(map: &'a str, pos: Option<(u16, u16)>, hits: &'a [Hit]) -> Tick<'a> {
-        Tick { char: "Foo", map: Some(map), pos, dead: false, picked_up: false, hits }
+        Tick { char: "Foo", map: Some(map), pos, side: None, dead: false, picked_up: false, hits }
     }
 
     const MAP: &str = "Prontera Field (prt_fild08)";
@@ -351,7 +426,7 @@ mod tests {
         // Walking is no getaway.
         assert!(b.tick(&tick(MAP, Some((125, 82)), &[]), 1.5, 1002).is_empty());
         let c = b.tick(&tick(MAP, Some((30, 200)), &[]), 3.0, 1003);
-        let m = Mark { boss: "Mastering".into(), map: MAP.into(), x: 121, y: 80, char: "Foo".into(), away: Away::Teleport, at: 1003 };
+        let m = Mark { boss: "Mastering".into(), map: MAP.into(), x: 121, y: 80, char: "Foo".into(), away: Away::Teleport, at: 1003, side: Some(400.0) };
         assert_eq!(c, vec![Change::Marked(m.clone())]);
         assert_eq!(b.on_map(MAP).collect::<Vec<_>>(), vec![&m]);
         // Its lines read a moment later are from before the jump: the mark stays.
@@ -412,19 +487,50 @@ mod tests {
 
     #[test]
     fn the_command_and_the_lines() {
-        let m = Mark { boss: "Mastering".into(), map: MAP.into(), x: 121, y: 80, char: "Foo".into(), away: Away::Teleport, at: 1000 };
-        assert_eq!(m.navi().as_deref(), Some("/navi prt_fild08 121/80"));
+        let m = Mark { boss: "Mastering".into(), map: MAP.into(), x: 121, y: 80, char: "Foo".into(), away: Away::Teleport, at: 1000, side: None };
+        assert_eq!(m.navi(None).as_deref(), Some("/navi prt_fild08 121/80"));
+        // A channel: its own code (the user, 29.11.2026: "das nav klappt nicht" with the map's).
+        assert_eq!(m.navi(Some('b')).as_deref(), Some("/navi prt_f08_b 121/80"));
+        assert_eq!(m.navi(Some('q')), None);
+        assert_eq!(m.channels().into_iter().collect::<String>(), "abcdyz");
         assert_eq!(m.log_line(), "Miniboss Mastering markiert: Prontera Field (prt_fild08) bei 121, 80 (weggeflogen)");
         // A map the game's navigation does not know: no command.
-        assert_eq!(Mark { map: "Nowhere Land".into(), ..m.clone() }.navi(), None);
-        // A name of two maps (the classic c_tower1 and Zero's tow_d01_*): no command, it could
-        // send the player to the wrong one. Channel copies of one map are that map.
-        assert_eq!(Mark { map: "Clock Tower 1F".into(), x: 294, y: 243, ..m.clone() }.navi(), None);
-        assert_eq!(Mark { map: "Clock Tower B1F".into(), x: 100, y: 100, ..m.clone() }.navi().as_deref(), Some("/navi alde_dun01 100/100"));
-        assert_eq!(
-            [original("alde_d01_a"), original("moc_f13_b"), original("tow_d01_z"), original("c_tower1"), original("prt_fild08")],
-            ["alde_dun01", "moc_fild13", "tow_dun01", "c_tower1", "prt_fild08"]
-        );
+        assert_eq!(Mark { map: "Nowhere Land".into(), ..m.clone() }.navi(None), None);
+        // Clock Tower 1F is c_tower1 with Zero's tow_d01_a to _z as its channels.
+        let ct = Mark { map: "Clock Tower 1F".into(), x: 294, y: 243, ..m.clone() };
+        assert_eq!(ct.navi(Some('a')).as_deref(), Some("/navi tow_d01_a 294/243"));
+        // ... but an arrow that told 320 cells: that was Clock Tower B1F, read as 1F. No command.
+        assert_eq!(Mark { side: Some(320.0), ..ct.clone() }.navi(None), None);
+        assert_eq!(Mark { side: Some(401.0), ..ct.clone() }.navi(None).as_deref(), Some("/navi c_tower1 294/243"));
+        let b4 = Mark { map: "Clock Tower B4F".into(), x: 243, y: 192, side: Some(300.0), ..m.clone() };
+        assert_eq!(b4.navi(Some('b')).as_deref(), Some("/navi alde_d04_b 243/192"));
         assert_eq!(card_line(&m, 1000 + 720), "Miniboss Mastering hier zuletzt bei 121, 80 · vor 12 min");
+        // The ring on the minimap: where the cell is drawn.
+        let (x, y) = Mark { x: 174, y: 134, ..b4.clone() }.on_minimap().unwrap();
+        assert!((x - 74.5).abs() < 1.0 && (y - 70.6).abs() < 1.0, "{x} {y}");
+        // Without a measured size the navigation's: prt_fild08 has 400 x 400 cells.
+        let (x, y) = m.on_minimap().unwrap();
+        assert!((x - 38.9).abs() < 0.2 && (y - 102.2).abs() < 0.2, "{x} {y}");
+        assert_eq!(Mark { map: "Nowhere Land".into(), ..m.clone() }.on_minimap(), None);
+    }
+
+    /// The size the ring is drawn by: the navigation's where the arrow agrees, the arrow's where
+    /// the name is another map, the navigation's without an arrow.
+    #[test]
+    fn the_size_comes_from_the_arrow_and_the_name() {
+        assert_eq!(decide_side("Clock Tower B4F", &[301.5, 298.0, 299.0]), Some(300.0));
+        assert_eq!(decide_side("Clock Tower 1F", &[319.0, 321.0, 320.5]), Some(320.5));
+        assert_eq!(decide_side("Clock Tower B4F", &[]), Some(300.0));
+        assert_eq!(decide_side("Nowhere Land", &[250.0]), Some(250.0));
+        assert_eq!(decide_side("Nowhere Land", &[]), None);
+        // A fight tells the size tick by tick; the mark takes it.
+        let mut b = Marks::default();
+        let fight = [hit("Extra Joker", true)];
+        for (i, side) in [Some(301.0), None, Some(299.5)].into_iter().enumerate() {
+            let t = Tick { side, ..tick("Clock Tower B4F", Some((240, 190)), &fight) };
+            b.tick(&t, i as f64 * 0.75, 1000);
+        }
+        let c = b.tick(&tick("Clock Tower B4F", Some((40, 40)), &[]), 3.0, 1003);
+        assert!(matches!(&c[..], [Change::Marked(m)] if m.side == Some(300.0)), "{c:?}");
     }
 }

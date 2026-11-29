@@ -1035,27 +1035,80 @@ fn session_tip(c: &CharView) -> String {
     t
 }
 
-/// A mini boss left alive on the character's map (see `grindwatch::bossmarks`), a line of its
-/// card: a click copies the game's /navi command to the place ("/navi kopiert" a moment after).
-fn boss_mark_line(ui: &mut egui::Ui, m: &grindwatch::bossmarks::Mark, now: i64) {
-    let cmd = m.navi();
-    let key = egui::Id::new(("bossmark", &m.boss, &m.map));
-    let copied = ui.ctx().data(|d| d.get_temp::<Instant>(key)).is_some_and(|t| t.elapsed() < Duration::from_secs(3));
+/// A mini boss left alive on the character's map (see `grindwatch::bossmarks`), lines of its card
+/// under "Map gesamt" (the user's "Minianzeige"): which one, where, how long ago, and the game's
+/// /navi command to copy with the channel to pick (`navi_picker`, the user, 29.11.2026: "in der
+/// minianzeige das cmd einfach kopieren können um das nav zu aktiveren").
+fn boss_mark_line(ui: &mut egui::Ui, m: &grindwatch::bossmarks::Mark, who: &str, now: i64) {
     let line = grindwatch::bossmarks::card_line(m, now);
-    let text = if copied { format!("{line} · {}", tr!("/navi kopiert")) } else { line };
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(Vec2::new(8.0, 12.0), Sense::hover());
         ui.painter().circle_filled(r.center(), 3.0, WARN);
-        let sense = if cmd.is_some() { Sense::click() } else { Sense::hover() };
-        let resp = ui.add(egui::Label::new(RichText::new(text).font(reg(10.5)).color(WARN)).truncate().sense(sense)).on_hover_text(grindwatch::bossmarks::tip(m));
-        if let Some(cmd) = cmd {
-            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                ui.ctx().copy_text(cmd);
-                ui.ctx().data_mut(|d| d.insert_temp(key, Instant::now()));
-                ui.ctx().request_repaint_after(Duration::from_secs(3));
+        ui.add(egui::Label::new(RichText::new(line).font(reg(10.5)).color(WARN)).truncate()).on_hover_text(grindwatch::bossmarks::tip(m, None));
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(10.0);
+        navi_picker(ui, m, who, 10.5);
+    });
+}
+
+/// The channel a character was last given a /navi command for (`navi_picker`): `Some(None)` the
+/// original map. Kept while the tracker runs.
+fn picked_channel(ctx: &egui::Context, who: &str) -> Option<Option<char>> {
+    ctx.data(|d| d.get_temp::<Option<char>>(egui::Id::new(("navi-channel", who))))
+}
+
+/// A mark's /navi command to copy (see `grindwatch::bossmarks::Mark::navi`): the command as a
+/// button like the market's ("/navi alde_d04_b 243/192  kopieren"), then the letters of the map's
+/// channels and "ohne" (the original map). Nothing on the screen tells the channel a character is
+/// on, the player knows it: a letter copies the command for that channel at once and stays the
+/// one shown for this character (`who`). Until one is picked, the original map's.
+pub(super) fn navi_picker(ui: &mut egui::Ui, m: &grindwatch::bossmarks::Mark, who: &str, size: f32) {
+    let ctx = ui.ctx().clone();
+    let chans = m.channels();
+    let channel = picked_channel(&ctx, who).flatten().filter(|c| chans.contains(c));
+    let copied_key = egui::Id::new(("navi-copied", who, &m.map, &m.boss));
+    let copied = ctx.data(|d| d.get_temp::<(String, Instant)>(copied_key)).filter(|(_, t)| t.elapsed() < Duration::from_secs(3)).map(|(c, _)| c);
+    let copy = |cmd: String, pick: Option<Option<char>>| {
+        ctx.copy_text(cmd.clone());
+        ctx.data_mut(|d| {
+            d.insert_temp(copied_key, (cmd, Instant::now()));
+            if let Some(p) = pick {
+                d.insert_temp(egui::Id::new(("navi-channel", who)), p);
+            }
+        });
+        ctx.request_repaint_after(Duration::from_secs(3));
+    };
+    let Some(cmd) = m.navi(channel) else {
+        // No command: the navigation does not know the map, or its name does not fit the map the
+        // minimap showed. The cell, to find it by the coordinates under the minimap.
+        ui.label(RichText::new(trf!("bei {}, {}", m.x, m.y)).font(reg(size)).color(MUTED)).on_hover_text(grindwatch::bossmarks::tip(m, None));
+        return;
+    };
+    let tip = grindwatch::bossmarks::tip(m, Some(&cmd));
+    if market_ui::navi_button(ui, &cmd, copied.as_deref() == Some(cmd.as_str()), size, &tip) {
+        copy(cmd.clone(), None);
+    }
+    if chans.is_empty() {
+        return;
+    }
+    ui.label(RichText::new(tr!("Kanal")).font(reg(size)).color(MUTED)).on_hover_text(channel_tip());
+    ui.spacing_mut().item_spacing.x = 2.0;
+    for c in chans.iter().copied().map(Some).chain(std::iter::once(None)) {
+        let label = c.map_or_else(|| tr!("ohne").to_string(), |c| c.to_string());
+        let on = channel == c;
+        let text = RichText::new(label).font(semi(size)).color(if on { TEXT } else { MUTED });
+        if ui.add(egui::Button::new(text).small().selected(on)).on_hover_text(channel_tip()).clicked() {
+            if let Some(cmd) = m.navi(c) {
+                copy(cmd, Some(c));
             }
         }
-    });
+    }
+}
+
+/// What the channel letters beside a /navi command do.
+fn channel_tip() -> &'static str {
+    tr!("Die Map läuft auf Kanälen (a, b, c, d, y, z) und als Original-Map. Die Navigation braucht den Kanal, auf dem dein Char steht, und den sieht der Tracker nicht. Klick auf den Buchstaben kopiert den Befehl für diesen Kanal, „ohne“ den für die Original-Map. Der Tracker merkt sich die Wahl je Char.")
 }
 
 /// The "Map gesamt" line of a character's row in the overview: what it got on the map it farms,
@@ -4541,7 +4594,7 @@ impl App {
                     let marks: Vec<grindwatch::bossmarks::Mark> = grindwatch::bossmarks::book().on_map(map).take(2).cloned().collect();
                     let now = chrono::Local::now().timestamp();
                     for m in &marks {
-                        boss_mark_line(ui, m, now);
+                        boss_mark_line(ui, m, &c.name, now);
                     }
                 }
             });

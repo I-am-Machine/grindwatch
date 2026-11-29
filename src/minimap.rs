@@ -166,10 +166,113 @@ pub fn position(frame: &Rgba, at: (u32, u32)) -> Option<(u16, u16)> {
     })
 }
 
-/// The part of a picture [`position`] reads, from the minimap's top left corner: grabbed alone
-/// at the minimap's place, `position(&part, (0, 0))` reads the coordinates (every tick while a
-/// character fights a mini boss, see `bossmarks`).
-pub const POSITION_AREA: (u32, u32) = (XY_END, XY_TOP + crate::uifont::CELL);
+/// The part of a picture read every tick while a character fights a mini boss (see
+/// `bossmarks`), from the minimap's top left corner: the minimap square and the coordinates under
+/// it. Grabbed alone at the minimap's place, `position(&part, (0, 0))` reads the coordinates and
+/// `map_side(&part, (0, 0), ..)` the map's size.
+pub const READ_AREA: (u32, u32) = (SIDE, XY_TOP + crate::uifont::CELL);
+
+/// What counts as the white of the character's arrow on the minimap: every channel from this up.
+/// The arrow of today's client is drawn white (23 to 35 pixels); the first try takes only the
+/// whitest, which keeps a party member's square apart that touches it, the second also the
+/// arrow's edges.
+const ARROW_WHITE: [u8; 2] = [230, 200];
+/// An arrow is a patch of white pixels this many at least and at most, inside this many pixels
+/// each way.
+const ARROW_PIXELS: (usize, usize) = (12, 80);
+const ARROW_BOX: u32 = 16;
+/// The two sizes the arrow tells (see `map_side`) agree this closely on the arrow (0.1 to 1.4 %
+/// in the frames of 29.11.2026), and hardly on anything else.
+const SIDE_AGREE: f32 = 0.025;
+/// Nearer than this to the minimap's left or bottom edge the arrow tells the size too roughly.
+const SIDE_EDGE: f32 = 8.0;
+
+/// The size of the map in cells (its side: the maps of the mini bosses are square), from where
+/// the character's arrow stands on the minimap at `at` while it stands on the cell `cell`.
+///
+/// The minimap shows the whole map on its 128 pixels, cell (0, 0) at the bottom left: the cell
+/// (x, y) of a map of n x n cells is drawn at x * 128 / n from the left and y * 128 / n up from
+/// the bottom (measured 29.11.2026 on five characters in Clock Tower B4F, 300 x 300, and one in
+/// Clock Tower B1F, 320 x 320: within a pixel). So the arrow's place says n twice, once by x and
+/// once by y; a patch of white whose two answers agree is the arrow. `None` when no patch or
+/// more than one agrees (the arrow under a party member's square, near the edge, a zoomed
+/// minimap, which shows a part of the map), or the arrow is drawn otherwise (the older client's
+/// arrow with an orange glow has only a few white pixels at its tip).
+pub fn map_side(frame: &Rgba, at: (u32, u32), cell: (u16, u16)) -> Option<f32> {
+    if at.0 + SIDE > frame.w || at.1 + SIDE > frame.h {
+        return None;
+    }
+    ARROW_WHITE.into_iter().find_map(|white| {
+        let fits = arrow_sides(frame, at, cell, white);
+        match fits.as_slice() {
+            [n] => Some(*n),
+            _ => None,
+        }
+    })
+}
+
+/// The sizes the white patches on the minimap at `at` tell where both answers agree (see
+/// `map_side`), `white` the least of every channel.
+fn arrow_sides(frame: &Rgba, at: (u32, u32), cell: (u16, u16), white: u8) -> Vec<f32> {
+    let n = SIDE as usize;
+    let on: Vec<bool> = (0..SIDE * SIDE)
+        .map(|i| {
+            let p = frame.px(at.0 + i % SIDE, at.1 + i / SIDE);
+            p[0].min(p[1]).min(p[2]) >= white
+        })
+        .collect();
+    let mut seen = vec![false; n * n];
+    let mut fits = Vec::new();
+    let mut stack = Vec::new();
+    for start in 0..n * n {
+        if !on[start] || seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        stack.push(start);
+        let (mut count, mut sx, mut sy) = (0usize, 0usize, 0usize);
+        let (mut x0, mut x1, mut y0, mut y1) = (n, 0, n, 0);
+        while let Some(i) = stack.pop() {
+            let (x, y) = (i % n, i / n);
+            count += 1;
+            (sx, sy) = (sx + x, sy + y);
+            (x0, x1, y0, y1) = (x0.min(x), x1.max(x), y0.min(y), y1.max(y));
+            for dy in -1i32..=1 {
+                for dx in -1i32..=1 {
+                    let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                    if (0..n as i32).contains(&nx) && (0..n as i32).contains(&ny) {
+                        let j = ny as usize * n + nx as usize;
+                        if on[j] && !seen[j] {
+                            seen[j] = true;
+                            stack.push(j);
+                        }
+                    }
+                }
+            }
+        }
+        if count < ARROW_PIXELS.0 || count > ARROW_PIXELS.1 || (x1 - x0 + 1) as u32 > ARROW_BOX || (y1 - y0 + 1) as u32 > ARROW_BOX {
+            continue;
+        }
+        // The middle of the patch, pixel centres.
+        let (cx, cy) = (sx as f32 / count as f32 + 0.5, sy as f32 / count as f32 + 0.5);
+        if cx < SIDE_EDGE || SIDE as f32 - cy < SIDE_EDGE {
+            continue;
+        }
+        let by_x = SIDE as f32 * f32::from(cell.0) / cx;
+        let by_y = SIDE as f32 * f32::from(cell.1) / (SIDE as f32 - cy);
+        if (by_x - by_y).abs() <= SIDE_AGREE * by_x.max(by_y) && (80.0..=800.0).contains(&by_x) {
+            fits.push((by_x + by_y) / 2.0);
+        }
+    }
+    fits
+}
+
+/// Where the cell `cell` of a map of `side` x `side` cells is drawn on the minimap (pixels from
+/// its top left corner), see `map_side`.
+pub fn cell_on_minimap(cell: (u16, u16), side: f32) -> (f32, f32) {
+    let k = SIDE as f32 / side;
+    ((f32::from(cell.0) + 0.5) * k, SIDE as f32 - (f32::from(cell.1) + 0.5) * k)
+}
 
 /// Where the client draws the minimap: its left edge this far left of the picture's right edge,
 /// its top this far down (in every frame of the author's clients, both looks).
@@ -502,10 +605,51 @@ mod tests {
         for (name, xy) in [("hud_win5.png", (71, 70)), ("minimap_zero_sograt.png", (125, 277)), ("shop_frame_affixes.png", (155, 151)), ("minimap_classic_northern.png", (115, 146))] {
             let f = fixture(name);
             let at = find(&f).unwrap_or_else(|| panic!("{name}"));
-            let part = f.crop(at.0 as i32, at.1 as i32, POSITION_AREA.0, POSITION_AREA.1);
-            assert_eq!((part.w, part.h), POSITION_AREA);
+            let part = f.crop(at.0 as i32, at.1 as i32, READ_AREA.0, READ_AREA.1);
+            assert_eq!((part.w, part.h), READ_AREA);
             assert_eq!(position(&part, (0, 0)), Some(xy), "{name}");
         }
+    }
+
+    /// The map's size from the character's arrow (29.11.2026, the clients of the user): five
+    /// characters in Clock Tower B4F (300 x 300 cells), one in Clock Tower B1F (320 x 320) in the
+    /// classic look. A read is within 3 % of the truth or none: the arrow half under a party
+    /// member's square (`_halb`) tells nothing.
+    #[test]
+    fn the_arrow_tells_the_maps_size() {
+        crate::skip_without_fixtures!();
+        let cases = [
+            ("minimap_pfeil_b1f_klassisch.png", (260, 209), 320.0),
+            ("minimap_pfeil_b4f_a.png", (174, 134), 300.0),
+            ("minimap_pfeil_b4f_b.png", (222, 125), 300.0),
+            ("minimap_pfeil_b4f_c.png", (136, 143), 300.0),
+            ("minimap_pfeil_b4f_party.png", (121, 152), 300.0),
+            ("minimap_pfeil_b4f_halb.png", (121, 151), 300.0),
+        ];
+        let mut read = 0;
+        for (name, cell, truth) in cases {
+            let f = fixture(name);
+            let at = find(&f).unwrap_or_else(|| panic!("{name}"));
+            assert_eq!(position(&f, at), Some(cell), "{name}");
+            if let Some(side) = map_side(&f, at, cell) {
+                assert!((side - truth).abs() <= 0.03 * truth, "{name}: {side} for {truth}");
+                read += 1;
+                // The part grabbed in a fight reads alike.
+                let part = f.crop(at.0 as i32, at.1 as i32, READ_AREA.0, READ_AREA.1);
+                assert_eq!(map_side(&part, (0, 0), cell), Some(side), "{name}");
+            }
+        }
+        assert!(read >= 4, "{read} of 6 read");
+        // The whitest pixels alone: exact on a clean arrow.
+        let f = fixture("minimap_pfeil_b4f_a.png");
+        let side = map_side(&f, find(&f).unwrap(), (174, 134)).unwrap();
+        assert!((side - 300.0).abs() < 4.0, "{side}");
+        // Another cell than the one the arrow stands on: no patch agrees.
+        assert_eq!(map_side(&f, find(&f).unwrap(), (60, 250)), None);
+        // Where a cell is drawn: the arrow's place back from its cell and the size.
+        let (x, y) = cell_on_minimap((174, 134), 300.0);
+        assert!((x - 74.5).abs() < 1.0 && (y - 70.6).abs() < 1.5, "{x} {y}");
+        assert_eq!(cell_on_minimap((0, 0), 128.0), (0.5, 127.5));
     }
 
     /// The classic look on Prontera Market Street (Mafioso, 17.10.2026): the magnifier lost on

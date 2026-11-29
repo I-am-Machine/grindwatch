@@ -703,6 +703,10 @@ pub struct CharView {
     /// included (see `grindwatch::equip::window_rect`). Only while the character's name is known and
     /// shown (the calculator opens by name); the scans keep it current.
     pub equip_win: Option<(i32, i32, i32, i32)>,
+    /// Where the minimap is (its top left corner) in a picture of this size (client pixels, the
+    /// game's UI scaling undone), as the full scans last found it: the ring of a mini boss's mark
+    /// goes over it (see `grindwatch::bossmarks`).
+    pub minimap_at: Option<((u32, u32), (u32, u32))>,
 }
 
 pub struct Shared {
@@ -5387,16 +5391,18 @@ impl Engine {
         self.wins.iter().find(|w| w.id == id).cloned()
     }
 
-    /// The character's coordinates under the minimap, from the small part of the window's picture
-    /// where the full scans last found the minimap (`Client::minimap_at`, for a picture of `size`).
-    fn read_coordinates(&mut self, id: isize, size: (u32, u32)) -> Option<(u16, u16)> {
-        let (at_size, at) = self.clients.get(&id)?.minimap_at?;
+    /// The character's coordinates under the minimap and the map's size its arrow tells (see
+    /// `minimap::map_side`), from the small part of the window's picture where the full scans last
+    /// found the minimap (`Client::minimap_at`, for a picture of `size`).
+    fn read_minimap(&mut self, id: isize, size: (u32, u32)) -> (Option<(u16, u16)>, Option<f32>) {
+        let Some((at_size, at)) = self.clients.get(&id).and_then(|c| c.minimap_at) else { return (None, None) };
         if at_size != size {
-            return None;
+            return (None, None);
         }
-        let (w, h) = grindwatch::minimap::POSITION_AREA;
-        let part = self.grab(id, at.0 as i32, at.1 as i32, w, h)?;
-        grindwatch::minimap::position(&part, (0, 0))
+        let (w, h) = grindwatch::minimap::READ_AREA;
+        let Some(part) = self.grab(id, at.0 as i32, at.1 as i32, w, h) else { return (None, None) };
+        let pos = grindwatch::minimap::position(&part, (0, 0));
+        (pos, pos.and_then(|p| grindwatch::minimap::map_side(&part, (0, 0), p)))
     }
 
     /// The autohunt toggles of window `id` when the corner left of the minimap shows none: where
@@ -8132,12 +8138,12 @@ impl Engine {
         // until a character meets it again.
         if let Some(name) = self.clients.get(&id).and_then(|c| c.name.clone()) {
             if grindwatch::bossmarks::book().wants_position(&name, now, &hits) {
-                let pos = self.read_coordinates(id, (w.w, w.h));
+                let (pos, side) = self.read_minimap(id, (w.w, w.h));
                 let unix = self.wall(now).timestamp();
                 if let Some(c) = self.clients.get_mut(&id) {
                     let map = c.map.clone().filter(|_| c.doubt.is_none() && c.switch.is_none());
                     let dead = c.hp.is_some_and(|v| v.cur == 0);
-                    let tick = grindwatch::bossmarks::Tick { char: &name, map: map.as_deref(), pos, dead, picked_up: !chat.items.is_empty(), hits: &hits };
+                    let tick = grindwatch::bossmarks::Tick { char: &name, map: map.as_deref(), pos, side, dead, picked_up: !chat.items.is_empty(), hits: &hits };
                     let changes = grindwatch::bossmarks::book().tick(&tick, now, unix);
                     for change in changes {
                         c.map_event(match change {
@@ -9156,6 +9162,7 @@ impl Engine {
             card: watch.and_then(|w| w.recent_card(now)).map(|n| trf!("Karte gefunden: {}", n)),
             cards: watch.map_or(Vec::new(), |w| w.cards().map(|(t, n)| (self.clock(*t), n.clone())).collect()),
             equip_win: c.equip_win.filter(|_| c.calc_ready()),
+            minimap_at: c.minimap_at.filter(|_| c.lobby.is_none() && !c.loading),
         }
     }
 

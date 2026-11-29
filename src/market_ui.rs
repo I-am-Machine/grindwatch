@@ -596,8 +596,9 @@ fn offer_navi(o: &Offer) -> Option<String> {
 }
 
 /// The /navi command `cmd` as a small button with "kopieren" after it, "kopiert" a while after a
-/// click (`copied`, see `MarketUi::navi_copied`). A click copies the command; true when clicked.
-fn navi_button(ui: &mut egui::Ui, cmd: &str, copied: bool, size: f32) -> bool {
+/// click (`copied`, see `MarketUi::navi_copied`), `tip` on hover. A click copies the command; true
+/// when clicked. Also the mini bosses' marks use it (`super::navi_picker`).
+pub(super) fn navi_button(ui: &mut egui::Ui, cmd: &str, copied: bool, size: f32, tip: &str) -> bool {
     let mut job = egui::text::LayoutJob::default();
     job.append(cmd, 0.0, egui::TextFormat { font_id: semi(size), color: TEXT, ..Default::default() });
     let (note, color) = if copied { (tr!("kopiert"), GOOD) } else { (tr!("kopieren"), MUTED) };
@@ -612,7 +613,7 @@ fn navi_button(ui: &mut egui::Ui, cmd: &str, copied: bool, size: f32) -> bool {
         // "kopiert" goes again by itself.
         ui.ctx().request_repaint_after(NAVI_COPIED_FOR);
     }
-    let clicked = resp.on_hover_text(navi_tip()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+    let clicked = resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
     if clicked {
         ui.ctx().copy_text(cmd.to_string());
     }
@@ -2300,7 +2301,7 @@ impl MarketUi {
                     }
                     // The way there, for the game's chat.
                     if let Some((cmd, on)) = &navi[i] {
-                        if navi_button(ui, cmd, *on, 10.5) {
+                        if navi_button(ui, cmd, *on, 10.5, navi_tip()) {
                             copied = Some(cmd.clone());
                         }
                     }
@@ -2419,7 +2420,7 @@ impl MarketUi {
                         // The way there, for the game's chat.
                         if let Some(cmd) = offer_navi(o) {
                             ui.add_space(2.0);
-                            if navi_button(ui, &cmd, self.navi_just_copied(&cmd), 11.5) {
+                            if navi_button(ui, &cmd, self.navi_just_copied(&cmd), 11.5, navi_tip()) {
                                 self.navi_copied = Some((cmd, Instant::now()));
                             }
                         }

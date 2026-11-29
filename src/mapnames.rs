@@ -440,6 +440,85 @@ pub fn navi_command(name: &str, x: u16, y: u16) -> Option<String> {
     (x < w && y < h).then(|| format!("/navi {code} {x}/{y}"))
 }
 
+/// The channels of the maps (`tools/channels.py`, from the client's resnametable.txt): Ragnarok
+/// Zero Global runs most fields and dungeons as six channels a, b, c, d, y and z besides the
+/// original map, each a map of its own code ("alde_d04_b" for "alde_dun04"). They look and are
+/// named alike; nothing on the screen tells which one a character is on.
+const CHANNEL_TABLE: &str = include_str!("../assets/roz_channels.tsv");
+
+struct Channels {
+    /// The map of every channel ("alde_d04_b" → "alde_dun04").
+    base: HashMap<&'static str, &'static str>,
+    /// A map's channels by their letter, in the order of the letters.
+    of: HashMap<&'static str, Vec<(char, &'static str)>>,
+}
+
+fn channels() -> &'static Channels {
+    static C: OnceLock<Channels> = OnceLock::new();
+    C.get_or_init(|| {
+        let mut c = Channels { base: HashMap::new(), of: HashMap::new() };
+        for line in CHANNEL_TABLE.lines().filter(|l| !l.starts_with('#')) {
+            let mut f = line.split('\t');
+            let (Some(base), Some(list)) = (f.next().map(str::trim), f.next()) else { continue };
+            let mut of: Vec<(char, &'static str)> = list.split_whitespace().filter_map(|code| Some((code.chars().last()?, code))).collect();
+            of.sort();
+            for (_, code) in &of {
+                c.base.insert(*code, base);
+            }
+            c.of.insert(base, of);
+        }
+        c
+    })
+}
+
+/// The map a channel belongs to ("alde_d04_b" → "alde_dun04"); any other code as it is.
+pub fn base_code(code: &str) -> &str {
+    channels().base.get(code).copied().unwrap_or(code)
+}
+
+/// The channels of the map `code` (or of the map of a channel) by their letter: `[('a',
+/// "alde_d04_a"), ..]`, none for a map without channels.
+pub fn channels_of(code: &str) -> &'static [(char, &'static str)] {
+    channels().of.get(base_code(code)).map_or(&[], Vec::as_slice)
+}
+
+/// The one map a shown name stands for, by its code, channels counted as their map ("Clock Tower
+/// B4F" → "alde_dun04"; "Prontera Field (prt_fild08)" → "prt_fild08"). `None` for a name of
+/// several maps ("Prontera Field") or none.
+pub fn map_code(name: &str) -> Option<&'static str> {
+    let full = full_name(name)?;
+    let (shown, field) = split_field(&full);
+    let mut maps: Vec<&'static str> = match field {
+        Some(code) => codes().filter(|(c, _)| *c == code).map(|(c, _)| base_code(c)).collect(),
+        None => {
+            let k = key(shown);
+            codes().filter(|(_, n)| key(n) == k).map(|(c, _)| base_code(c)).collect()
+        }
+    };
+    maps.sort_unstable();
+    maps.dedup();
+    match maps.as_slice() {
+        [one] => Some(*one),
+        _ => None,
+    }
+}
+
+/// The size in cells of the map `code` (a channel: of its map), where the game's navigation
+/// knows it.
+pub fn navi_size(code: &str) -> Option<(u16, u16)> {
+    navi().size.get(base_code(code)).copied()
+}
+
+/// The game's command that guides a character to the cell (`x`, `y`) of the map or channel
+/// `code`: "/navi alde_d04_b 243/192". The navigation knows every channel as a map of its own
+/// (the client's navi_map.lub); a character on a channel is not guided to a place on the original
+/// map (the user, 29.11.2026: "das nav klappt nicht"). `None` where the navigation does not know
+/// the map or the cell lies outside it.
+pub fn navi_command_code(code: &str, x: u16, y: u16) -> Option<String> {
+    let (w, h) = navi_size(code)?;
+    (x < w && y < h).then(|| format!("/navi {code} {x}/{y}"))
+}
+
 /// Whether two reads of a map's name are the same map: equal but for case and signs, a few
 /// letters cut off or misread, the digits of floors and levels the same and one field of a
 /// shared name ("Prontera Field (prt_fild08)") that field only.
@@ -694,6 +773,26 @@ mod tests {
     }
 
     /// /navi takes the map's code, the one of its name the client's navigation knows.
+    /// The channels of the client's resnametable: six per map, its letter last; Zero's own copies
+    /// of the classic Clock Tower 1F are its channels (tow_d01_a draws with c_tower1).
+    #[test]
+    fn channels_are_maps_of_their_own() {
+        assert_eq!(base_code("alde_d04_b"), "alde_dun04");
+        assert_eq!(base_code("tow_d01_z"), "c_tower1");
+        assert_eq!(base_code("prt_fild08"), "prt_fild08");
+        let letters: String = channels_of("alde_dun04").iter().map(|(c, _)| *c).collect();
+        assert_eq!(letters, "abcdyz");
+        assert_eq!(channels_of("alde_d04_c")[1], ('b', "alde_d04_b"));
+        assert!(channels_of("prt_mk_g1").is_empty());
+        assert_eq!(map_code("Clock Tower B4F"), Some("alde_dun04"));
+        assert_eq!(map_code("Clock Tower 1F"), Some("c_tower1"));
+        assert_eq!(map_code("Prontera Field (prt_fild08)"), Some("prt_fild08"));
+        assert_eq!(map_code("Prontera Field"), None);
+        assert_eq!(navi_size("alde_d04_b"), Some((300, 300)));
+        assert_eq!(navi_command_code("alde_d04_b", 243, 192).as_deref(), Some("/navi alde_d04_b 243/192"));
+        assert_eq!(navi_command_code("alde_d04_b", 300, 192), None);
+    }
+
     #[test]
     fn navi_commands() {
         // The market keeps its maps in lower case. The server's market is the copy prt_mk_g1:
