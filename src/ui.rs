@@ -1035,6 +1035,29 @@ fn session_tip(c: &CharView) -> String {
     t
 }
 
+/// A mini boss left alive on the character's map (see `grindwatch::bossmarks`), a line of its
+/// card: a click copies the game's /navi command to the place ("/navi kopiert" a moment after).
+fn boss_mark_line(ui: &mut egui::Ui, m: &grindwatch::bossmarks::Mark, now: i64) {
+    let cmd = m.navi();
+    let key = egui::Id::new(("bossmark", &m.boss, &m.map));
+    let copied = ui.ctx().data(|d| d.get_temp::<Instant>(key)).is_some_and(|t| t.elapsed() < Duration::from_secs(3));
+    let line = grindwatch::bossmarks::card_line(m, now);
+    let text = if copied { format!("{line} · {}", tr!("/navi kopiert")) } else { line };
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(Vec2::new(8.0, 12.0), Sense::hover());
+        ui.painter().circle_filled(r.center(), 3.0, WARN);
+        let sense = if cmd.is_some() { Sense::click() } else { Sense::hover() };
+        let resp = ui.add(egui::Label::new(RichText::new(text).font(reg(10.5)).color(WARN)).truncate().sense(sense)).on_hover_text(grindwatch::bossmarks::tip(m));
+        if let Some(cmd) = cmd {
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                ui.ctx().copy_text(cmd);
+                ui.ctx().data_mut(|d| d.insert_temp(key, Instant::now()));
+                ui.ctx().request_repaint_after(Duration::from_secs(3));
+            }
+        }
+    });
+}
+
 /// The "Map gesamt" line of a character's row in the overview: what it got on the map it farms,
 /// since it came there (a short visit elsewhere keeps it, a longer map change starts it over, see
 /// `grindwatch::mapstay`). What shows is the player's choice (`show`): its kills, the loot's
@@ -4511,6 +4534,15 @@ impl App {
                         ui.painter().circle_filled(r.center(), 3.0, BASE);
                         ui.add(egui::Label::new(RichText::new(card).font(reg(10.5)).color(BASE)).truncate());
                     });
+                }
+                // Mini bosses left alive on its map (see `grindwatch::bossmarks`): where and how
+                // long ago; a click copies the game's /navi command to the place.
+                if let Some(map) = &c.map {
+                    let marks: Vec<grindwatch::bossmarks::Mark> = grindwatch::bossmarks::book().on_map(map).take(2).cloned().collect();
+                    let now = chrono::Local::now().timestamp();
+                    for m in &marks {
+                        boss_mark_line(ui, m, now);
+                    }
                 }
             });
             });

@@ -440,6 +440,28 @@ pub fn navi_command(name: &str, x: u16, y: u16) -> Option<String> {
     (x < w && y < h).then(|| format!("/navi {code} {x}/{y}"))
 }
 
+/// Whether two reads of a map's name are the same map: equal but for case and signs, a few
+/// letters cut off or misread, the digits of floors and levels the same and one field of a
+/// shared name ("Prontera Field (prt_fild08)") that field only.
+pub fn same_map(a: &str, b: &str) -> bool {
+    let ((a, field_a), (b, field_b)) = (split_field(a), split_field(b));
+    if field_a != field_b {
+        return false;
+    }
+    let key = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let (a, b) = (key(a), key(b));
+    if a == b {
+        return true;
+    }
+    // Floors and levels differ in their digits only: those must match exactly.
+    let digits = |s: &str| s.chars().filter(char::is_ascii_digit).collect::<String>();
+    if digits(&a) != digits(&b) {
+        return false;
+    }
+    let (short, long) = if a.len() <= b.len() { (&a, &b) } else { (&b, &a) };
+    (short.len() >= 6 && long.starts_with(short.as_str()) && long.len() - short.len() <= 3) || strsim::normalized_levenshtein(&a, &b) >= 0.88
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

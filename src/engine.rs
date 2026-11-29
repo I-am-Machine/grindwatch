@@ -2970,23 +2970,7 @@ fn store_observations(out: &mut grindwatch::market_ocr::Outcome, map: &Option<St
 /// Whether two map names read by OCR are the same map ("Northern Cave Lu" and "Northern Cave
 /// Lut" are one map read slightly differently).
 fn same_map(a: &str, b: &str) -> bool {
-    // One field of a name shared by several ("Prontera Field (prt_fild08)") is that field only.
-    let ((a, field_a), (b, field_b)) = (grindwatch::mapnames::split_field(a), grindwatch::mapnames::split_field(b));
-    if field_a != field_b {
-        return false;
-    }
-    let key = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
-    let (a, b) = (key(a), key(b));
-    if a == b {
-        return true;
-    }
-    // Floors and levels differ in their digits only: those must match exactly.
-    let digits = |s: &str| s.chars().filter(char::is_ascii_digit).collect::<String>();
-    if digits(&a) != digits(&b) {
-        return false;
-    }
-    let (short, long) = if a.len() <= b.len() { (&a, &b) } else { (&b, &a) };
-    (short.len() >= 6 && long.starts_with(short.as_str()) && long.len() - short.len() <= 3) || strsim::normalized_levenshtein(&a, &b) >= 0.88
+    grindwatch::mapnames::same_map(a, b)
 }
 
 /// What the minimap told of the field on a visit to a name several fields share.
@@ -5403,6 +5387,18 @@ impl Engine {
         self.wins.iter().find(|w| w.id == id).cloned()
     }
 
+    /// The character's coordinates under the minimap, from the small part of the window's picture
+    /// where the full scans last found the minimap (`Client::minimap_at`, for a picture of `size`).
+    fn read_coordinates(&mut self, id: isize, size: (u32, u32)) -> Option<(u16, u16)> {
+        let (at_size, at) = self.clients.get(&id)?.minimap_at?;
+        if at_size != size {
+            return None;
+        }
+        let (w, h) = grindwatch::minimap::POSITION_AREA;
+        let part = self.grab(id, at.0 as i32, at.1 as i32, w, h)?;
+        grindwatch::minimap::position(&part, (0, 0))
+    }
+
     /// The autohunt toggles of window `id` when the corner left of the minimap shows none: where
     /// they were found before, else anywhere in `frame` (`hud::toggles_anywhere`, ~30 ms), never
     /// in a part that shows another window: of 871 saved pictures, the 24 with toggles found away
@@ -6299,6 +6295,11 @@ impl Engine {
                     w.alive_on_death_map();
                 }
             }
+        }
+        // Where the minimap is, for the reads of its coordinates between full scans (while the
+        // character fights a mini boss, see `bossmarks`).
+        if let Some(at) = minimap {
+            c.minimap_at = Some(((frame.w, frame.h), at));
         }
         if let Some(sig) = hud::position_signature(&frame).or_else(|| minimap.and_then(|at| grindwatch::minimap::position_signature(&frame, at))) {
             if c.position.map_or(true, |p| p.0 != sig) {
@@ -8122,6 +8123,28 @@ impl Engine {
                 }
                 if sound && !met.is_empty() && self.minibosses.ring(now) {
                     grindwatch::miniboss::play();
+                }
+            }
+        }
+        // Mini bosses left alive (see `bossmarks`): while a character fights one, its coordinates
+        // are read every tick. When it gets away (a teleport, another map, its death), a mark
+        // stays where it fought, on the cards of the characters on that map and on the MVP page,
+        // until a character meets it again.
+        if let Some(name) = self.clients.get(&id).and_then(|c| c.name.clone()) {
+            if grindwatch::bossmarks::book().wants_position(&name, now, &hits) {
+                let pos = self.read_coordinates(id, (w.w, w.h));
+                let unix = self.wall(now).timestamp();
+                if let Some(c) = self.clients.get_mut(&id) {
+                    let map = c.map.clone().filter(|_| c.doubt.is_none() && c.switch.is_none());
+                    let dead = c.hp.is_some_and(|v| v.cur == 0);
+                    let tick = grindwatch::bossmarks::Tick { char: &name, map: map.as_deref(), pos, dead, picked_up: !chat.items.is_empty(), hits: &hits };
+                    let changes = grindwatch::bossmarks::book().tick(&tick, now, unix);
+                    for change in changes {
+                        c.map_event(match change {
+                            grindwatch::bossmarks::Change::Marked(m) => m.log_line(),
+                            grindwatch::bossmarks::Change::Met(m) => format!("Miniboss {} wieder getroffen: Markierung bei {}, {} weg", m.boss, m.x, m.y),
+                        });
+                    }
                 }
             }
         }

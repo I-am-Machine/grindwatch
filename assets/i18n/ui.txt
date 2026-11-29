@@ -3090,3 +3090,75 @@ de: \nDPS: noch zu wenig Kampf auf der Map (ab 5 Sekunden und 3 eigenen Treffern
 en: \nDPS: not enough combat on the map yet (from 5 seconds and 3 own hits in the battle log).
 fr: \nDPS : pas encore assez de combat sur la carte (à partir de 5 secondes et 3 coups propres dans le journal de combat).
 es: \nDPS: todavía poco combate en el mapa (a partir de 5 segundos y 3 golpes propios en el registro de combate).
+
+# --- Zurückgelassene Minibosse (src/bossmarks.rs, Karte der Chars, MVP-Seite) ---
+
+de: weggeflogen
+en: flew away
+fr: s'est envolé
+es: se fue volando
+
+de: Map verlassen
+en: left the map
+fr: a quitté la carte
+es: dejó el mapa
+
+de: gestorben
+en: died
+fr: est mort
+es: murió
+
+de: Miniboss {} hier zuletzt bei {}, {} · vor {}
+en: Mini boss {} last here at {}, {} · {} ago
+fr: Mini-boss {} vu ici en dernier à {}, {} · il y a {}
+es: Minijefe {} visto aquí por última vez en {}, {} · hace {}
+
+de: {} war bei ihm, dann {} ({}).
+en: {} was at it, then {} ({}).
+fr: {} était près de lui, puis {} ({}).
+es: {} estaba con él, luego {} ({}).
+
+de: Klick kopiert {}. Im Spiel in die Chatzeile einfügen (Strg+V) und Enter drücken: die Navigation des Spiels zeigt dir den Weg dorthin. Die Markierung bleibt, bis einer deiner Chars den Miniboss wieder trifft.
+en: A click copies {}. Paste it into the chat line in the game (Ctrl+V) and press Enter: the game's navigation shows you the way there. The mark stays until one of your characters meets the mini boss again.
+fr: Un clic copie {}. Dans le jeu, colle-le dans la ligne de chat (Ctrl+V) et appuie sur Entrée : la navigation du jeu t'indique le chemin. Le marquage reste jusqu'à ce qu'un de tes personnages retrouve le mini-boss.
+es: Un clic copia {}. En el juego, pégalo en la línea de chat (Ctrl+V) y pulsa Intro: la navegación del juego te muestra el camino. La marca se queda hasta que uno de tus personajes vuelva a encontrarse con el minijefe.
+
+de: Für diese Map kennt die Navigation des Spiels keinen /navi-Befehl. Die Markierung bleibt, bis einer deiner Chars den Miniboss wieder trifft.
+en: The game's navigation knows no /navi command for this map. The mark stays until one of your characters meets the mini boss again.
+fr: La navigation du jeu ne connaît pas de commande /navi pour cette carte. Le marquage reste jusqu'à ce qu'un de tes personnages retrouve le mini-boss.
+es: La navegación del juego no conoce ningún comando /navi para este mapa. La marca se queda hasta que uno de tus personajes vuelva a encontrarse con el minijefe.
+
+de: /navi kopiert
+en: /navi copied
+fr: /navi copié
+es: /navi copiado
+
+de: Markiert (zurückgelassen)
+en: Marked (left behind)
+fr: Marqués (laissés derrière)
+es: Marcados (dejados atrás)
+
+de: Noch keiner.
+en: None yet.
+fr: Aucun pour l'instant.
+es: Ninguno todavía.
+
+de: {} bei {}, {} · vor {} · {}, {}
+en: {} at {}, {} · {} ago · {}, {}
+fr: {} à {}, {} · il y a {} · {}, {}
+es: {} en {}, {} · hace {} · {}, {}
+
+de: {} kopieren
+en: copy {}
+fr: copier {}
+es: copiar {}
+
+de: Markierung entfernen
+en: Remove the mark
+fr: Retirer le marquage
+es: Quitar la marca
+
+de: Fliegt ein Char kurz nach einem Treffer mit einem Miniboss weg (Fliegenflügel, Teleport), verlässt er die Map oder stirbt er dort, merkt sich der Tracker die Stelle, an der er mit ihm gekämpft hat. Sie steht hier und auf der Karte jedes Chars auf dieser Map, bis einer deiner Chars den Miniboss wieder trifft. Ein Klick auf den /navi-Befehl kopiert ihn: im Spiel in die Chatzeile einfügen (Strg+V) und Enter drücken, dann zeigt die Navigation des Spiels den Weg. Hat der Char nach dem letzten Treffer etwas aufgehoben, war der Miniboss wohl tot: dann keine Markierung. Ob ein anderer Spieler ihn inzwischen getötet hat, weiß der Tracker nicht.
+en: If a character flies away shortly after a hit with a mini boss (Fly Wing, teleport), leaves the map or dies there, the tracker remembers the spot where it fought it. It stands here and on the card of every character on that map until one of your characters meets the mini boss again. A click on the /navi command copies it: paste it into the chat line in the game (Ctrl+V) and press Enter, then the game's navigation shows the way. If the character picked something up after the last hit, the mini boss was probably dead: then no mark. Whether another player has killed it in the meantime, the tracker does not know.
+fr: Si un personnage s'envole peu après un coup échangé avec un mini-boss (Aile de mouche, téléportation), quitte la carte ou y meurt, le tracker retient l'endroit où il l'a combattu. Il s'affiche ici et sur la carte de chaque personnage sur cette carte, jusqu'à ce qu'un de tes personnages retrouve le mini-boss. Un clic sur la commande /navi la copie : dans le jeu, colle-la dans la ligne de chat (Ctrl+V) et appuie sur Entrée, la navigation du jeu montre alors le chemin. Si le personnage a ramassé quelque chose après le dernier coup, le mini-boss était sans doute mort : pas de marquage alors. Le tracker ne sait pas si un autre joueur l'a tué entre-temps.
+es: Si un personaje se va volando poco después de un golpe con un minijefe (Ala de mosca, teletransporte), deja el mapa o muere allí, el tracker recuerda el sitio donde luchó con él. Aparece aquí y en la tarjeta de cada personaje en ese mapa, hasta que uno de tus personajes vuelva a encontrarse con el minijefe. Un clic en el comando /navi lo copia: en el juego, pégalo en la línea de chat (Ctrl+V) y pulsa Intro, y la navegación del juego muestra el camino. Si el personaje recogió algo después del último golpe, el minijefe probablemente estaba muerto: entonces no hay marca. El tracker no sabe si otro jugador lo ha matado mientras tanto.
