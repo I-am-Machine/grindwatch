@@ -1,8 +1,9 @@
 //! The MVP page: the MVP sign among the buttons at the top (see `grindwatch::mvp`). What the game
 //! said about each MVP (appeared, defeated, the boss alarm's time) and when it appears next as
 //! far as that is known (right under the switches: the timer itself, the messages, the reminders),
-//! the mini bosses left alive (see `grindwatch::bossmarks`), the sound when a character meets a
-//! mini boss (see `grindwatch::miniboss`) and the lines read lately.
+//! the mini bosses left alive (see `grindwatch::bossmarks`), the sound and the message when a
+//! character meets a mini boss, the message when one finds a mini boss's card (see
+//! `grindwatch::miniboss`) and the lines read lately.
 
 use super::{reg, semi, App, CARD_EDGE, GOOD, MUTED, SURFACE, TEXT, WARN};
 use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
@@ -175,15 +176,21 @@ impl App {
             }
             ui.add_space(4.0);
             // The message per Telegram or WhatsApp, its own switch (off unless turned on).
-            let (msg, channel) = {
+            let (msg, card_msg, channel) = {
                 let s = self.notifier.state();
-                (s.cfg.miniboss_msg, s.cfg.any_channel())
+                (s.cfg.miniboss_msg, s.cfg.miniboss_card_msg, s.cfg.any_channel())
             };
             if Self::switch_row(ui, msg, tr!("Nachricht per Telegram oder WhatsApp, sobald bei einem deiner Chars ein Miniboss auftaucht (für alle Chars)")) {
                 self.notifier.state().cfg.miniboss_msg = !msg;
                 self.notifier.send(Cmd::Save);
             }
-            if msg && !channel {
+            ui.add_space(4.0);
+            // A mini boss's card found: its own message, also with the card messages off.
+            if Self::switch_row(ui, card_msg, tr!("Nachricht per Telegram oder WhatsApp, sobald einer deiner Chars eine Miniboss-Karte findet (auch wenn die Karten-Nachrichten aus sind)")) {
+                self.notifier.state().cfg.miniboss_card_msg = !card_msg;
+                self.notifier.send(Cmd::Save);
+            }
+            if (msg || card_msg) && !channel {
                 ui.add_space(4.0);
                 note(ui, tr!("Telegram oder WhatsApp ist noch nicht eingerichtet: oben beim Papierflieger oder der grünen Sprechblase."), 12.0, WARN);
             }
@@ -200,6 +207,7 @@ impl App {
             }
             ui.add_space(6.0);
             note(ui, &trf!("Minibosse: {}", miniboss::MINIBOSSES.join(", ")), 11.0, MUTED);
+            note(ui, &trf!("Miniboss-Karten: {}", miniboss::CARDS.iter().map(|(_, card)| *card).collect::<Vec<_>>().join(", ")), 11.0, MUTED);
         });
         ui.add_space(10.0);
         let book = mvp::book();
