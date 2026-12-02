@@ -1869,6 +1869,13 @@ struct Client {
     /// pixels have not told it; and from when another may be taken over again.
     stretch_borrowed: bool,
     stretch_borrow_at: f64,
+    /// The stretch was taken where none was while the name had been read 1:1 a moment before
+    /// (`stretch_in_doubt`): until the readers read with it, a lobby picture does not count
+    /// (`stretch_unproven`).
+    stretch_doubt: bool,
+    /// How many pictures this run told a stretch where none was while the game's own text in
+    /// them read 1:1 (`lobby::drawn_one_to_one`), and when the last one did.
+    stretch_refuted: (u32, f64),
     /// Last time a read of the window's name line or Basic Information window gave a name (or
     /// showed the very pixels of the last one that did): the readers work at the size the window
     /// is read at. Unlike `hud_at`, which a picture as it came from a stretched game passes too.
@@ -2160,6 +2167,8 @@ impl Client {
             stretch_check_at: f64::NEG_INFINITY,
             stretch_borrowed: false,
             stretch_borrow_at: f64::NEG_INFINITY,
+            stretch_doubt: false,
+            stretch_refuted: (0, f64::NEG_INFINITY),
             read_at: f64::NEG_INFINITY,
             lobby_seen: None,
             lobby: None,
@@ -3125,7 +3134,10 @@ fn diag_state(c: &Client, slot: usize, clients: usize, screen_read: bool, now: f
                 if c.stretch_borrowed { ", von einem anderen Client übernommen" } else { "" }
             )),
             ago(c.stretch_since)
-        ),
+        ) + &match c.stretch_refuted {
+            (0, _) => String::new(),
+            (n, at) => format!("; {n} Bilder sagten eine, die Schrift des Spiels las sich darin aber 1:1 (zuletzt {})", ago(at)),
+        },
         format!(
             "Gemerkte Stellen: Map-Kasten {:?}, Minimap {:?}, Autohunt-Knöpfe {:?}, Basic Information {:?}",
             c.label_at.map(|(_, r)| r),
@@ -3400,6 +3412,39 @@ fn borrowed_stretch<'a>(c: &Client, outer: (u32, u32), others: impl IntoIterator
 /// `STRETCH_UNREAD` seconds ago. Read 1:1 they read none.
 fn borrowed_holds(c: &Client, now: f64) -> bool {
     c.stretch.is_some() && c.stretch_borrowed && c.read_at > c.stretch_since && now - c.read_at < STRETCH_UNREAD
+}
+
+/// Seconds after the name was last read 1:1 during which a stretch the pixels tell, where a
+/// window has none, needs a second look like any other change (`stretch_in_doubt`). A real change
+/// of the game's setting while a character plays is rare; a wrong verdict on a dark picture was
+/// not: the operator's seven clients at 100 % in Clock Tower B4F (02.12.2026) were told "110 %"
+/// 44 times that day, taken at once, and each time nothing read any more and the character was
+/// "nicht mehr im Spiel" for 5 to 50 s, with a message (see `lobby::drawn_one_to_one`).
+const STRETCH_DOUBT: f64 = 120.0;
+/// Seconds after a stretch taken in doubt during which a lobby picture does not count while the
+/// readers read nothing with it (`stretch_unproven`).
+const STRETCH_UNPROVEN: f64 = 60.0;
+
+/// Whether a stretch the pixels of client `c` tell, where it has none, waits for a second look
+/// (`STRETCH_AGAIN` later): its name was read less than `STRETCH_DOUBT` seconds ago, so the
+/// readers worked as it is read now. A client just found, or one whose name was never read, takes
+/// it at once: until then nothing of it reads (Helly at 130 %, Thargod at 145 %).
+fn stretch_in_doubt(c: &Client, now: f64) -> bool {
+    c.stretch.is_none() && now - c.read_at < STRETCH_DOUBT
+}
+
+/// Whether the lobby pictures of client `c` wait: its stretch was taken in doubt
+/// (`stretch_in_doubt`) less than `STRETCH_UNPROVEN` seconds ago, and the readers have read
+/// neither its name nor its HUD with it. A wrong stretch hides every part of the game; the next
+/// looks at the pixels put it right, and the character never counted as out of the game.
+fn stretch_unproven(c: &Client, now: f64) -> bool {
+    c.stretch.is_some() && c.stretch_doubt && c.read_at <= c.stretch_since && c.hud_at <= c.stretch_since && now - c.stretch_since < STRETCH_UNPROVEN
+}
+
+/// The same setting of the game told twice: the same picture size and inner width (its height and
+/// the graphics card's steps wobble between pictures, see `uiscale::detect_held`).
+fn same_setting(a: grindwatch::uiscale::Stretch, b: grindwatch::uiscale::Stretch) -> bool {
+    a.outer == b.outer && a.inner.0.abs_diff(b.inner.0) <= 1
 }
 
 /// Whether the look at the UI scaling of client `c` due now waits: its last scan showed a
@@ -5420,7 +5465,11 @@ impl Engine {
     /// Looks at the pixels of window `id` for the game's UI scaling (`uiscale::detect_held`) when
     /// it is due, and switches how the grabber reads the window: a stretch where none was at once
     /// (until then nothing of it could be read), another stretch or none again only when seen
-    /// twice in a row. Every `STRETCH_HOLDS` seconds while the verdict holds and the readers found
+    /// twice in a row. Never a stretch where none was when the game's own text in the very
+    /// picture reads 1:1 (`lobby::drawn_one_to_one`), and only when seen twice in a row while the
+    /// name was read a moment ago (`stretch_in_doubt`); one taken so goes again at the first look
+    /// that tells none while nothing was read with it (`stretch_unproven`). Every `STRETCH_HOLDS`
+    /// seconds while the verdict holds and the readers found
     /// the HUD with it, `STRETCH_UNREAD` while they have not, `STRETCH_AGAIN` while a new one
     /// waits, `STRETCH_UNKNOWN` while the picture tells nothing (white, black, a loading screen
     /// right after the HUD was read).
@@ -5435,8 +5484,22 @@ impl Engine {
             return;
         }
         let t = Instant::now();
-        let verdict = self.grabber.detect_stretch(id);
+        let (verdict, raw) = self.grabber.detect_stretch(id).map_or((None, None), |(v, f)| (Some(v), Some(f)));
+        // A stretch where the window has none, but the game's own text in the very picture reads
+        // 1:1: it is drawn 1:1, a dark picture fooled the fit (02.12.2026, `STRETCH_DOUBT`).
+        let fresh = matches!(verdict, Some(grindwatch::uiscale::Verdict::Stretched { .. })) && self.clients.get(&id).is_some_and(|c| c.stretch.is_none());
+        let refuted = fresh && raw.as_ref().is_some_and(lobby::drawn_one_to_one);
+        drop(raw);
         perf::add(Stage::FullScan, t.elapsed());
+        if refuted && self.market_test.0 {
+            let percent = match &verdict {
+                Some(grindwatch::uiscale::Verdict::Stretched { stretch, .. }) => stretch.percent(),
+                _ => 0,
+            };
+            let name = self.clients.get(&id).and_then(|c| c.name.clone()).unwrap_or_else(|| "?".into());
+            let line = format!("{}  {}  UI-Skalierung {} % laut Bild verworfen: die Schrift des Spiels liest sich 1:1\r\n", chrono::Local::now().format("%d.%m. %H:%M:%S"), name, percent);
+            debug_line_later("lobby-protokoll.txt", line);
+        }
         // The pixels tell no stretch: perhaps another window of this PC does (the window's size
         // as captured, since it has no stretch then).
         let borrowed = match (&verdict, self.win(id), self.clients.get(&id)) {
@@ -5446,8 +5509,12 @@ impl Engine {
             _ => None,
         };
         let Some(c) = self.clients.get_mut(&id) else { return };
+        if refuted {
+            c.stretch_refuted = (c.stretch_refuted.0 + 1, now);
+        }
         let seen = match verdict {
-            Some(grindwatch::uiscale::Verdict::Stretched { stretch, .. }) => Some(stretch),
+            Some(grindwatch::uiscale::Verdict::Stretched { stretch, .. }) if !refuted => Some(stretch),
+            Some(grindwatch::uiscale::Verdict::Stretched { .. }) => None,
             _ if borrowed.is_some() => borrowed.map(|(s, _)| s),
             Some(grindwatch::uiscale::Verdict::Plain { .. }) => None,
             _ => {
@@ -5468,7 +5535,16 @@ impl Engine {
             c.stretch_check_at = now + stretch_holds_for(c);
             return;
         }
-        if c.stretch.is_some() && !matches!(c.stretch_seen, Some((s, _)) if s == seen) {
+        // Taken in doubt, and nothing read with it: the pixels telling none put it right at once.
+        let unproven = seen.is_none() && stretch_unproven(c, now);
+        if c.stretch.is_some() && !unproven && !matches!(c.stretch_seen, Some((s, _)) if s == seen) {
+            c.stretch_seen = Some((seen, 1));
+            c.stretch_check_at = now + STRETCH_AGAIN;
+            return;
+        }
+        // One where none was while the name read 1:1 a moment ago: told twice in a row first.
+        let doubt = borrowed.is_none() && stretch_in_doubt(c, now);
+        if doubt && !matches!((c.stretch_seen, seen), (Some((Some(s), _)), Some(n)) if same_setting(s, n)) {
             c.stretch_seen = Some((seen, 1));
             c.stretch_check_at = now + STRETCH_AGAIN;
             return;
@@ -5479,7 +5555,9 @@ impl Engine {
             c.stretch_borrow_at = now + STRETCH_BORROW_AGAIN;
         }
         c.stretch_borrowed = borrowed.is_some();
-        (c.stretch, c.stretch_since, c.stretch_seen, c.stretch_check_at) = (seen, now, None, now + STRETCH_UNREAD);
+        c.stretch_doubt = doubt;
+        let next = if doubt { STRETCH_AGAIN } else { STRETCH_UNREAD };
+        (c.stretch, c.stretch_since, c.stretch_seen, c.stretch_check_at) = (seen, now, None, now + next);
         // Places found in the picture of the other size are gone.
         (c.basic_at, c.inv_at, c.equip_win, c.win_at, c.header_fp) = (None, None, None, (0, 0), None);
         c.chats = Default::default();
@@ -6130,8 +6208,9 @@ impl Engine {
             }
         }
         // Out of the game (title, login, server list, character select): no part of the HUD,
-        // and neither a loading screen nor the fade of a map change.
-        let lobby_look = loading && lobby::out_of_game(&frame);
+        // and neither a loading screen nor the fade of a map change. Not while a stretch taken a
+        // moment ago in doubt has let nothing be read yet: it hides the game, wrong as it may be.
+        let lobby_look = loading && lobby::out_of_game(&frame) && !self.clients.get(&id).is_some_and(|c| stretch_unproven(c, now));
         // Back in the game, but the header has not shown who plays yet: nothing is read for the
         // character (a map or weight of another one would go into its logs).
         let confirming = self.clients.get(&id).map_or(false, |c| c.confirm);
@@ -12256,6 +12335,34 @@ mod tests {
         assert!(!stretch_look_waits(&c, 125.0 + STRETCH_LOADING));
         c.stretch_since = 126.0;
         assert!(!stretch_look_waits(&c, 130.0), "nothing read with the stretch taken");
+    }
+
+    /// The operator's seven clients at 100 % (02.12.2026, the classic look, Clock Tower B4F): a
+    /// dark picture told "110 %" now and then, it was taken at once, nothing read any more and the
+    /// character was "nicht mehr im Spiel" for 5 to 50 s, 44 times that day with a message. A
+    /// stretch where none was waits for a second look of the same setting while the name was read
+    /// lately; taken so, a lobby picture does not count until the readers read with it, and for
+    /// `STRETCH_UNPROVEN` seconds at most. A client whose name never read takes it at once.
+    #[test]
+    fn a_new_ui_scaling_waits_while_the_name_reads_and_hides_no_lobby() {
+        use grindwatch::uiscale::Stretch;
+        let s = Stretch { inner: (1746, 1309), outer: (1920, 1440), steps: (32, 32) };
+        assert!(!stretch_in_doubt(&Client::new(1), 10.0), "never read: at once");
+        let read = Client { read_at: 100.0, ..Client::new(1) };
+        assert!(stretch_in_doubt(&read, 105.0));
+        assert!(!stretch_in_doubt(&read, 100.0 + STRETCH_DOUBT), "not read for a while");
+        assert!(!stretch_in_doubt(&Client { stretch: Some(s), read_at: 100.0, ..Client::new(1) }, 105.0), "another change: two looks anyway");
+        assert!(same_setting(s, Stretch { inner: (1747, 1310), steps: (64, 32), ..s }), "height and steps wobble");
+        assert!(!same_setting(s, Stretch { inner: (1640, 1230), ..s }));
+        assert!(!same_setting(s, Stretch { outer: (1920, 1080), ..s }));
+
+        let taken = |read_at: f64, hud_at: f64, doubt: bool| Client { stretch: Some(s), stretch_since: 110.0, stretch_doubt: doubt, read_at, hud_at, ..Client::new(1) };
+        assert!(stretch_unproven(&taken(100.0, 100.0, true), 112.0));
+        assert!(!stretch_unproven(&taken(100.0, 100.0, true), 110.0 + STRETCH_UNPROVEN), "not forever");
+        assert!(!stretch_unproven(&taken(100.0, 111.0, true), 112.0), "the HUD read with it");
+        assert!(!stretch_unproven(&taken(111.0, 100.0, true), 112.0), "the name read with it");
+        assert!(!stretch_unproven(&taken(100.0, 100.0, false), 112.0), "taken at once: a client just found");
+        assert!(!stretch_unproven(&Client { stretch: None, ..taken(100.0, 100.0, true) }, 112.0));
     }
 
     /// Thargod (03.11.2026, 3840 x 2048 at 145 %, the classic look): his picture told the

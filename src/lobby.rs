@@ -86,6 +86,28 @@ pub fn mean_brightness(frame: &Rgba) -> f64 {
     }
 }
 
+/// Whether the game's own text in `frame`, a picture as it came from the window (no stretch
+/// undone), reads with the readers that match the game's glyphs pixel for pixel: the classic
+/// Basic Information window (its title, or the short window's level), the Zero look's HP/SP lines
+/// or its header line, the coordinates under the minimap. A game with its UI scaling on draws
+/// them stretched and blurred, and none of them reads; where one does, the picture is drawn 1:1,
+/// whatever `uiscale::detect` makes of it. The operator's seven clients at 100 % (02.12.2026, the
+/// classic look, dark Clock Tower B4F): `detect` told "110 %" about every hundredth picture, the
+/// tracker undid a stretch that was not there, nothing read any more and the character was "nicht
+/// mehr im Spiel" for 5 to 50 s, 44 times that day, each time with a message. About 30 ms for a
+/// picture of 1920 x 1440 (the search for the Basic Information window's title button).
+pub fn drawn_one_to_one(frame: &Rgba) -> bool {
+    let (hp, sp) = vitals::read_frame(frame);
+    if hp.is_some() || sp.is_some() || crate::minimap::coordinates(frame).is_some() {
+        return true;
+    }
+    let (hw, hh) = crate::rozero::HEADER;
+    if crate::names::read_header_exact(&frame.crop(0, 0, hw.min(frame.w), hh.min(frame.h))).is_some() {
+        return true;
+    }
+    crate::basicinfo::windows(frame).into_iter().any(|at| crate::basicinfo::shown_at(frame, at))
+}
+
 /// The picture of a client that is out of the game: no HUD at all, not the dark fade of a map
 /// change nor a picture on its way there (`hud::dimmed`), and not a loading screen. One such
 /// frame proves little (a single odd frame); the engine waits [`START_SECS`] before it counts.
@@ -399,6 +421,49 @@ mod tests {
             "ee .@ Wy @\\ ml",
         ] {
             assert!(!private_text(text), "{text:?}");
+        }
+    }
+
+    /// The operator's clients at 100 % in Clock Tower (02.12.2026, the classic look, dark
+    /// pictures; `uiscale::detect` told "110 %" for such pictures now and then): the game's own
+    /// text reads 1:1 in them and in the other 1:1 captures of both looks, in none of them
+    /// stretched as the game draws at 110 or 117 %, in no real capture of a game with its UI
+    /// scaling on (also the 250 % one whose world is drawn 1:1), and on no lobby screen.
+    #[test]
+    fn a_picture_drawn_one_to_one_reads_the_games_own_text() {
+        crate::skip_without_fixtures!();
+        for name in [
+            "klassisch_1zu1_uhrturm_1.png",
+            "klassisch_1zu1_uhrturm_2.png",
+            "klassisch_1zu1_uhrturm_3.png",
+            "uiskalierung_100.png",
+            "markt_vollbild_klassisch.png",
+            "markt_vollbild_zero.png",
+            "jagd_autohunt_sograt_1.png",
+        ] {
+            let f = fixture(name);
+            assert!(drawn_one_to_one(&f), "{name} 1:1");
+            for k in [1.10, 1.17] {
+                let (w, h) = ((f.w as f64 * k).round() as u32, (f.h as f64 * k).round() as u32);
+                assert!(!drawn_one_to_one(&crate::uiscale::as_the_game(&f, w, h, 0..0, 0.0)), "{name} at {k}");
+            }
+        }
+        for name in [
+            "uiskalierung_117.png",
+            "uiskalierung_117_stufen.png",
+            "uiskalierung_117_charwahl.png",
+            "uiskalierung_130_serverwahl.png",
+            "uiskalierung_130_sandra_hoehle.png",
+            "uiskalierung_130_sandra_hoehle_2.png",
+            "uiskalierung_130_helly_rogue.png",
+            "uiskalierung_130_helly_rogue_2.png",
+            "uiskalierung_130_helly_assassin.png",
+            "uiskalierung_130_helly_assassin_2.png",
+            "uiskalierung_250_fenster_zero.png",
+            "uiskalierung_250_fenster_klassisch.png",
+            "lobby_title.png",
+        ] {
+            assert!(!drawn_one_to_one(&fixture(name)), "{name}");
         }
     }
 

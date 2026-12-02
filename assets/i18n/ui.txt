@@ -2919,6 +2919,26 @@ en: Mini bosses: {}
 fr: Mini-boss : {}
 es: Minijefes: {}
 
+de: Nachricht per Telegram oder WhatsApp, sobald einer deiner Chars eine Miniboss-Karte findet (auch wenn die Karten-Nachrichten aus sind)
+en: Message via Telegram or WhatsApp as soon as one of your characters finds a mini boss card (even with the card messages off)
+fr: Message par Telegram ou WhatsApp dès qu'un de tes personnages trouve une carte de mini-boss (même si les messages de carte sont désactivés)
+es: Mensaje por Telegram o WhatsApp en cuanto uno de tus personajes encuentra una carta de minijefe (aunque los mensajes de cartas estén desactivados)
+
+de: Miniboss-Karten: {}
+en: Mini boss cards: {}
+fr: Cartes de mini-boss : {}
+es: Cartas de minijefe: {}
+
+de: Miniboss-Karte gefunden
+en: Mini boss card found
+fr: Carte de mini-boss trouvée
+es: Carta de minijefe encontrada
+
+de: Sobald einer deiner Chars die Karte eines Minibosses findet (Sieglouse Card, Orc General Card, Jeniffer Card und die anderen), auch wenn „Karte gefunden“ aus ist. Den Schalter gibt es auch auf der MVP-Seite (das MVP-Zeichen oben).
+en: As soon as one of your chars finds the card of a mini boss (Sieglouse Card, Orc General Card, Jeniffer Card and the others), even with “Card found” off. The switch is also on the MVP page (the MVP sign at the top).
+fr: Dès qu'un de tes persos trouve la carte d'un mini-boss (Sieglouse Card, Orc General Card, Jeniffer Card et les autres), même si « Carte trouvée » est désactivé. L'interrupteur se trouve aussi sur la page MVP (le signe MVP en haut).
+es: En cuanto uno de tus pjs encuentra la carta de un minijefe (Sieglouse Card, Orc General Card, Jeniffer Card y las demás), aunque «Carta encontrada» esté desactivado. El interruptor también está en la página MVP (el signo MVP de arriba).
+
 de: Miniboss gesichtet
 en: Mini boss spotted
 fr: Mini-boss repéré

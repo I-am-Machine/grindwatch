@@ -326,6 +326,9 @@ pub struct TelegramConfig {
     /// A message when one of the characters meets a mini boss (`miniboss`), for all characters.
     /// Off unless switched on (the MVP page, beside the sound).
     pub miniboss_msg: bool,
+    /// A message when one of the characters finds the card of a mini boss (`miniboss::CARDS`),
+    /// also while the card messages (`card`) are off. Off unless switched on (the MVP page).
+    pub miniboss_card_msg: bool,
     /// The taskbar button blinks at a warning until the window is brought up.
     pub flash_taskbar: bool,
     /// Characters without messages; every other character gets them, new ones too.
@@ -371,6 +374,7 @@ impl Default for TelegramConfig {
             mvp_msg: false,
             mvp_remind: false,
             miniboss_msg: false,
+            miniboss_card_msg: false,
             flash_taskbar: true,
             sp_pot_items: std::collections::BTreeMap::new(),
             sp_pot_removed: std::collections::BTreeMap::new(),
@@ -648,12 +652,14 @@ impl TelegramConfig {
     }
 
     /// Whether this message goes out by its kind: a card also with the card switch off when it
-    /// is one of the chosen items, a chosen item only while it is still chosen.
+    /// is one of the chosen items or a mini boss's card with that switch on
+    /// (`miniboss_card_msg`), a chosen item only while it is still chosen.
     pub fn wants_note(&self, note: &crate::notify::Note) -> bool {
         use crate::notify::Category::*;
         let chosen = note.item.as_deref().is_some_and(|i| self.wants_item(i));
+        let boss_card = self.miniboss_card_msg && note.item.as_deref().and_then(crate::miniboss::card_of).is_some();
         match note.category {
-            Card => self.card || chosen,
+            Card => self.card || chosen || boss_card,
             Item => chosen,
             c => self.wants(c),
         }
@@ -1479,6 +1485,32 @@ mod tests {
         assert!(on.wants(Category::Miniboss));
         let back: TelegramConfig = serde_json::from_str(&serde_json::to_string(&on).unwrap()).unwrap();
         assert!(back.miniboss_msg && back.mvp_msg);
+    }
+
+    /// The user (02.12.2026), card messages off: a message when a character finds a mini boss's
+    /// card, by its own switch (the MVP page), off until turned on; the other cards stay quiet,
+    /// and with the card messages on every card goes as before.
+    #[test]
+    fn a_mini_boss_card_goes_out_with_its_own_switch() {
+        use crate::notify::{Category, Note};
+        let card = |name: &str| Note { char: "Khabib_Normagomedov".into(), category: Category::Card, key: format!("card:{name}"), text: name.into(), item: Some(name.into()) };
+        assert!(!TelegramConfig::default().miniboss_card_msg);
+        let old: TelegramConfig = serde_json::from_str(r#"{"card": false}"#).unwrap();
+        assert!(!old.miniboss_card_msg && !old.wants_note(&card("Sieglouse Card")));
+        let mut on = old.clone();
+        on.miniboss_card_msg = true;
+        for boss in ["Sieglouse Card", "Orc General Card", "Extra Joker Card", "jeniffer card"] {
+            assert!(on.wants_note(&card(boss)), "{boss}");
+        }
+        for other in ["Bathory Card", "Joker Card"] {
+            assert!(!on.wants_note(&card(other)), "{other}");
+        }
+        let item = Note { category: Category::Item, ..card("Sieglouse Card") };
+        assert!(!on.wants_note(&item), "a chosen item is told by its list only");
+        let back: TelegramConfig = serde_json::from_str(&serde_json::to_string(&on).unwrap()).unwrap();
+        assert!(back.miniboss_card_msg && !back.card);
+        let all = TelegramConfig { card: true, ..TelegramConfig::default() };
+        assert!(all.wants_note(&card("Bathory Card")) && all.wants_note(&card("Sieglouse Card")));
     }
 
     #[test]

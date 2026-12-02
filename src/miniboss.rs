@@ -48,6 +48,36 @@ pub const MINIBOSSES: [&str; 15] = [
 /// Other names of them: the General Orc's card and token say "Orc General".
 const ALSO: [(&str, &str); 1] = [("Orc General", "General Orc")];
 
+/// The card of each mini boss, as the game names it (`assets/roz_items.txt`): "<name> Card", but
+/// the General Orc's is the "Orc General Card" and the Zherlthsh's the "Zealotus Card"; the
+/// Deviling drops none in Ragnarok Zero (`assets/roz_monsters.tsv`). A message per Telegram or
+/// WhatsApp when a character finds one, with its own switch on the MVP page, also while the card
+/// messages are off (the user, 02.12.2026: "eine benachrichtung per messenger sobald miniboss
+/// karte gefunden wird im mvp tab"; their card messages are off, the Bathory and Joker cards of
+/// the Clock Tower came all day).
+pub const CARDS: [(&str, &str); 14] = [
+    ("Sieglouse", "Sieglouse Card"),
+    ("General Orc", "Orc General Card"),
+    ("Jeniffer", "Jeniffer Card"),
+    ("Erzsebet", "Erzsebet Card"),
+    ("Extra Joker", "Extra Joker Card"),
+    ("Angeling", "Angeling Card"),
+    ("Ghostring", "Ghostring Card"),
+    ("Mastering", "Mastering Card"),
+    ("Vocal", "Vocal Card"),
+    ("Toad", "Toad Card"),
+    ("Eclipse", "Eclipse Card"),
+    ("Dragon Fly", "Dragon Fly Card"),
+    ("Vagabond Wolf", "Vagabond Wolf Card"),
+    ("Zherlthsh", "Zealotus Card"),
+];
+
+/// The mini boss whose card `item` is (see [`CARDS`]): the whole name, signs and case aside, so
+/// the "Joker Card" of the Clock Tower's Joker is none, nor the "Ash Toad Card".
+pub fn card_of(item: &str) -> Option<&'static str> {
+    CARDS.iter().find(|(_, card)| crate::config::same_item(card, item)).map(|(boss, _)| *boss)
+}
+
 /// After this many seconds without a hit between a character and a mini boss, the next hit is a
 /// new fight (and a new sound): it was killed, or the character got away from it.
 pub const QUIET: f64 = 120.0;
@@ -201,6 +231,25 @@ mod tests {
             assert!(crate::lootmap::monster_names().contains(&m), "{m}");
         }
         assert!(MINIBOSSES.iter().all(|m| crate::mvp::mvp_named(m).is_none()), "no MVP among them");
+    }
+
+    /// Every mini boss but the Deviling has its card, named as the game names it, and only those
+    /// cards count: the Clock Tower's Joker and Bathory cards, the Infinite and Ash cards are none.
+    #[test]
+    fn each_mini_boss_card_is_an_item_of_the_game() {
+        let items = crate::loot::game_item_names();
+        for (boss, card) in CARDS {
+            assert!(MINIBOSSES.contains(&boss), "{boss}");
+            assert!(items.contains(&card), "{card}");
+            assert_eq!(card_of(card), Some(boss));
+        }
+        let without: Vec<&str> = MINIBOSSES.iter().copied().filter(|m| !CARDS.iter().any(|(b, _)| b == m)).collect();
+        assert_eq!(without, ["Deviling"], "a card for each that drops one");
+        assert_eq!(card_of("orc general card."), Some("General Orc"));
+        assert_eq!(card_of("Zealotus  Card"), Some("Zherlthsh"));
+        for other in ["Joker Card", "Bathory Card", "Ash Toad Card", "Infinite Vocal Card", "Arc Angeling Card", "Chaotic Ghostring Card", "Sieglouse", ""] {
+            assert_eq!(card_of(other), None, "{other}");
+        }
     }
 
     #[test]
