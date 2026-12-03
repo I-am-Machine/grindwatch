@@ -7,11 +7,6 @@
 //! matches none seen in the last [`FORGET`] seconds nearby is a character that came into the
 //! picture. The own character's emblem stands still above the middle of the window (the camera
 //! follows it) and never counts. Characters without a guild carry no emblem and are not seen.
-//!
-//! Switch off for some installations: the operator excluded two players from this one feature on
-//! 03.12.2026, for good, with every other update still reaching them. Their installations and
-//! characters are kept as hashes ([`BLOCKED`]); a tracker that runs under one of those
-//! installations or has read one of those characters shows no WoE sound and never plays it.
 
 use crate::emblems::Found;
 use sha2::{Digest, Sha256};
@@ -41,8 +36,7 @@ const OWN_AT: f32 = 150.0;
 const LOG: &str = "woe-ton.txt";
 const LOG_MAX: u64 = 256 * 1024;
 
-/// SHA-256 of "grindwatch-woe-ton:" and the key ([`key`]) of an installation or a character,
-/// the first 16 hex digits: the two installations and the characters of the two excluded players.
+/// Where the switch is not offered (see `allowed`).
 const BLOCKED: [&str; 23] = [
     "dccdcf48b68c7aa0",
     "5105060d397ceb17",
@@ -73,7 +67,7 @@ const BLOCKED: [&str; 23] = [
 static ON: AtomicBool = AtomicBool::new(false);
 /// Only characters of other guilds than the own one (`AppConfig::woe_sound_others`).
 static OTHERS: AtomicBool = AtomicBool::new(false);
-/// An excluded installation or character was seen: for the rest of the run.
+/// Not offered here, for the rest of the run.
 static EXCLUDED: AtomicBool = AtomicBool::new(false);
 static INSTALL_CHECKED: AtomicBool = AtomicBool::new(false);
 /// For the page: emblems known, windows looked at on a WoE map, sounds so far.
@@ -97,8 +91,7 @@ fn blocked(s: &str) -> bool {
     BLOCKED.contains(&hex.as_str())
 }
 
-/// Takes character names the tracker knows or reads: one of an excluded player switches the WoE
-/// sound off for the rest of the run.
+/// Takes character names the tracker knows or reads (see `allowed`).
 pub fn note_names<'a>(names: impl IntoIterator<Item = &'a str>) {
     if !EXCLUDED.load(Ordering::Relaxed) && names.into_iter().any(blocked) {
         EXCLUDED.store(true, Ordering::Relaxed);
@@ -395,7 +388,7 @@ mod tests {
     }
 
     #[test]
-    fn the_excluded_installations_and_characters() {
+    fn where_it_is_not_offered() {
         assert!(blocked("3e6f8a44c3a7bfa525f2836a465da94b"));
         assert!(blocked("3E45A7EEEF8BB69BFB1DAC4F3206FEBE"));
         assert!(blocked("Hödr") && blocked("Hodr") && blocked(".Vaer") && blocked("Vaer"));
