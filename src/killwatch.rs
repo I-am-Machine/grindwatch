@@ -4,8 +4,10 @@
 
 use crate::grabber::Grabber;
 use grindwatch::config::data_dir;
+use grindwatch::emblems::Library;
 use grindwatch::imageops::{png_bytes_rgba, Rgba};
 use grindwatch::mobbars::{find_bars, ui_cover, KillTracker, Track};
+use grindwatch::woesound::{self, Sight};
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -39,6 +41,11 @@ const DYING: f32 = 0.02;
 /// Monsters seen dying that are remembered, so each counts once (a dying monster's bar shows
 /// for 1 to 3 s).
 const DEATHS_KEPT: usize = 64;
+/// How often the game's emblem files are looked at for new ones while the WoE sound is on: with a
+/// window on a WoE map (the client adds a guild's emblem when its first player comes into the
+/// picture), and without.
+const EMBLEMS_WOE: Duration = Duration::from_secs(2);
+const EMBLEMS_IDLE: Duration = Duration::from_secs(15);
 
 /// What the kill thread sees on one client window.
 #[derive(Clone, Debug, Default)]
@@ -122,6 +129,9 @@ pub struct KillShared {
     /// Windows whose character can see no monster now (set by the engine): looked at every
     /// `CALM` only.
     pub calm: std::collections::HashSet<isize>,
+    /// Windows whose character is on a WoE map (set by the engine): with the WoE sound on, the
+    /// whole window is looked at and searched for guild emblems (`woesound`).
+    pub woe: std::collections::HashSet<isize>,
 }
 
 pub fn append(file: &str, line: &str) {
@@ -203,6 +213,10 @@ fn run(shared: Arc<Mutex<KillShared>>, mut grabber: Grabber, stop: Arc<AtomicBoo
     let mut looks: HashMap<isize, u64> = HashMap::new();
     let mut covers: HashMap<isize, VecDeque<f32>> = HashMap::new();
     let mut due: HashMap<isize, Instant> = HashMap::new();
+    // The WoE sound: the game's emblems, when they were last looked for, what each window shows.
+    let mut library = Library::default();
+    let mut emblems_at: Option<Instant> = None;
+    let mut sights: HashMap<isize, Sight> = HashMap::new();
     while !stop.load(Ordering::Relaxed) {
         let round = Instant::now();
         if round >= next_enum {
@@ -214,10 +228,25 @@ fn run(shared: Arc<Mutex<KillShared>>, mut grabber: Grabber, stop: Arc<AtomicBoo
             shared.lock().unwrap().wins.retain(|id, _| wins.iter().any(|w| w.id == *id));
             next_enum = round + Duration::from_secs(2);
         }
-        let (probe, calm) = {
+        let (probe, calm, woe) = {
             let s = shared.lock().unwrap();
-            (s.probe.clone().filter(|p| p.active(round)), s.calm.clone())
+            (s.probe.clone().filter(|p| p.active(round)), s.calm.clone(), s.woe.clone())
         };
+        let woe_on = woesound::active();
+        let in_woe = wins.iter().filter(|w| !w.minimized && woe.contains(&w.id)).count();
+        if woe_on {
+            let every = if in_woe > 0 { EMBLEMS_WOE } else { EMBLEMS_IDLE };
+            if emblems_at.is_none_or(|t| round.duration_since(t) >= every) {
+                emblems_at = Some(round);
+                library.refresh(&grindwatch::itemicons::game_dirs());
+            }
+            woesound::set_status(library.files(), library.emblems.len(), in_woe);
+        } else if emblems_at.is_some() {
+            library = Library::default();
+            emblems_at = None;
+            woesound::set_status(0, 0, 0);
+        }
+        sights.retain(|id, _| woe_on && woe.contains(id));
         let only = probe.as_ref().and_then(|p| p.fast);
         for w in wins.iter().filter(|w| !w.minimized && only.map_or(true, |id| id == w.id)) {
             let _client = crate::perf::client(w.id);
@@ -228,7 +257,18 @@ fn run(shared: Arc<Mutex<KillShared>>, mut grabber: Grabber, stop: Arc<AtomicBoo
             let (sw, sh) = if probe.as_ref().map_or(false, |p| p.full) { (w.w, w.h) } else { (SCAN.0.min(w.w), SCAN.1.min(w.h)) };
             let (sx, sy) = ((w.w - sw) as i32 / 2, (w.h - sh) as i32 / 2);
             let keep_frame = probe.as_ref().and_then(|p| p.frames).map_or(false, |(fid, until)| fid == w.id && g0 < until);
-            let Some((bars, frame, look, cover)) = grabber.with_region(w.id, sx, sy, sw, sh, |px| {
+            // On a WoE map with the WoE sound on: the whole window, searched for emblems; the
+            // bars in its middle as always.
+            let woe_look = woe_on && woe.contains(&w.id) && !library.emblems.is_empty();
+            let (gx, gy, gw, gh) = if woe_look { (0, 0, w.w, w.h) } else { (sx, sy, sw, sh) };
+            let Some((bars, frame, look, cover, emblems)) = grabber.with_region(w.id, gx, gy, gw, gh, |whole| {
+                let emblems = woe_look.then(|| (library.emblems.find(&whole), (whole.w, whole.h)));
+                let px = if woe_look {
+                    let (bw, bh) = (sw.min(whole.w), sh.min(whole.h));
+                    whole.sub((whole.w - bw) / 2, (whole.h - bh) / 2, bw, bh)
+                } else {
+                    whole
+                };
                 let bars = find_bars(&px);
                 // The region is centred on the window, and so on the character.
                 let cover = ui_cover(&px, px.w as i32 / 2, px.h as i32 / 2);
@@ -253,12 +293,20 @@ fn run(shared: Arc<Mutex<KillShared>>, mut grabber: Grabber, stop: Arc<AtomicBoo
                     }
                     img
                 });
-                (bars, frame, look, cover)
+                (bars, frame, look, cover, emblems)
             }) else {
                 continue;
             };
             // Read from the screen with another window in front: that window's pixels.
             let foreign = grabber.foreign(w.id, sx, sy, sw, sh);
+            // Characters that came into the picture: the sound. Not from another window's pixels.
+            if let Some((found, size)) = emblems.filter(|_| !grabber.foreign(w.id, gx, gy, gw, gh)) {
+                let t = g0.duration_since(t0).as_secs_f64();
+                let came = sights.entry(w.id).or_default().update(t, &found, size, woesound::others_only());
+                if !came.is_empty() {
+                    woesound::ring(w.id, came.len(), found.len());
+                }
+            }
             let g1 = Instant::now();
             crate::perf::add(crate::perf::Stage::Kills, g1 - g0);
             let t = g0.duration_since(t0).as_secs_f64();
@@ -375,7 +423,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let probe = |start: Instant| Probe { start, until: start + Duration::from_secs(180), frames: None, full: true, fast: None };
         let (first, second) = (Instant::now(), Instant::now() + Duration::from_secs(19));
-        let shared = Mutex::new(KillShared { wins: HashMap::new(), probe: Some(probe(first)), calm: Default::default() });
+        let shared = Mutex::new(KillShared { wins: HashMap::new(), probe: Some(probe(first)), calm: Default::default(), woe: Default::default() });
         let img = Rgba::new(4, 3);
         write_frame(&shared, first, &dir.join("f0011_18632.png"), &img);
         assert!(dir.join("f0011_18632.png").exists(), "ein Bild der laufenden Aufnahme");

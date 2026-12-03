@@ -7,6 +7,7 @@ use super::{reg, semi, App, BAD, BG, CARD_EDGE, GOOD, LINE, MUTED, SURFACE, TEXT
 use crate::platform;
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, TextureHandle, TextureOptions, Vec2};
 use grindwatch::deathclip::{self, Clip, Kind, Player};
+use grindwatch::woesound;
 use grindwatch::{tr, trf};
 use std::time::{Duration, Instant};
 
@@ -96,6 +97,22 @@ pub(super) fn paint_castle(p: &egui::Painter, c: Pos2, k: f32, bright: bool, hol
         block(x1 - 1.6, -7.0, x1, -5.0, front);
         let mid = (x0 + x1) / 2.0;
         block(mid - 0.55, -2.6, mid + 0.55, 0.8, hole);
+    }
+}
+
+/// A loudspeaker with two sound waves (our own drawing), about 18 × 16 around `c` at `k` = 1.
+fn paint_speaker(p: &egui::Painter, c: Pos2, k: f32, col: Color32) {
+    let v = |x: f32, y: f32| c + Vec2::new(x * k, y * k);
+    p.rect_filled(Rect::from_min_max(v(-8.0, -3.0), v(-4.0, 3.0)), CornerRadius::same(1), col);
+    p.add(egui::Shape::convex_polygon(vec![v(-4.0, -3.0), v(1.0, -7.5), v(1.0, 7.5), v(-4.0, 3.0)], col, Stroke::NONE));
+    for r in [4.5, 8.5] {
+        let pts: Vec<Pos2> = (0..=10)
+            .map(|i| {
+                let a = -0.85 + 1.7 * i as f32 / 10.0;
+                v(2.0 + r * a.cos(), r * a.sin())
+            })
+            .collect();
+        p.add(egui::Shape::line(pts, Stroke::new(1.6 * k, col)));
     }
 }
 
@@ -360,7 +377,7 @@ impl App {
         let word = ui.painter().layout_no_wrap("WoE".to_string(), semi(12.0), Color32::PLACEHOLDER);
         let (pad, castle, gap) = (5.0, 16.0, 4.0);
         let width = pad + castle + gap + word.size().x + 11.0;
-        Self::page_button_wide(ui, width, active, deathclip::woe_enabled(), failed, tip, |p, r, lit, bg| {
+        Self::page_button_wide(ui, width, active, deathclip::woe_enabled() || woesound::active(), failed, tip, |p, r, lit, bg| {
             paint_castle(p, Pos2::new(r.left() + pad + castle / 2.0, r.center().y + 0.6), 0.86, lit, bg);
             p.galley(Pos2::new(r.left() + pad + castle + gap, r.center().y - word.size().y / 2.0), word, if lit { TEXT } else { CASTLE_STONE });
         })
@@ -489,11 +506,71 @@ impl App {
         self.clips.list_card(ui, Page::Deaths);
     }
 
+    /// The WoE sound, a card at the top of the WoE page: its switches, how it works and what it
+    /// sees. Not shown where the operator excluded the player (`woesound::allowed`).
+    fn woe_sound_card(ui: &mut egui::Ui) {
+        card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
+                paint_speaker(ui.painter(), r.center(), 0.95, CASTLE_STONE);
+                ui.label(RichText::new(tr!("WoE-Ton")).font(semi(14.5)).color(TEXT));
+            });
+            ui.add_space(8.0);
+            let (on, others) = (woesound::on(), woesound::others_only());
+            let path = grindwatch::config::config_path();
+            if Self::switch_row(ui, on, tr!("Ton, sobald ein anderer Char ins Bild kommt")) {
+                woesound::set_on(!on);
+                let _ = grindwatch::config::save_woe_sound(&path, !on, others);
+                // Turned on: how it sounds.
+                if !on {
+                    woesound::play();
+                }
+            }
+            if on {
+                ui.add_space(4.0);
+                if Self::switch_row(ui, others, tr!("Nur Chars anderer Gilden (deine eigene Gilde bleibt stumm)")) {
+                    woesound::set_others_only(!others);
+                    let _ = grindwatch::config::save_woe_sound(&path, on, !others);
+                }
+            }
+            ui.add_space(4.0);
+            note(
+                ui,
+                &trf!(
+                    "Auf den WoE-Maps zeichnet das Spiel über jedem Spieler das Emblem seiner Gilde. Taucht in einem deiner Spielfenster ein Emblem neu auf, spielt der Tracker einen kurzen Ton, höchstens alle {} Sekunden. Dein eigener Char zählt nicht. Chars ohne Gilde haben kein Emblem und bleiben stumm.",
+                    woesound::RING_GAP as u32
+                ),
+                12.5,
+                MUTED,
+            );
+            ui.add_space(4.0);
+            note(ui, tr!("Im Spiel muss dafür in den Einstellungen das Gildenemblem an sein."), 12.0, WARN);
+            if on {
+                ui.add_space(4.0);
+                let (files, emblems, watched, rings) = woesound::status();
+                let (text, color) = if files == 0 {
+                    (tr!("Noch keine Gildenembleme des Spiels gefunden. Das Spiel legt sie im Ordner _tmpEmblem in seinem Ordner ab, sobald es Gilden zeigt.").to_string(), WARN)
+                } else if watched == 0 {
+                    (trf!("{} Gildenembleme bekannt. Gerade ist keiner deiner Chars auf einer WoE-Map.", emblems), MUTED)
+                } else {
+                    (trf!("{} Gildenembleme bekannt. {} Spielfenster auf WoE-Maps werden beobachtet, Töne bisher: {}.", emblems, watched, rings), GOOD)
+                };
+                note(ui, &text, 12.5, color);
+                ui.ctx().request_repaint_after(Duration::from_secs(1));
+            }
+        });
+    }
+
     /// The page of the WoE clips.
     pub(super) fn woe_view(&mut self, ui: &mut egui::Ui) {
         let st = deathclip::state();
         self.woe.refresh(Page::Woe, st.version);
         ui.add_space(10.0);
+        if woesound::allowed() {
+            Self::woe_sound_card(ui);
+            ui.add_space(10.0);
+        }
         card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
