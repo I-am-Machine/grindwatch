@@ -280,6 +280,138 @@ Light Epsilon	Two-Handed Axe
 Long Mace	Mace
 Lord's Clothes	Armor
 Lute	Instrument
+Lv.1 Armor Shadow	Shadow Equipment
+Lv.1 Axe	One-Handed Axe
+Lv.1 Book	Book
+Lv.1 Bow	Bow
+Lv.1 Clip	Accessory
+Lv.1 Dagger	Dagger
+Lv.1 Earring Shadow	Shadow Equipment
+Lv.1 Gatling Gun	Gatling Gun
+Lv.1 Glasses	Helm
+Lv.1 Grenade Launcher	Grenade Launcher
+Lv.1 Hat	Helm
+Lv.1 Hood	Garment
+Lv.1 Huuma Shuriken	Huuma Shuriken
+Lv.1 Katar	Katar
+Lv.1 Knuckle	Knuckle
+Lv.1 Mace	Mace
+Lv.1 Mask	Helm
+Lv.1 Musical Instrument	Musical Instrument
+Lv.1 One-Handed Spear	One-Handed Spear
+Lv.1 One-Handed Sword	Sword
+Lv.1 Pendant Shadow	Shadow Equipment
+Lv.1 Revolver	Revolver
+Lv.1 Rifle	Rifle
+Lv.1 Sandals	Shoes
+Lv.1 Shield	Shield
+Lv.1 Shield Shadow	Shadow Equipment
+Lv.1 Shirt	Armor
+Lv.1 Shoes Shadow	Shadow Equipment
+Lv.1 Shotgun	Shotgun
+Lv.1 Staff	One-Handed Staff
+Lv.1 Two-Handed Axe	Two-Handed Axe
+Lv.1 Two-Handed Spear	Two-Handed Spear
+Lv.1 Two-Handed Staff	Two-Handed Staff
+Lv.1 Two-Handed Sword	Two-Handed Sword
+Lv.1 Weapon Shadow	Shadow Equipment
+Lv.1 Whip	Whip
+Lv.2 Axe	One-Handed Axe
+Lv.2 Book	Book
+Lv.2 Bow	Bow
+Lv.2 Clip	Accessory
+Lv.2 Dagger	Dagger
+Lv.2 Gatling Gun	Gatling Gun
+Lv.2 Glasses	Helm
+Lv.2 Grenade Launcher	Grenade Launcher
+Lv.2 Hat	Helm
+Lv.2 Hood	Garment
+Lv.2 Huuma Shuriken	Huuma Shuriken
+Lv.2 Katar	Katar
+Lv.2 Knuckle	Knuckle
+Lv.2 Mace	Mace
+Lv.2 Mask	Helm
+Lv.2 Musical Instrument	Musical Instrument
+Lv.2 One-Handed Spear	One-Handed Spear
+Lv.2 One-Handed Sword	Sword
+Lv.2 Revolver	Revolver
+Lv.2 Rifle	Rifle
+Lv.2 Sandals	Shoes
+Lv.2 Shield	Shield
+Lv.2 Shirt	Armor
+Lv.2 Shotgun	Shotgun
+Lv.2 Staff	One-Handed Staff
+Lv.2 Two-Handed Axe	Two-Handed Axe
+Lv.2 Two-Handed Spear	Two-Handed Spear
+Lv.2 Two-Handed Staff	Two-Handed Staff
+Lv.2 Two-Handed Sword	Two-Handed Sword
+Lv.2 Whip	Whip
+Lv.3 Axe	One-Handed Axe
+Lv.3 Book	Book
+Lv.3 Bow	Bow
+Lv.3 Dagger	Dagger
+Lv.3 Gatling Gun	Gatling Gun
+Lv.3 Grenade Launcher	Grenade Launcher
+Lv.3 Huuma Shuriken	Huuma Shuriken
+Lv.3 Katar	Katar
+Lv.3 Knuckle	Knuckle
+Lv.3 Mace	Mace
+Lv.3 Musical Instrument	Musical Instrument
+Lv.3 One-Handed Spear	One-Handed Spear
+Lv.3 One-Handed Sword	Sword
+Lv.3 Revolver	Revolver
+Lv.3 Rifle	Rifle
+Lv.3 Shotgun	Shotgun
+Lv.3 Staff	One-Handed Staff
+Lv.3 Two-Handed Axe	Two-Handed Axe
+Lv.3 Two-Handed Spear	Two-Handed Spear
+Lv.3 Two-Handed Staff	Two-Handed Staff
+Lv.3 Two-Handed Sword	Two-Handed Sword
+Lv.3 Whip	Whip
+Lv.4 Axe	One-Handed Axe
+Lv.4 Book	Book
+Lv.4 Bow	Bow
+Lv.4 Dagger	Dagger
+Lv.4 Gatling Gun	Gatling Gun
+Lv.4 Grenade Launcher	Grenade Launcher
+Lv.4 Huuma Shuriken	Huuma Shuriken
+Lv.4 Katar	Katar
+Lv.4 Knuckle	Knuckle
+Lv.4 Mace	Mace
+Lv.4 Musical Instrument	Musical Instrument
+Lv.4 One-Handed Spear	One-Handed Spear
+Lv.4 One-Handed Sword	Sword
+Lv.4 Revolver	Revolver
+Lv.4 Rifle	Rifle
+Lv.4 Shotgun	Shotgun
+Lv.4 Staff	One-Handed Staff
+Lv.4 Two-Handed Axe	Two-Handed Axe
+Lv.4 Two-Handed Spear	Two-Handed Spear
+Lv.4 Two-Handed Staff	Two-Handed Staff
+Lv.4 Two-Handed Sword	Two-Handed Sword
+Lv.4 Whip	Whip
+Lv.5 Axe	One-Handed Axe
+Lv.5 Book	Book
+Lv.5 Bow	Bow
+Lv.5 Dagger	Dagger
+Lv.5 Gatling Gun	Gatling Gun
+Lv.5 Grenade Launcher	Grenade Launcher
+Lv.5 Huuma Shuriken	Huuma Shuriken
+Lv.5 Katar	Katar
+Lv.5 Knuckle	Knuckle
+Lv.5 Mace	Mace
+Lv.5 Musical Instrument	Musical Instrument
+Lv.5 One-Handed Spear	One-Handed Spear
+Lv.5 One-Handed Sword	Sword
+Lv.5 Revolver	Revolver
+Lv.5 Rifle	Rifle
+Lv.5 Shotgun	Shotgun
+Lv.5 Staff	One-Handed Staff
+Lv.5 Two-Handed Axe	Two-Handed Axe
+Lv.5 Two-Handed Spear	Two-Handed Spear
+Lv.5 Two-Handed Staff	Two-Handed Staff
+Lv.5 Two-Handed Sword	Two-Handed Sword
+Lv.5 Whip	Whip
 Mace	Mace
 Mage Coat	Armor
 Magician Hat	Headgear
@@ -492,6 +624,7 @@ Welding Mask	Headgear
 Western Grace	Headgear
 Whip	Whip
 Wild Rose Hat	Headgear
+Winter Snowflake	Event Equipment
 Wire Whip	Whip
 Witch's Broom	One-Handed Staff
 Wizard Guild Staff	Two-Handed Staff
@@ -684,6 +817,8 @@ Zweihander	Two-Handed Sword
 [Costume] Bunny Band (Bound)	Costume
 [Costume] Bunny Headdress	Costume
 [Costume] Bunny Headdress (Bound)	Costume
+[Costume] Burning Sun	Costume
+[Costume] Burning Sun (Bound)	Costume
 [Costume] Butterfly Hairpin	Costume
 [Costume] Butterfly Hairpin (Bound)	Costume
 [Costume] Cactus Hat	Costume
@@ -694,6 +829,7 @@ Zweihander	Two-Handed Sword
 [Costume] Captain's Pipe (Bound)	Costume
 [Costume] Capybara	Costume
 [Costume] Capybara (Bound)	Costume
+[Costume] Carnivorous Plant Hairpin	Costume
 [Costume] Cat Donut	Costume
 [Costume] Cat Donut (Bound)	Costume
 [Costume] Cat Ear Hat	Costume
@@ -811,6 +947,7 @@ Zweihander	Two-Handed Sword
 [Costume] Divine Phoenix	Costume
 [Costume] Divine Phoenix (Bound)	Costume
 [Costume] Doctor's Urgent Transmission	Costume
+[Costume] Doctor's Urgent Transmission (Bound)	Costume
 [Costume] Double Tenth Hat	Costume
 [Costume] Double Tenth Hat (Bound)	Costume
 [Costume] Double Tenth Scarf	Costume
@@ -893,6 +1030,7 @@ Zweihander	Two-Handed Sword
 [Costume] Fancy Flower	Costume
 [Costume] Fancy Flower (Bound)	Costume
 [Costume] Farewell Gatchaman!	Costume
+[Costume] Farewell Gatchaman! (Bound)	Costume
 [Costume] Feather Bonnet	Costume
 [Costume] Feather Bonnet (Bound)	Costume
 [Costume] Fedora	Costume
@@ -919,6 +1057,8 @@ Zweihander	Two-Handed Sword
 [Costume] Fluttering Vermilion Wings (Bound)	Costume
 [Costume] Fluttering Wings of Nature	Costume
 [Costume] Fluttering Wings of Nature (Bound)	Costume
+[Costume] Flying Galapago	Costume
+[Costume] Flying Galapago (Bound)	Costume
 [Costume] Fox Ears	Costume
 [Costume] Fox Ears (Bound)	Costume
 [Costume] Frog Prince Hat	Costume
@@ -928,13 +1068,21 @@ Zweihander	Two-Handed Sword
 [Costume] Funeral Hat	Costume
 [Costume] Funeral Hat (Bound)	Costume
 [Costume] G-1 Ken, the Eagle	Costume
+[Costume] G-1 Ken, the Eagle (Bound)	Costume
 [Costume] G-2 Joe, the Condor	Costume
+[Costume] G-2 Joe, the Condor (Bound)	Costume
 [Costume] G-3 Jun, the Swan	Costume
+[Costume] G-3 Jun, the Swan (Bound)	Costume
 [Costume] G-4 Jinpei, the Swallow	Costume
+[Costume] G-4 Jinpei, the Swallow (Bound)	Costume
 [Costume] G-5 Ryu, the Owl	Costume
+[Costume] G-5 Ryu, the Owl (Bound)	Costume
 [Costume] Gabriel's Wings	Costume
 [Costume] Gabriel's Wings (Bound)	Costume
 [Costume] Galactor's Leader	Costume
+[Costume] Galactor's Leader (Bound)	Costume
+[Costume] Galapago Aquarium	Costume
+[Costume] Galapago Aquarium (Bound)	Costume
 [Costume] Galapago Hat	Costume
 [Costume] Galapago Hat (Bound)	Costume
 [Costume] Garden of Eden	Costume
@@ -942,6 +1090,7 @@ Zweihander	Two-Handed Sword
 [Costume] Gas Mask	Costume
 [Costume] Gas Mask (Bound)	Costume
 [Costume] Gatchaman! Move Out!	Costume
+[Costume] Gatchaman! Move Out! (Bound)	Costume
 [Costume] Gerhard Von Devi Bag	Costume
 [Costume] Gerhard Von Devi Bag (Bound)	Costume
 [Costume] Ghost Bandana	Costume
@@ -984,6 +1133,8 @@ Zweihander	Two-Handed Sword
 [Costume] Goldfish Head Hat (Bound)	Costume
 [Costume] Grampa Beard	Costume
 [Costume] Grampa Beard (Bound)	Costume
+[Costume] Grand Canyon	Costume
+[Costume] Grand Canyon (Bound)	Costume
 [Costume] Grand Circlet	Costume
 [Costume] Grand Circlet (Bound)	Costume
 [Costume] Grandma Shark Bag	Costume
@@ -994,6 +1145,8 @@ Zweihander	Two-Handed Sword
 [Costume] Grandpa Shark Bag (Bound)	Costume
 [Costume] Grandpa Shark Hood	Costume
 [Costume] Grandpa Shark Hood (Bound)	Costume
+[Costume] Gravekeeper Blinker	Costume
+[Costume] Gravekeeper Blinker (Bound)	Costume
 [Costume] Green Feeler	Costume
 [Costume] Green Feeler (Bound)	Costume
 [Costume] Green Frog Hood	Costume
@@ -1038,6 +1191,8 @@ Zweihander	Two-Handed Sword
 [Costume] Heart Angel (Bound)	Costume
 [Costume] Heart Choco Bag	Costume
 [Costume] Heart Choco Bag (Bound)	Costume
+[Costume] Heavy Infantry Helm	Costume
+[Costume] Heavy Infantry Helm (Bound)	Costume
 [Costume] Helm	Costume
 [Costume] Helm (Bound)	Costume
 [Costume] Hero Mask	Costume
@@ -1051,6 +1206,7 @@ Zweihander	Two-Handed Sword
 [Costume] Honey Pancake	Costume
 [Costume] Honey Pancake (Bound)	Costume
 [Costume] Honorary Gatchaman	Costume
+[Costume] Honorary Gatchaman (Bound)	Costume
 [Costume] Hugging Cat	Costume
 [Costume] Hugging Cat (Bound)	Costume
 [Costume] Husky Hat	Costume
@@ -1067,6 +1223,8 @@ Zweihander	Two-Handed Sword
 [Costume] Idol's Flower Stage (Bound)	Costume
 [Costume] Ifrit’s Breath	Costume
 [Costume] Ifrit’s Breath (Bound)	Costume
+[Costume] Iguazu Falls	Costume
+[Costume] Iguazu Falls (Bound)	Costume
 [Costume] Injured Bandage Eyepatch	Costume
 [Costume] Injured Bandage Eyepatch (Bound)	Costume
 [Costume] Ink Painting - Day	Costume
@@ -1085,6 +1243,8 @@ Zweihander	Two-Handed Sword
 [Costume] Jack be Dandy	Costume
 [Costume] Jack be Dandy (Bound)	Costume
 [Costume] Jakk	Costume
+[Costume] Jasper Crest	Costume
+[Costume] Jasper Crest (Bound)	Costume
 [Costume] Jester Hat	Costume
 [Costume] Jester Hat (Bound)	Costume
 [Costume] Jewel Crown	Costume
@@ -1129,6 +1289,8 @@ Zweihander	Two-Handed Sword
 [Costume] Lazy Cat Luke (Bound)	Costume
 [Costume] Leaf Umbrella	Costume
 [Costume] Leaf Umbrella (Bound)	Costume
+[Costume] Let It Snow	Costume
+[Costume] Let It Snow (Bound)	Costume
 [Costume] Liberty Fort	Costume
 [Costume] Liberty Fort (Bound)	Costume
 [Costume] Light Tower	Costume
@@ -1317,6 +1479,8 @@ Zweihander	Two-Handed Sword
 [Costume] Poker Face	Costume
 [Costume] Poker Face (Bound)	Costume
 [Costume] Polar Bear Cap	Costume
+[Costume] Poncho	Costume
+[Costume] Poncho (Bound)	Costume
 [Costume] Ponytail Hair (Light Purple)	Costume
 [Costume] Ponytail Hair - Black	Costume
 [Costume] Ponytail Hair - Black (Bound)	Costume
@@ -1368,6 +1532,8 @@ Zweihander	Two-Handed Sword
 [Costume] Puppy Headband (Bound)	Costume
 [Costume] Puppy Headband - Brown	Costume
 [Costume] Puppy Headband - Brown (Bound)	Costume
+[Costume] Pure Love Muffler	Costume
+[Costume] Pure Love Muffler (Bound)	Costume
 [Costume] Rabbit Butler	Costume
 [Costume] Rabbit Butler (Bound)	Costume
 [Costume] Rabbit Headdress	Costume
@@ -1414,6 +1580,8 @@ Zweihander	Two-Handed Sword
 [Costume] Rotating Gears (Bound)	Costume
 [Costume] Round Eyes	Costume
 [Costume] Round Eyes (Bound)	Costume
+[Costume] Rudolph Santa Hat	Costume
+[Costume] Rudolph Santa Hat (Bound)	Costume
 [Costume] Rudra Wing (Bound)	Costume
 [Costume] Rudra Wings	Costume
 [Costume] Rune Helm	Costume
@@ -1422,6 +1590,8 @@ Zweihander	Two-Handed Sword
 [Costume] Sales Banner (Bound)	Costume
 [Costume] Sandstone Monolith	Costume
 [Costume] Sandstone Monolith (Bound)	Costume
+[Costume] Santa's Sack	Costume
+[Costume] Santa's Sack (Bound)	Costume
 [Costume] Savage Babe on Shoulder	Costume
 [Costume] Savage Babe on Shoulder (Bound)	Costume
 [Costume] Scales of Judgment	Costume
@@ -1552,6 +1722,8 @@ Zweihander	Two-Handed Sword
 [Costume] Summer Forest Vacation (Bound)	Costume
 [Costume] Sun God's Hat	Costume
 [Costume] Sun God's Hat (Bound)	Costume
+[Costume] Sun God’s Ornament	Costume
+[Costume] Sun God’s Ornament (Bound)	Costume
 [Costume] Sunglasses	Costume
 [Costume] Sunglasses (Bound)	Costume
 [Costume] Sunset Shrine	Costume
@@ -1698,6 +1870,8 @@ Zweihander	Two-Handed Sword
 [Costume] Wind of the Prairie (Bound)	Costume
 [Costume] Wing of Raguel	Costume
 [Costume] Wing of Raguel (Bound)	Costume
+[Costume] Winter Night Bells	Costume
+[Costume] Winter Night Bells (Bound)	Costume
 [Costume] Witch's Broom	Costume
 [Costume] Witch's Broom (Bound)	Costume
 [Costume] Witch's Cloak	Costume

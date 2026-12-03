@@ -239,6 +239,14 @@ anthell02	de	Ameisenhölle-Dungeon U2
 anthell02	es	Mazmorra del Infierno de hormigas de Morroc, piso 2
 anthell02	fr	Donjon de l’Enfer des fourmis – SS2
 anthell02	tr	Karınca Cehennemi 2K
+b_an_d02	de	Ameisenhölle-Dungeon U2
+b_an_d02	es	Mazmorra del Infierno de hormigas de Morroc, piso 2
+b_an_d02	fr	Donjon de l’Enfer des fourmis – Étage 2
+b_an_d02	tr	Karınca Cehennemi 2K
+b_an_d02_z	de	Ameisenhölle-Dungeon U2
+b_an_d02_z	es	Mazmorra del Infierno de hormigas de Morroc, piso 2
+b_an_d02_z	fr	Donjon de l’Enfer des fourmis – Étage 2
+b_an_d02_z	tr	Karınca Cehennemi 2K
 b_gef_d01	de	Geffen-Untergrund-Dungeon U2
 b_gef_d01	es	Mazmorra subterránea de Geffen, piso 2
 b_gef_d01	fr	Donjon de Geffen – Sous-sol 2
@@ -288,6 +296,14 @@ b_maz_d03_z	de	Labyrinthwald E3
 b_maz_d03_z	es	Bosque de laberinto, piso 3
 b_maz_d03_z	fr	Forêt du Labyrinthe – Étage 3
 b_maz_d03_z	tr	Labirent Orman 3. Kat
+b_moc_f17	de	Sograt-Wüste
+b_moc_f17	es	Desierto Sograt
+b_moc_f17	fr	Désert de Sograt
+b_moc_f17	tr	Sograt Çölü
+b_moc_f17_z	de	Sograt-Wüste
+b_moc_f17_z	es	Desierto Sograt
+b_moc_f17_z	fr	Désert de Sograt
+b_moc_f17_z	tr	Sograt Çölü
 b_pay_d04	de	Payon-Höhle U5 (Verlassenes Dorf)
 b_pay_d04	es	Cueva de Payon, piso 5 (aldea abandonada)
 b_pay_d04	fr	Grotte de Payon – SS5 (Village abandonné)

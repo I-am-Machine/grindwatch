@@ -406,11 +406,11 @@ Alarm Card	tr	Alarm Kartı
 Alchemist Essence II Lv.1	de	Essenz des Alchemisten II Lv. 1
 Alchemist Essence II Lv.1	es	Esencia II de Alquimista Nv. 1
 Alchemist Essence II Lv.1	fr	Essence d'alchimiste II niv. 1
-Alchemist Essence II Lv.1	tr	Simyacı Özütü II Seviye 1
+Alchemist Essence II Lv.1	tr	Simyacı Özütü II 1. Seviye
 Alchemist Essence II Lv.2	de	Essenz des Alchemisten II Lv. 2
 Alchemist Essence II Lv.2	es	Esencia II de Alquimista Nv. 2
 Alchemist Essence II Lv.2	fr	Essence d'alchimiste II niv. 2
-Alchemist Essence II Lv.2	tr	Simyacı Özütü II Seviye 2
+Alchemist Essence II Lv.2	tr	Simyacı Özütü II 2. Seviye
 Alchemist Essence Lv.1	de	Essenz des Alchemisten Lv. 1
 Alchemist Essence Lv.1	es	Esencia de Alquimista Nv. 1
 Alchemist Essence Lv.1	fr	Essence d'alchimiste niv. 1
@@ -2014,6 +2014,19 @@ Christmas Cookie Card	de	Weihnachtskeks-Karte
 Christmas Cookie Card	es	Carta XMAS Cookie
 Christmas Cookie Card	fr	Carte de Cookie de Noël
 Christmas Cookie Card	tr	Noel Kurabiyesi Kartı
+Christmas Scroll	de	Weihnachtsschriftrolle
+Christmas Scroll	es	Pergamino navideño
+Christmas Scroll	fr	Parchemin de Noël
+Christmas Scroll	tr	Noel Parşömeni
+Christmas Scroll 10 Box	de	Weihnachtsschriftrolle - 10er-Box
+Christmas Scroll 10 Box	es	Cj. Pergamino navideño (10)
+Christmas Scroll 10 Box	fr	Boîte de 10 parchemins de Noël
+Christmas Scroll 10 Box	th	10 Christmas Scroll Box
+Christmas Scroll 10 Box	tr	Noel Parşömeni 10'lu Kutu
+Christmas Scroll Box	de	Weihnachtsschriftrollenbox
+Christmas Scroll Box	es	Cj. Pergamino navideño
+Christmas Scroll Box	fr	Boîte de parchemin de Noël
+Christmas Scroll Box	tr	Noel Parşömeni Kutusu
 Chrysalis	de	Puppenhülle
 Chrysalis	es	Caparazón de crisálida
 Chrysalis	fr	Coque de chrysalide
@@ -2233,6 +2246,19 @@ Corsair	de	Korsar
 Corsair	es	Corsario
 Corsair	fr	Corsaire
 Corsair	tr	Korsan
+Cosmic Scroll	de	Kosmische Schriftrolle
+Cosmic Scroll	es	Pergamino cósmico
+Cosmic Scroll	fr	Parchemin cosmique
+Cosmic Scroll	tr	Kozmik Parşömen
+Cosmic Scroll 10 Box	de	Kosmische Schriftrollen – 10er-Box
+Cosmic Scroll 10 Box	es	Caja de 10 pergaminos cósmicos
+Cosmic Scroll 10 Box	fr	Boîte de 10 parchemins cosmiques
+Cosmic Scroll 10 Box	th	10 Cosmic Scroll Box
+Cosmic Scroll 10 Box	tr	10'lu Kozmik Parşömen Kutusu
+Cosmic Scroll Box	de	Box mit kosmischer Schriftrolle
+Cosmic Scroll Box	es	Caja de pergamino cósmico
+Cosmic Scroll Box	fr	Boîte de parchemin cosmique
+Cosmic Scroll Box	tr	Kozmik Parşömen Kutusu
 Costume Binding Injector	de	[Kostüm] Bindungsinjektor
 Costume Binding Injector	es	[Disfraz] Inyector de vinculación
 Costume Binding Injector	fr	[Costume] Injecteur de liaison
@@ -2460,11 +2486,11 @@ Crusader Essence II Lv.2	tr	Haçlı Özütü II Lv.2
 Crusader Essence Lv.1	de	Kreuzritter-Essenz Lv. 1
 Crusader Essence Lv.1	es	Esencia de Cruzado Nv. 1
 Crusader Essence Lv.1	fr	Essence du Croisé niv. 1
-Crusader Essence Lv.1	tr	Haçlı Özütü Lv.1
+Crusader Essence Lv.1	tr	Haçlı Özütü 1. Seviye
 Crusader Essence Lv.2	de	Kreuzritter-Essenz Lv. 2
 Crusader Essence Lv.2	es	Esencia de Cruzado Nv. 2
 Crusader Essence Lv.2	fr	Essence du Croisé niv. 2
-Crusader Essence Lv.2	tr	Haçlı Özütü Lv.2
+Crusader Essence Lv.2	tr	Haçlı Özütü 2. Seviye
 Crusader Knight Blade	de	Kreuzritter-Ordensklinge
 Crusader Knight Blade	es	Espada de la Orden de Caballería de Cruzado
 Crusader Knight Blade	fr	Lame de l'Ordre des Croisés
@@ -3114,6 +3140,18 @@ Enriched Elunium Package	de	Konzentriertes Elunium-Paket
 Enriched Elunium Package	es	Paquete de Elunium enriquecido
 Enriched Elunium Package	fr	Pack d'Elunium enrichi
 Enriched Elunium Package	tr	Zenginleştirilmiş Elunyum Paketi
+Enriched Ore Package I	de	Paket mit konzentriertem Erz I
+Enriched Ore Package I	es	Paquete de minerales enriquecidos I
+Enriched Ore Package I	fr	Pack de minerais enrichis I
+Enriched Ore Package I	tr	Zenginleştirilmiş Cevher Paketi I
+Enriched Ore Package II	de	Paket mit konzentriertem Erz II
+Enriched Ore Package II	es	Paquete de minerales enriquecidos II
+Enriched Ore Package II	fr	Pack de minerais enrichis II
+Enriched Ore Package II	tr	Zenginleştirilmiş Cevher Paketi II
+Enriched Ore Package III	de	Paket mit konzentriertem Erz III
+Enriched Ore Package III	es	Paquete de minerales enriquecidos III
+Enriched Ore Package III	fr	Pack de minerais enrichis III
+Enriched Ore Package III	tr	Zenginleştirilmiş Cevher Paketi III
 Enriched Oridecon	de	Konzentriertes Oridecon
 Enriched Oridecon	es	Oridecon enriquecido
 Enriched Oridecon	fr	Oridecon enrichi
@@ -3375,6 +3413,14 @@ Female Thief Bug Card	de	Weibliche Diebeswanze-Karte
 Female Thief Bug Card	es	Carta Bicho ladrón hembra
 Female Thief Bug Card	fr	Carte de Scarabée voleur (femelle)
 Female Thief Bug Card	tr	Dişi ThiefBug Kartı
+Festa Card Envelope	de	Festa-Kartenumschlag
+Festa Card Envelope	es	Sobre de cartas de la Festa
+Festa Card Envelope	fr	Enveloppe de cartes de la Festa
+Festa Card Envelope	tr	Festa Kart Zarfı
+Festi Cookie	de	Festi-Plätzchen
+Festi Cookie	es	Galleta Festi
+Festi Cookie	fr	Biscuit Festi
+Festi Cookie	tr	Festi Kurabiyesi
 Field Shovel	de	Feldschaufel
 Field Shovel	es	Pala de campaña
 Field Shovel	fr	Pelle de campagne
@@ -3539,6 +3585,10 @@ Flora Card	de	Flora-Karte
 Flora Card	es	Carta Flora
 Flora Card	fr	Carte de Flora
 Flora Card	tr	Flora Kartı
+Flora Cookie	de	Flora-Plätzchen
+Flora Cookie	es	Galleta Flora
+Flora Cookie	fr	Biscuit Flora
+Flora Cookie	tr	Flora Kurabiyesi
 Flower	de	Blume
 Flower	es	Flor
 Flower	fr	Fleur
@@ -4188,8 +4238,11 @@ Growth Elixir 5ea Box	fr	Boîte de 5 Élixirs de croissance
 Growth Elixir 5ea Box	th	5 Growth Elixir Box
 Growth Elixir 5ea Box	tr	Büyüme İksiri 5'li Kutu
 Growth Elixir Package	de	Elixier-des-Wachstums-Paket
+Growth Elixir Package	de	Wachstumselixier-Paket
 Growth Elixir Package	es	Paquete de Elixir de crecimiento
+Growth Elixir Package	es	Paquete de elixires de crecimiento
 Growth Elixir Package	fr	Pack d'Élixir de croissance
+Growth Elixir Package	fr	Pack d’élixirs de croissance
 Growth Elixir Package	tr	Büyüme İksiri Paketi
 Growth Potion 5ea Box	de	Wachstumstrank 5er-Box
 Growth Potion 5ea Box	es	Caja de pociones de crecimiento (5)
@@ -4325,6 +4378,18 @@ HD Elunium Package	de	HD Elunium-Paket
 HD Elunium Package	es	Paquete de Elunium de alta concentración
 HD Elunium Package	fr	Pack d'Élunium HD
 HD Elunium Package	tr	HD Elunyum Paketi
+HD Ore Package I	de	HD-Erzpaket I
+HD Ore Package I	es	Paquete de minerales de alta concentración I
+HD Ore Package I	fr	Pack de minerais HD I
+HD Ore Package I	tr	HD Cevher Paketi I
+HD Ore Package II	de	HD-Erzpaket II
+HD Ore Package II	es	Paquete de minerales de alta concentración II
+HD Ore Package II	fr	Pack de minerais HD II
+HD Ore Package II	tr	HD Cevher Paketi II
+HD Ore Package III	de	HD-Erzpaket III
+HD Ore Package III	es	Paquete de minerales de alta concentración III
+HD Ore Package III	fr	Pack de minerais HD III
+HD Ore Package III	tr	HD Cevher Paketi III
 HD Oridecon	es	Oridecon de alta concentración
 HD Oridecon	fr	Oridecon HD
 HD Oridecon	tr	HD Oridekon
@@ -4444,6 +4509,7 @@ Hat	tr	Şapka
 Hatii Bebe Card	de	Hatii-Bebe-Karte
 Hatii Bebe Card	es	Carta Bebé Hatii
 Hatii Bebe Card	fr	Carte de Bébé Hatii
+Hatii Bebe Card	th	Baby Hatii Card
 Hatii Bebe Card	tr	Hatii Bebe Kart
 Headset	de	Kopfhörer
 Headset	es	Auriculares
@@ -4638,11 +4704,11 @@ Hunter Essence II Lv.2	tr	Avcı Özütü II Sv.2
 Hunter Essence Lv.1	de	Jäger-Essenz Lv. 1
 Hunter Essence Lv.1	es	Esencia de Cazador Nv. 1
 Hunter Essence Lv.1	fr	Essence de chasseur niv. 1
-Hunter Essence Lv.1	tr	Avcı Özütü Sv.1
+Hunter Essence Lv.1	tr	Avcı Özütü 1. Seviye
 Hunter Essence Lv.2	de	Jäger-Essenz Lv. 2
 Hunter Essence Lv.2	es	Esencia de Cazador Nv. 2
 Hunter Essence Lv.2	fr	Essence de chasseur niv. 2
-Hunter Essence Lv.2	tr	Avcı Özütü Sv.2
+Hunter Essence Lv.2	tr	Avcı Özütü 2. Seviye
 Hunter Fly Card	de	Hunter-Fly-Karte
 Hunter Fly Card	es	Carta Mosca Cazadora
 Hunter Fly Card	fr	Carte de Hunter Fly
@@ -4728,6 +4794,10 @@ INT Stone (Upper)	de	INT-Stein - Oben
 INT Stone (Upper)	es	Piedra de inteligencia (superior)
 INT Stone (Upper)	fr	Pierre d’intelligence - Supérieure
 INT Stone (Upper)	tr	INT Taşı (Üst)
+Ice Candy	de	Eisbonbon
+Ice Candy	es	Caramelo de hielo
+Ice Candy	fr	Bonbon de glace
+Ice Candy	tr	Buz Şekeri
 Ice Cream	de	Eiscreme
 Ice Cream	es	Helado
 Ice Cream	fr	Glace
@@ -5046,7 +5116,7 @@ Knight's Essence II Lv.1	tr	Şövalyenin Özütü II Seviye 1
 Knight's Essence II Lv.2	de	Ritter-Essenz II Lv. 2
 Knight's Essence II Lv.2	es	Esencia II de Caballero nivel 2
 Knight's Essence II Lv.2	fr	Essence de chevalier II niv. 2
-Knight's Essence II Lv.2	tr	Şövalyenin Özütü II Seviye 2
+Knight's Essence II Lv.2	tr	Şövalyenin Özütü II 2. Seviye
 Knight's Essence Lv.1	de	Ritter-Essenz Lv. 1
 Knight's Essence Lv.1	es	Esencia de Caballero nivel 1
 Knight's Essence Lv.1	fr	Essence de chevalier niv. 1
@@ -5429,15 +5499,202 @@ Lutie Lady's Pancake	es	Panqueque de la señora de Lutie
 Lutie Lady's Pancake	fr	Crêpe de la tante de Lutie
 Lutie Lady's Pancake	th	Lutie's Cookie
 Lutie Lady's Pancake	tr	Lutie Teyze'nin Pankeki
+Lv.1 Armor Shadow	de	Rüstungs-Schatten Lv. 1
+Lv.1 Armor Shadow	es	Armadura de Sombra de nivel 1
+Lv.1 Armor Shadow	fr	Armure d'ombre niv. 1
+Lv.1 Armor Shadow	id	Lv.1 Shadow Armor
+Lv.1 Armor Shadow	th	Armor Shadow Lv.1
+Lv.1 Armor Shadow	tr	Seviye 1 Zırh Gölgesi
+Lv.1 Axe	de	Axt Lv. 1
+Lv.1 Axe	es	Hacha de nivel 1
+Lv.1 Axe	fr	Hachette niv. 1
+Lv.1 Axe	th	Axe Lv.1
+Lv.1 Axe	tr	Seviye 1 Balta
+Lv.1 Book	de	Buch Lv. 1
+Lv.1 Book	es	Libro de nivel 1
+Lv.1 Book	fr	Tome niv. 1
+Lv.1 Book	th	Book Lv.1
+Lv.1 Book	tr	Seviye 1 Kitap
+Lv.1 Bow	de	Bogen Lv. 1
+Lv.1 Bow	es	Arco de nivel 1
+Lv.1 Bow	fr	Arc (arme) niv. 1
+Lv.1 Bow	th	Bow Lv.1
+Lv.1 Bow	tr	Seviye 1 Yay
+Lv.1 Clip	de	Haarklammer Lv. 1
+Lv.1 Clip	es	Clip de nivel 1
+Lv.1 Clip	fr	Clip niv. 1
+Lv.1 Clip	th	Clip Lv.1
+Lv.1 Clip	tr	Seviye 1 Kıskaç
 Lv.1 Cookbook	de	Rezeptbuch Lv. 1
 Lv.1 Cookbook	es	Libro de cocina de nivel 1
 Lv.1 Cookbook	fr	Livre de recettes niv. 1
 Lv.1 Cookbook	tr	Seviye 1 Tarif Kitabı
+Lv.1 Dagger	de	Dolch Lv. 1
+Lv.1 Dagger	es	Daga de nivel 1
+Lv.1 Dagger	fr	Poignard niv. 1
+Lv.1 Dagger	th	Dagger Lv.1
+Lv.1 Dagger	tr	Seviye 1 Hançer
+Lv.1 Earring Shadow	de	Ohrring-Schatten Lv. 1
+Lv.1 Earring Shadow	es	Pendiente de Sombra de nivel 1
+Lv.1 Earring Shadow	fr	Boucles d’oreilles d'ombre niv. 1
+Lv.1 Earring Shadow	id	Lv.1 Shadow Earring
+Lv.1 Earring Shadow	th	Earring Shadow Lv.1
+Lv.1 Earring Shadow	tr	Seviye 1 Küpe Gölgesi
 Lv.1 Frost Diver	de	Frost Diver Lv. 1
 Lv.1 Frost Diver	es	Inmersión de Escarcha nivel 1
 Lv.1 Frost Diver	fr	Frost Diver niv. 1
 Lv.1 Frost Diver	th	Frost Diver Lv.1
 Lv.1 Frost Diver	tr	Frost Diver Sv.1
+Lv.1 Gatling Gun	de	Gatlinggewehr Lv. 1
+Lv.1 Gatling Gun	es	Ametralladora Gatling de nivel 1
+Lv.1 Gatling Gun	fr	Mitrailleuse Gatling niv. 1
+Lv.1 Gatling Gun	th	Gatling Gun Lv.1
+Lv.1 Gatling Gun	tr	Seviye 1 Gatling Gun
+Lv.1 Glasses	de	Brille Lv. 1
+Lv.1 Glasses	es	Gafas de nivel 1
+Lv.1 Glasses	fr	Lunettes niv. 1
+Lv.1 Glasses	th	Glasses Lv.1
+Lv.1 Glasses	tr	Seviye 1 Gözlük
+Lv.1 Grenade Launcher	de	Granatwerfer Lv. 1
+Lv.1 Grenade Launcher	es	Lanzagranadas de nivel 1
+Lv.1 Grenade Launcher	fr	Lance-grenades niv. 1
+Lv.1 Grenade Launcher	th	Grenade Launcher Lv.1
+Lv.1 Grenade Launcher	tr	Seviye 1 El Bombası Fırlatıcısı
+Lv.1 Hat	de	Hut Lv. 1
+Lv.1 Hat	es	Sombrero de nivel 1
+Lv.1 Hat	fr	Chapeau niv. 1
+Lv.1 Hat	th	Hat Lv.1
+Lv.1 Hat	tr	Seviye 1 Şapka
+Lv.1 Hood	de	Kapuze Lv. 1
+Lv.1 Hood	es	Capucha de nivel 1
+Lv.1 Hood	fr	Capuche niv. 1
+Lv.1 Hood	th	Hood Lv.1
+Lv.1 Hood	tr	Seviye 1 Kapüşon
+Lv.1 Huuma Shuriken	de	Huuma-Shuriken Lv. 1
+Lv.1 Huuma Shuriken	es	Huuma Shuriken de nivel 1
+Lv.1 Huuma Shuriken	fr	Shuriken Huuma niv. 1
+Lv.1 Huuma Shuriken	th	Huuma Shuriken Lv.1
+Lv.1 Huuma Shuriken	tr	Seviye 1 Fuma Shuriken
+Lv.1 Katar	de	Katar Lv. 1
+Lv.1 Katar	es	Katar de nivel 1
+Lv.1 Katar	fr	Katar niv. 1
+Lv.1 Katar	th	Katar Lv.1
+Lv.1 Katar	tr	Seviye 1 Katar
+Lv.1 Knuckle	de	Faust Lv. 1
+Lv.1 Knuckle	es	Puño de Acero de nivel 1
+Lv.1 Knuckle	fr	Poing américain niv. 1
+Lv.1 Knuckle	th	Fist Lv.1
+Lv.1 Knuckle	tr	Seviye 1 Knuckle
+Lv.1 Mace	de	Streitkolben Lv. 1
+Lv.1 Mace	es	Maza de nivel 1
+Lv.1 Mace	fr	Masse d’armes niv. 1
+Lv.1 Mace	th	Mace Lv.1
+Lv.1 Mace	tr	Seviye 1 Topuz
+Lv.1 Mask	de	Maske Lv. 1
+Lv.1 Mask	es	Máscara de nivel 1
+Lv.1 Mask	fr	Masque niv. 1
+Lv.1 Mask	th	Mask Lv.1
+Lv.1 Mask	tr	Seviye 1 Maske
+Lv.1 Musical Instrument	de	Musikinstrument Lv. 1
+Lv.1 Musical Instrument	es	Instrumento Musical de nivel 1
+Lv.1 Musical Instrument	fr	Instrument de musique niv. 1
+Lv.1 Musical Instrument	th	Instrument Lv.1
+Lv.1 Musical Instrument	tr	Seviye 1 Enstrüman
+Lv.1 One-Handed Spear	de	Einhandspeer Lv. 1
+Lv.1 One-Handed Spear	es	Lanza de una mano de nivel 1
+Lv.1 One-Handed Spear	fr	Lance à une main niv. 1
+Lv.1 One-Handed Spear	th	One-Handed Spear Lv.1
+Lv.1 One-Handed Spear	tr	Seviye 1 Tek Elli Mızrak
+Lv.1 One-Handed Sword	de	Einhandschwert Lv. 1
+Lv.1 One-Handed Sword	es	Espada de una mano de nivel 1
+Lv.1 One-Handed Sword	fr	Épée à une main niv. 1
+Lv.1 One-Handed Sword	th	One-Handed Sword Lv.1
+Lv.1 One-Handed Sword	tr	Seviye 1 Tek Elli Kılıç
+Lv.1 Pendant Shadow	de	Anhänger-Schatten Lv. 1
+Lv.1 Pendant Shadow	es	Colgante de Sombra de nivel 1
+Lv.1 Pendant Shadow	fr	Pendentif d'ombre niv. 1
+Lv.1 Pendant Shadow	id	Lv.1 Shadow Pendant
+Lv.1 Pendant Shadow	th	Pendant Shadow Lv.1
+Lv.1 Pendant Shadow	tr	Seviye 1 Kolye Gölgesi
+Lv.1 Revolver	de	Revolver Lv. 1
+Lv.1 Revolver	es	Revólver de nivel 1
+Lv.1 Revolver	fr	Revolver niv. 1
+Lv.1 Revolver	th	Revolver Lv.1
+Lv.1 Revolver	tr	Seviye 1 Revolver
+Lv.1 Rifle	de	Gewehr Lv. 1
+Lv.1 Rifle	es	Rifle de nivel 1
+Lv.1 Rifle	fr	Fusil niv. 1
+Lv.1 Rifle	th	Rifle Lv.1
+Lv.1 Rifle	tr	Seviye 1 Tüfek
+Lv.1 Sandals	de	Sandalen Lv. 1
+Lv.1 Sandals	es	Sandalias de nivel 1
+Lv.1 Sandals	fr	Sandales niv. 1
+Lv.1 Sandals	th	Sandals Lv.1
+Lv.1 Sandals	tr	Seviye 1 Sandallar
+Lv.1 Shield	de	Schild Lv. 1
+Lv.1 Shield	es	Escudo de nivel 1
+Lv.1 Shield	fr	Écu niv. 1
+Lv.1 Shield	th	Shield Lv.1
+Lv.1 Shield	tr	Seviye 1 Kalkan
+Lv.1 Shield Shadow	de	Schild-Schatten Lv. 1
+Lv.1 Shield Shadow	es	Escudo de Sombra de nivel 1
+Lv.1 Shield Shadow	fr	Bouclier d'ombre niv. 1
+Lv.1 Shield Shadow	id	Lv.1 Shadow Shield
+Lv.1 Shield Shadow	th	Shield Shadow Lv.1
+Lv.1 Shield Shadow	tr	Seviye 1 Kalkan Gölgesi
+Lv.1 Shirt	de	Hemd Lv. 1
+Lv.1 Shirt	es	Camisa de nivel 1
+Lv.1 Shirt	fr	Chemise niv. 1
+Lv.1 Shirt	id	Lv.1 Kemeja
+Lv.1 Shirt	th	Shirt Lv.1
+Lv.1 Shirt	tr	Seviye 1 Gömlek
+Lv.1 Shoes Shadow	de	Schuh-Schatten Lv. 1
+Lv.1 Shoes Shadow	es	Zapatos de Sombra de nivel 1
+Lv.1 Shoes Shadow	fr	Chaussures d'ombre niv. 1
+Lv.1 Shoes Shadow	id	Lv.1 Shadow Shoes
+Lv.1 Shoes Shadow	th	Shoes Shadow Lv.1
+Lv.1 Shoes Shadow	tr	Seviye 1 Ayakkabı Gölgesi
+Lv.1 Shotgun	de	Schrotflinte Lv. 1
+Lv.1 Shotgun	es	Escopeta de nivel 1
+Lv.1 Shotgun	fr	Fusil à pompe niv. 1
+Lv.1 Shotgun	th	Shotgun Lv.1
+Lv.1 Shotgun	tr	Seviye 1 Pompalı Tüfek
+Lv.1 Staff	de	Stab Lv. 1
+Lv.1 Staff	es	Bastón de nivel 1
+Lv.1 Staff	fr	Canne niv. 1
+Lv.1 Staff	th	Staff Lv.1
+Lv.1 Staff	tr	Seviye 1 Asa
+Lv.1 Two-Handed Axe	de	Zweihandaxt Lv. 1
+Lv.1 Two-Handed Axe	es	Hacha a dos manos de nivel 1
+Lv.1 Two-Handed Axe	fr	Hache à deux mains niv. 1
+Lv.1 Two-Handed Axe	th	Two-Handed Axe Lv.1
+Lv.1 Two-Handed Axe	tr	Seviye 1 Çift Elli Balta
+Lv.1 Two-Handed Spear	de	Zweihandspeer Lv. 1
+Lv.1 Two-Handed Spear	es	Lanza a dos manos de nivel 1
+Lv.1 Two-Handed Spear	fr	Lance à deux mains niv. 1
+Lv.1 Two-Handed Spear	th	Two-Handed Spear Lv.1
+Lv.1 Two-Handed Spear	tr	Seviye 1 Çift Elli Mızrak
+Lv.1 Two-Handed Staff	de	Zweihandstab Lv. 1
+Lv.1 Two-Handed Staff	es	Bastón a dos manos de nivel 1
+Lv.1 Two-Handed Staff	fr	Bâton à deux mains niv. 1
+Lv.1 Two-Handed Staff	th	Two-Handed Staff Lv.1
+Lv.1 Two-Handed Staff	tr	Seviye 1 Çift Elli Asa
+Lv.1 Two-Handed Sword	de	Zweihandschwert Lv. 1
+Lv.1 Two-Handed Sword	es	Espada a dos manos de nivel 1
+Lv.1 Two-Handed Sword	fr	Épée à deux mains niv. 1
+Lv.1 Two-Handed Sword	th	Two-Handed Sword Lv.1
+Lv.1 Two-Handed Sword	tr	Seviye 1 Çift Elli Kılıç
+Lv.1 Weapon Shadow	de	Waffen-Schatten Lv. 1
+Lv.1 Weapon Shadow	es	Arma de Sombra de nivel 1
+Lv.1 Weapon Shadow	fr	Arme d'ombre niv. 1
+Lv.1 Weapon Shadow	id	Lv.1 Shadow Weapon
+Lv.1 Weapon Shadow	th	Weapon Shadow Lv.1
+Lv.1 Weapon Shadow	tr	Seviye 1 Silah Gölgesi
+Lv.1 Whip	de	Peitsche Lv. 1
+Lv.1 Whip	es	Látigo de nivel 1
+Lv.1 Whip	fr	Fouet niv. 1
+Lv.1 Whip	th	Whip Lv.1
+Lv.1 Whip	tr	Seviye 1 Kamçı
 Lv.10 Blessing Scroll	de	Segen-Schriftrolle Lv. 10
 Lv.10 Blessing Scroll	es	Pergamino de Bendición Nv. 10
 Lv.10 Blessing Scroll	fr	Parchemin de Bénédiction niv. 10
@@ -5452,14 +5709,185 @@ Lv.10 Increase AGI Scroll	es	Pergamino de Aumentar Agilidad nivel 10
 Lv.10 Increase AGI Scroll	fr	Parchemin d'augmentation d'agilité niv. 10
 Lv.10 Increase AGI Scroll	th	Increase AGI Scroll Lv.10
 Lv.10 Increase AGI Scroll	tr	Çeviklik Artışı Seviye 10 Parşömeni
+Lv.2 Axe	de	Axt Lv. 2
+Lv.2 Axe	es	Hacha de nivel 2
+Lv.2 Axe	fr	Hachette niv. 2
+Lv.2 Axe	th	Axe Lv.2
+Lv.2 Axe	tr	Seviye 2 Balta
+Lv.2 Book	de	Buch Lv. 2
+Lv.2 Book	es	Libro de nivel 2
+Lv.2 Book	fr	Tome niv. 2
+Lv.2 Book	th	Book Lv.2
+Lv.2 Book	tr	Seviye 2 Kitap
+Lv.2 Bow	de	Bogen Lv. 2
+Lv.2 Bow	es	Arco de nivel 2
+Lv.2 Bow	fr	Arc (arme) niv. 2
+Lv.2 Bow	th	Bow Lv.2
+Lv.2 Bow	tr	Seviye 2 Yay
+Lv.2 Clip	de	Haarklammer Lv. 2
+Lv.2 Clip	es	Clip de nivel 2
+Lv.2 Clip	fr	Clip niv. 2
+Lv.2 Clip	th	Clip Lv.2
+Lv.2 Clip	tr	Seviye 2 Kıskaç
 Lv.2 Cookbook	de	Rezeptbuch Lv. 2
 Lv.2 Cookbook	es	Libro de cocina de nivel 2
 Lv.2 Cookbook	fr	Livre de recettes niv. 2
 Lv.2 Cookbook	tr	Tarif Kitabı Seviye 2
+Lv.2 Dagger	de	Dolch Lv. 2
+Lv.2 Dagger	es	Daga de nivel 2
+Lv.2 Dagger	fr	Poignard niv. 2
+Lv.2 Dagger	th	Dagger Lv.2
+Lv.2 Dagger	tr	Seviye 2 Hançer
+Lv.2 Gatling Gun	de	Gatlinggewehr Lv. 2
+Lv.2 Gatling Gun	es	Ametralladora Gatling de nivel 2
+Lv.2 Gatling Gun	fr	Mitrailleuse Gatling niv. 2
+Lv.2 Gatling Gun	th	Gatling Gun Lv.2
+Lv.2 Gatling Gun	tr	Seviye 2 Gatling Gun
+Lv.2 Glasses	de	Brille Lv. 2
+Lv.2 Glasses	es	Gafas de nivel 2
+Lv.2 Glasses	fr	Lunettes niv. 2
+Lv.2 Glasses	th	Glasses Lv.2
+Lv.2 Glasses	tr	Seviye 2 Gözlük
+Lv.2 Grenade Launcher	de	Granatwerfer Lv. 2
+Lv.2 Grenade Launcher	es	Lanzagranadas de nivel 2
+Lv.2 Grenade Launcher	fr	Lance-grenades niv. 2
+Lv.2 Grenade Launcher	th	Grenade Launcher Lv.2
+Lv.2 Grenade Launcher	tr	Seviye 2 El Bombası Fırlatıcısı
+Lv.2 Hat	de	Hut Lv. 2
+Lv.2 Hat	es	Sombrero de nivel 2
+Lv.2 Hat	fr	Chapeau niv. 2
+Lv.2 Hat	th	Hat Lv.2
+Lv.2 Hat	tr	Seviye 2 Şapka
+Lv.2 Hood	de	Kapuze Lv. 2
+Lv.2 Hood	es	Capucha de nivel 2
+Lv.2 Hood	fr	Capuche niv. 2
+Lv.2 Hood	th	Hood Lv.2
+Lv.2 Hood	tr	Seviye 2 Kapüşon
+Lv.2 Huuma Shuriken	de	Huuma-Shuriken Lv. 2
+Lv.2 Huuma Shuriken	es	Huuma Shuriken de nivel 2
+Lv.2 Huuma Shuriken	fr	Shuriken Huuma niv. 2
+Lv.2 Huuma Shuriken	th	Huuma Shuriken Lv.2
+Lv.2 Huuma Shuriken	tr	Seviye 2 Fuma Shuriken
+Lv.2 Katar	de	Katar Lv. 2
+Lv.2 Katar	es	Katar de nivel 2
+Lv.2 Katar	fr	Katar niv. 2
+Lv.2 Katar	th	Katar Lv.2
+Lv.2 Katar	tr	Seviye 2 Katar
+Lv.2 Knuckle	de	Faust Lv. 2
+Lv.2 Knuckle	es	Puño de Acero de nivel 2
+Lv.2 Knuckle	fr	Poing américain niv. 2
+Lv.2 Knuckle	th	Fist Lv.2
+Lv.2 Knuckle	tr	Seviye 2 Knuckle
+Lv.2 Mace	de	Streitkolben Lv. 2
+Lv.2 Mace	es	Maza de nivel 2
+Lv.2 Mace	fr	Masse d’armes niv. 2
+Lv.2 Mace	th	Mace Lv.2
+Lv.2 Mace	tr	Seviye 2 Topuz
+Lv.2 Mask	de	Maske Lv. 2
+Lv.2 Mask	es	Máscara de nivel 2
+Lv.2 Mask	fr	Masque niv. 2
+Lv.2 Mask	th	Mask Lv.2
+Lv.2 Mask	tr	Seviye 2 Maske
+Lv.2 Musical Instrument	de	Musikinstrument Lv. 2
+Lv.2 Musical Instrument	es	Instrumento Musical de nivel 2
+Lv.2 Musical Instrument	fr	Instrument de musique niv. 2
+Lv.2 Musical Instrument	th	Instrument Lv.2
+Lv.2 Musical Instrument	tr	Seviye 2 Enstrüman
+Lv.2 One-Handed Spear	de	Einhandspeer Lv. 2
+Lv.2 One-Handed Spear	es	Lanza de una mano de nivel 2
+Lv.2 One-Handed Spear	fr	Lance à une main niv. 2
+Lv.2 One-Handed Spear	th	One-Handed Spear Lv.2
+Lv.2 One-Handed Spear	tr	Seviye 2 Tek Elli Mızrak
+Lv.2 One-Handed Sword	de	Einhandschwert Lv. 2
+Lv.2 One-Handed Sword	es	Espada de una mano de nivel 2
+Lv.2 One-Handed Sword	fr	Épée à une main niv. 2
+Lv.2 One-Handed Sword	th	One-Handed Sword Lv.2
+Lv.2 One-Handed Sword	tr	Seviye 2 Tek Elli Kılıç
+Lv.2 Revolver	de	Revolver Lv. 2
+Lv.2 Revolver	es	Revólver de nivel 2
+Lv.2 Revolver	fr	Revolver niv. 2
+Lv.2 Revolver	th	Revolver Lv.2
+Lv.2 Revolver	tr	Seviye 2 Revolver
+Lv.2 Rifle	de	Gewehr Lv. 2
+Lv.2 Rifle	es	Rifle de nivel 2
+Lv.2 Rifle	fr	Fusil niv. 2
+Lv.2 Rifle	th	Rifle Lv.2
+Lv.2 Rifle	tr	Seviye 2 Tüfek
+Lv.2 Sandals	de	Sandalen Lv. 2
+Lv.2 Sandals	es	Sandalias de nivel 2
+Lv.2 Sandals	fr	Sandales niv. 2
+Lv.2 Sandals	th	Sandals Lv.2
+Lv.2 Sandals	tr	Seviye 2 Sandallar
+Lv.2 Shield	de	Schild Lv. 2
+Lv.2 Shield	es	Escudo de nivel 2
+Lv.2 Shield	fr	Écu niv. 2
+Lv.2 Shield	th	Shield Lv.2
+Lv.2 Shield	tr	Seviye 2 Kalkan
+Lv.2 Shirt	de	Hemd Lv. 2
+Lv.2 Shirt	es	Camisa de nivel 2
+Lv.2 Shirt	fr	Chemise niv. 2
+Lv.2 Shirt	id	Lv.2 Kemeja
+Lv.2 Shirt	th	Shirt Lv.2
+Lv.2 Shirt	tr	Seviye 2 Gömlek
+Lv.2 Shotgun	de	Schrotflinte Lv. 2
+Lv.2 Shotgun	es	Escopeta de nivel 2
+Lv.2 Shotgun	fr	Fusil à pompe niv. 2
+Lv.2 Shotgun	th	Shotgun Lv.2
+Lv.2 Shotgun	tr	Seviye 2 Pompalı Tüfek
+Lv.2 Staff	de	Stab Lv. 2
+Lv.2 Staff	es	Bastón de nivel 2
+Lv.2 Staff	fr	Canne niv. 2
+Lv.2 Staff	th	Staff Lv.2
+Lv.2 Staff	tr	Seviye 2 Asa
+Lv.2 Two-Handed Axe	de	Zweihandaxt Lv. 2
+Lv.2 Two-Handed Axe	es	Hacha a dos manos de nivel 2
+Lv.2 Two-Handed Axe	fr	Hache à deux mains niv. 2
+Lv.2 Two-Handed Axe	th	Two-Handed Axe Lv.2
+Lv.2 Two-Handed Axe	tr	Seviye 2 Çift Elli Balta
+Lv.2 Two-Handed Spear	de	Zweihandspeer Lv. 2
+Lv.2 Two-Handed Spear	es	Lanza a dos manos de nivel 2
+Lv.2 Two-Handed Spear	fr	Lance à deux mains niv. 2
+Lv.2 Two-Handed Spear	th	Two-Handed Spear Lv.2
+Lv.2 Two-Handed Spear	tr	Seviye 2 Çift Elli Mızrak
+Lv.2 Two-Handed Staff	de	Zweihandstab Lv. 2
+Lv.2 Two-Handed Staff	es	Bastón a dos manos de nivel 2
+Lv.2 Two-Handed Staff	fr	Bâton à deux mains niv. 2
+Lv.2 Two-Handed Staff	th	Two-Handed Staff Lv.2
+Lv.2 Two-Handed Staff	tr	Seviye 2 Çift Elli Asa
+Lv.2 Two-Handed Sword	de	Zweihandschwert Lv. 2
+Lv.2 Two-Handed Sword	es	Espada a dos manos de nivel 2
+Lv.2 Two-Handed Sword	fr	Épée à deux mains niv. 2
+Lv.2 Two-Handed Sword	th	Two-Handed Sword Lv.2
+Lv.2 Two-Handed Sword	tr	Seviye 2 Çift Elli Kılıç
+Lv.2 Whip	de	Peitsche Lv. 2
+Lv.2 Whip	es	Látigo de nivel 2
+Lv.2 Whip	fr	Fouet niv. 2
+Lv.2 Whip	th	Whip Lv.2
+Lv.2 Whip	tr	Seviye 2 Kamçı
+Lv.3 Axe	de	Axt Lv. 3
+Lv.3 Axe	es	Hacha de nivel 3
+Lv.3 Axe	fr	Hachette niv. 3
+Lv.3 Axe	th	Axe Lv.3
+Lv.3 Axe	tr	Seviye 3 Balta
+Lv.3 Book	de	Buch Lv. 3
+Lv.3 Book	es	Libro de nivel 3
+Lv.3 Book	fr	Tome niv. 3
+Lv.3 Book	th	Book Lv.3
+Lv.3 Book	tr	Seviye 3 Kitap
+Lv.3 Bow	de	Bogen Lv. 3
+Lv.3 Bow	es	Arco de nivel 3
+Lv.3 Bow	fr	Arc (arme) niv. 3
+Lv.3 Bow	th	Bow Lv.3
+Lv.3 Bow	tr	Seviye 3 Yay
 Lv.3 Cookbook	de	Rezeptbuch Lv. 3
 Lv.3 Cookbook	es	Libro de cocina de nivel 3
 Lv.3 Cookbook	fr	Livre de recettes niv. 3
 Lv.3 Cookbook	tr	Tarif Kitabı Seviye 3
+Lv.3 Dagger	de	Dolch Lv. 3
+Lv.3 Dagger	es	Daga de nivel 3
+Lv.3 Dagger	fr	Poignard niv. 3
+Lv.3 Dagger	th	Dagger Lv.3
+Lv.3 Dagger	tr	Seviye 3 Hançer
 Lv.3 Earth Spike	de	Erddorn Lv. 3
 Lv.3 Earth Spike	es	Púa de tierra Nv.3
 Lv.3 Earth Spike	fr	Pique de terre niv. 3
@@ -5470,30 +5898,245 @@ Lv.3 Fire Bolt	es	Rayo de Fuego nivel 3
 Lv.3 Fire Bolt	fr	Éclair de feu niv. 3
 Lv.3 Fire Bolt	th	Fire Bolt Lv.3
 Lv.3 Fire Bolt	tr	Alev Oku Seviye 3
+Lv.3 Gatling Gun	de	Gatlinggewehr Lv. 3
+Lv.3 Gatling Gun	es	Ametralladora Gatling de nivel 3
+Lv.3 Gatling Gun	fr	Mitrailleuse Gatling niv. 3
+Lv.3 Gatling Gun	th	Gatling Gun Lv.3
+Lv.3 Gatling Gun	tr	Seviye 3 Gatling Gun
+Lv.3 Grenade Launcher	de	Granatwerfer Lv. 3
+Lv.3 Grenade Launcher	es	Lanzagranadas de nivel 3
+Lv.3 Grenade Launcher	fr	Lance-grenades niv. 3
+Lv.3 Grenade Launcher	th	Grenade Launcher Lv.3
+Lv.3 Grenade Launcher	tr	Seviye 3 El Bombası Fırlatıcısı
 Lv.3 Heal	de	Heilen Lv. 3
 Lv.3 Heal	es	Curación nivel 3
 Lv.3 Heal	fr	Soin niv. 3
 Lv.3 Heal	th	Heal Lv.3
 Lv.3 Heal	tr	İyileştirme Seviye 3
+Lv.3 Huuma Shuriken	de	Huuma-Shuriken Lv. 3
+Lv.3 Huuma Shuriken	es	Huuma Shuriken de nivel 3
+Lv.3 Huuma Shuriken	fr	Shuriken Huuma niv. 3
+Lv.3 Huuma Shuriken	th	Huuma Shuriken Lv.3
+Lv.3 Huuma Shuriken	tr	Seviye 3 Fuma Shuriken
+Lv.3 Katar	de	Katar Lv. 3
+Lv.3 Katar	es	Katar de nivel 3
+Lv.3 Katar	fr	Katar niv. 3
+Lv.3 Katar	th	Katar Lv.3
+Lv.3 Katar	tr	Seviye 3 Katar
+Lv.3 Knuckle	de	Faust Lv. 3
+Lv.3 Knuckle	es	Puño de Acero de nivel 3
+Lv.3 Knuckle	fr	Poing américain niv. 3
+Lv.3 Knuckle	th	Fist Lv.3
+Lv.3 Knuckle	tr	Seviye 3 Knuckle
 Lv.3 Lightning Bolt	de	Lightning Bolt Lv. 3
 Lv.3 Lightning Bolt	es	Relámpago de nivel 3
 Lv.3 Lightning Bolt	fr	Éclair niv. 3
 Lv.3 Lightning Bolt	th	Lightening Bolt Lv.3
 Lv.3 Lightning Bolt	tr	Yıldırım Oku Seviye 3
+Lv.3 Mace	de	Streitkolben Lv. 3
+Lv.3 Mace	es	Maza de nivel 3
+Lv.3 Mace	fr	Masse d’armes niv. 3
+Lv.3 Mace	th	Mace Lv.3
+Lv.3 Mace	tr	Seviye 3 Topuz
+Lv.3 Musical Instrument	de	Musikinstrument Lv. 3
+Lv.3 Musical Instrument	es	Instrumento Musical de nivel 3
+Lv.3 Musical Instrument	fr	Instrument de musique niv. 3
+Lv.3 Musical Instrument	th	Instrument Lv.3
+Lv.3 Musical Instrument	tr	Seviye 3 Enstrüman
+Lv.3 One-Handed Spear	de	Einhandspeer Lv. 3
+Lv.3 One-Handed Spear	es	Lanza de una mano de nivel 3
+Lv.3 One-Handed Spear	fr	Lance à une main niv. 3
+Lv.3 One-Handed Spear	th	One-Handed Spear Lv.3
+Lv.3 One-Handed Spear	tr	Seviye 3 Tek Elli Mızrak
+Lv.3 One-Handed Sword	de	Einhandschwert Lv. 3
+Lv.3 One-Handed Sword	es	Espada de una mano de nivel 3
+Lv.3 One-Handed Sword	fr	Épée à une main niv. 3
+Lv.3 One-Handed Sword	th	One-Handed Sword Lv.3
+Lv.3 One-Handed Sword	tr	Seviye 3 Tek Elli Kılıç
+Lv.3 Revolver	de	Revolver Lv. 3
+Lv.3 Revolver	es	Revólver de nivel 3
+Lv.3 Revolver	fr	Revolver niv. 3
+Lv.3 Revolver	th	Revolver Lv.3
+Lv.3 Revolver	tr	Seviye 3 Revolver
+Lv.3 Rifle	de	Gewehr Lv. 3
+Lv.3 Rifle	es	Rifle de nivel 3
+Lv.3 Rifle	fr	Fusil niv. 3
+Lv.3 Rifle	th	Rifle Lv.3
+Lv.3 Rifle	tr	Seviye 3 Tüfek
+Lv.3 Shotgun	de	Schrotflinte Lv. 3
+Lv.3 Shotgun	es	Escopeta de nivel 3
+Lv.3 Shotgun	fr	Fusil à pompe niv. 3
+Lv.3 Shotgun	th	Shotgun Lv.3
+Lv.3 Shotgun	tr	Seviye 3 Pompalı Tüfek
 Lv.3 Soul Strike	de	Seelenschlag Lv. 3
 Lv.3 Soul Strike	es	Golpe de Alma Nv. 3
 Lv.3 Soul Strike	fr	Frappe de l'âme niv. 3
 Lv.3 Soul Strike	th	Soul Strike Lv.3
 Lv.3 Soul Strike	tr	Ruh Darbesi Sv.3
+Lv.3 Staff	de	Stab Lv. 3
+Lv.3 Staff	es	Bastón de nivel 3
+Lv.3 Staff	fr	Canne niv. 3
+Lv.3 Staff	th	Staff Lv.3
+Lv.3 Staff	tr	Seviye 3 Asa
+Lv.3 Two-Handed Axe	de	Zweihandaxt Lv. 3
+Lv.3 Two-Handed Axe	es	Hacha a dos manos de nivel 3
+Lv.3 Two-Handed Axe	fr	Hache à deux mains niv. 3
+Lv.3 Two-Handed Axe	th	Two-Handed Axe Lv.3
+Lv.3 Two-Handed Axe	tr	Seviye 3 Çift Elli Balta
+Lv.3 Two-Handed Spear	de	Zweihandspeer Lv. 3
+Lv.3 Two-Handed Spear	es	Lanza a dos manos de nivel 3
+Lv.3 Two-Handed Spear	fr	Lance à deux mains niv. 3
+Lv.3 Two-Handed Spear	th	Two-Handed Spear Lv.3
+Lv.3 Two-Handed Spear	tr	Seviye 3 Çift Elli Mızrak
+Lv.3 Two-Handed Staff	de	Zweihandstab Lv. 3
+Lv.3 Two-Handed Staff	es	Bastón a dos manos de nivel 3
+Lv.3 Two-Handed Staff	fr	Bâton à deux mains niv. 3
+Lv.3 Two-Handed Staff	th	Two-Handed Staff Lv.3
+Lv.3 Two-Handed Staff	tr	Seviye 3 Çift Elli Asa
+Lv.3 Two-Handed Sword	de	Zweihandschwert Lv. 3
+Lv.3 Two-Handed Sword	es	Espada a dos manos de nivel 3
+Lv.3 Two-Handed Sword	fr	Épée à deux mains niv. 3
+Lv.3 Two-Handed Sword	th	Two-Handed Sword Lv.3
+Lv.3 Two-Handed Sword	tr	Seviye 3 Çift Elli Kılıç
+Lv.3 Whip	de	Peitsche Lv. 3
+Lv.3 Whip	es	Látigo de nivel 3
+Lv.3 Whip	fr	Fouet niv. 3
+Lv.3 Whip	th	Whip Lv.3
+Lv.3 Whip	tr	Seviye 3 Kamçı
+Lv.4 Axe	de	Axt Lv. 4
+Lv.4 Axe	es	Hacha de nivel 4
+Lv.4 Axe	fr	Hachette niv. 4
+Lv.4 Axe	th	Axe Lv.4
+Lv.4 Axe	tr	Seviye 4 Balta
+Lv.4 Book	de	Buch Lv. 4
+Lv.4 Book	es	Libro de nivel 4
+Lv.4 Book	fr	Tome niv. 4
+Lv.4 Book	th	Book Lv.4
+Lv.4 Book	tr	Seviye 4 Kitap
+Lv.4 Bow	de	Bogen Lv. 4
+Lv.4 Bow	es	Arco de nivel 4
+Lv.4 Bow	fr	Arc (arme) niv. 4
+Lv.4 Bow	th	Bow Lv.4
+Lv.4 Bow	tr	Seviye 4 Yay
 Lv.4 Cookbook	de	Rezeptbuch Lv. 4
 Lv.4 Cookbook	es	Libro de cocina de nivel 4
 Lv.4 Cookbook	fr	Livre de recettes niv. 4
 Lv.4 Cookbook	tr	Tarif Kitabı Seviye 4
+Lv.4 Dagger	de	Dolch Lv. 4
+Lv.4 Dagger	es	Daga de nivel 4
+Lv.4 Dagger	fr	Poignard niv. 4
+Lv.4 Dagger	th	Dagger Lv.4
+Lv.4 Dagger	tr	Seviye 4 Hançer
+Lv.4 Gatling Gun	de	Gatlinggewehr Lv. 4
+Lv.4 Gatling Gun	es	Ametralladora Gatling de nivel 4
+Lv.4 Gatling Gun	fr	Mitrailleuse Gatling niv. 4
+Lv.4 Gatling Gun	th	Gatling Gun Lv.4
+Lv.4 Gatling Gun	tr	Seviye 4 Gatling Gun
+Lv.4 Grenade Launcher	de	Granatwerfer Lv. 4
+Lv.4 Grenade Launcher	es	Lanzagranadas de nivel 4
+Lv.4 Grenade Launcher	fr	Lance-grenades niv. 4
+Lv.4 Grenade Launcher	th	Grenade Launcher Lv.4
+Lv.4 Grenade Launcher	tr	Seviye 4 El Bombası Fırlatıcısı
+Lv.4 Huuma Shuriken	de	Huuma-Shuriken Lv. 4
+Lv.4 Huuma Shuriken	es	Huuma Shuriken de nivel 4
+Lv.4 Huuma Shuriken	fr	Shuriken Huuma niv. 4
+Lv.4 Huuma Shuriken	th	Huuma Shuriken Lv.4
+Lv.4 Huuma Shuriken	tr	Seviye 4 Fuma Shuriken
+Lv.4 Katar	de	Katar Lv. 4
+Lv.4 Katar	es	Katar de nivel 4
+Lv.4 Katar	fr	Katar niv. 4
+Lv.4 Katar	th	Katar Lv.4
+Lv.4 Katar	tr	Seviye 4 Katar
+Lv.4 Knuckle	de	Faust Lv. 4
+Lv.4 Knuckle	es	Puño de Acero de nivel 4
+Lv.4 Knuckle	fr	Poing américain niv. 4
+Lv.4 Knuckle	th	Fist Lv.4
+Lv.4 Knuckle	tr	Seviye 4 Knuckle
+Lv.4 Mace	de	Streitkolben Lv. 4
+Lv.4 Mace	es	Maza de nivel 4
+Lv.4 Mace	fr	Masse d’armes niv. 4
+Lv.4 Mace	th	Mace Lv.4
+Lv.4 Mace	tr	Seviye 4 Topuz
+Lv.4 Musical Instrument	de	Musikinstrument Lv. 4
+Lv.4 Musical Instrument	es	Instrumento Musical de nivel 4
+Lv.4 Musical Instrument	fr	Instrument de musique niv. 4
+Lv.4 Musical Instrument	th	Instrument Lv.4
+Lv.4 Musical Instrument	tr	Seviye 4 Enstrüman
+Lv.4 One-Handed Spear	de	Einhandspeer Lv. 4
+Lv.4 One-Handed Spear	es	Lanza de una mano de nivel 4
+Lv.4 One-Handed Spear	fr	Lance à une main niv. 4
+Lv.4 One-Handed Spear	th	One-Handed Spear Lv.4
+Lv.4 One-Handed Spear	tr	Seviye 4 Tek Elli Mızrak
+Lv.4 One-Handed Sword	de	Einhandschwert Lv. 4
+Lv.4 One-Handed Sword	es	Espada de una mano de nivel 4
+Lv.4 One-Handed Sword	fr	Épée à une main niv. 4
+Lv.4 One-Handed Sword	th	One-Handed Sword Lv.4
+Lv.4 One-Handed Sword	tr	Seviye 4 Tek Elli Kılıç
+Lv.4 Revolver	de	Revolver Lv. 4
+Lv.4 Revolver	es	Revólver de nivel 4
+Lv.4 Revolver	fr	Revolver niv. 4
+Lv.4 Revolver	th	Revolver Lv.4
+Lv.4 Revolver	tr	Seviye 4 Revolver
+Lv.4 Rifle	de	Gewehr Lv. 4
+Lv.4 Rifle	es	Rifle de nivel 4
+Lv.4 Rifle	fr	Fusil niv. 4
+Lv.4 Rifle	th	Rifle Lv.4
+Lv.4 Rifle	tr	Seviye 4 Tüfek
+Lv.4 Shotgun	de	Schrotflinte Lv. 4
+Lv.4 Shotgun	es	Escopeta de nivel 4
+Lv.4 Shotgun	fr	Fusil à pompe niv. 4
+Lv.4 Shotgun	th	Shotgun Lv.4
+Lv.4 Shotgun	tr	Seviye 4 Pompalı Tüfek
+Lv.4 Staff	de	Stab Lv. 4
+Lv.4 Staff	es	Bastón de nivel 4
+Lv.4 Staff	fr	Canne niv. 4
+Lv.4 Staff	th	Staff Lv.4
+Lv.4 Staff	tr	Seviye 4 Asa
+Lv.4 Two-Handed Axe	de	Zweihandaxt Lv. 4
+Lv.4 Two-Handed Axe	es	Hacha a dos manos de nivel 4
+Lv.4 Two-Handed Axe	fr	Hache à deux mains niv. 4
+Lv.4 Two-Handed Axe	th	Two-Handed Axe Lv.4
+Lv.4 Two-Handed Axe	tr	Seviye 4 Çift Elli Balta
+Lv.4 Two-Handed Spear	de	Zweihandspeer Lv. 4
+Lv.4 Two-Handed Spear	es	Lanza a dos manos de nivel 4
+Lv.4 Two-Handed Spear	fr	Lance à deux mains niv. 4
+Lv.4 Two-Handed Spear	th	Two-Handed Spear Lv.4
+Lv.4 Two-Handed Spear	tr	Seviye 4 Çift Elli Mızrak
+Lv.4 Two-Handed Staff	de	Zweihandstab Lv. 4
+Lv.4 Two-Handed Staff	es	Bastón a dos manos de nivel 4
+Lv.4 Two-Handed Staff	fr	Bâton à deux mains niv. 4
+Lv.4 Two-Handed Staff	th	Two-Handed Staff Lv.4
+Lv.4 Two-Handed Staff	tr	Seviye 4 Çift Elli Asa
+Lv.4 Two-Handed Sword	de	Zweihandschwert Lv. 4
+Lv.4 Two-Handed Sword	es	Espada a dos manos de nivel 4
+Lv.4 Two-Handed Sword	fr	Épée à deux mains niv. 4
+Lv.4 Two-Handed Sword	th	Two-Handed Sword Lv.4
+Lv.4 Two-Handed Sword	tr	Seviye 4 Çift Elli Kılıç
+Lv.4 Whip	de	Peitsche Lv. 4
+Lv.4 Whip	es	Látigo de nivel 4
+Lv.4 Whip	fr	Fouet niv. 4
+Lv.4 Whip	th	Whip Lv.4
+Lv.4 Whip	tr	Seviye 4 Kamçı
 Lv.5 Aspersio Scroll	de	Aspersio-Schriftrolle Lv. 5
 Lv.5 Aspersio Scroll	es	Pergamino de Aspersio Nv. 5
 Lv.5 Aspersio Scroll	fr	Parchemin d'Aspersio niv. 5
 Lv.5 Aspersio Scroll	th	Aspersio Scroll Lv.5
 Lv.5 Aspersio Scroll	tr	Aspersio Seviye 5 Parşömeni
+Lv.5 Axe	de	Axt Lv. 5
+Lv.5 Axe	es	Hacha de nivel 5
+Lv.5 Axe	fr	Hachette niv. 5
+Lv.5 Axe	th	Axe Lv.5
+Lv.5 Axe	tr	Seviye 5 Balta
+Lv.5 Book	de	Buch Lv. 5
+Lv.5 Book	es	Libro de nivel 5
+Lv.5 Book	fr	Tome niv. 5
+Lv.5 Book	th	Book Lv.5
+Lv.5 Book	tr	Seviye 5 Kitap
+Lv.5 Bow	de	Bogen Lv. 5
+Lv.5 Bow	es	Arco de nivel 5
+Lv.5 Bow	fr	Arc (arme) niv. 5
+Lv.5 Bow	th	Bow Lv.5
+Lv.5 Bow	tr	Seviye 5 Yay
 Lv.5 Cold Bolt	de	Kältebolt Lv. 5
 Lv.5 Cold Bolt	es	Lanzas de Hielo Nv. 5
 Lv.5 Cold Bolt	fr	Éclair de glace niv. 5
@@ -5503,6 +6146,11 @@ Lv.5 Cookbook	de	Rezeptbuch Lv. 5
 Lv.5 Cookbook	es	Libro de cocina de nivel 5
 Lv.5 Cookbook	fr	Livre de recettes niv. 5
 Lv.5 Cookbook	tr	Tarif Kitabı Seviye 5
+Lv.5 Dagger	de	Dolch Lv. 5
+Lv.5 Dagger	es	Daga de nivel 5
+Lv.5 Dagger	fr	Poignard niv. 5
+Lv.5 Dagger	th	Dagger Lv.5
+Lv.5 Dagger	tr	Seviye 5 Hançer
 Lv.5 Fire Bolt	de	Fire Bolt Lv. 5
 Lv.5 Fire Bolt	es	Rayo de Fuego nivel 5
 Lv.5 Fire Bolt	fr	Éclair de feu niv. 5
@@ -5518,16 +6166,106 @@ Lv.5 Frost Diver	es	Inmersión de Escarcha nivel 5
 Lv.5 Frost Diver	fr	Frost Diver niv. 5
 Lv.5 Frost Diver	th	Frost Diver Lv.5
 Lv.5 Frost Diver	tr	Frost Diver Sv.5
+Lv.5 Gatling Gun	de	Gatlinggewehr Lv. 5
+Lv.5 Gatling Gun	es	Ametralladora Gatling de nivel 5
+Lv.5 Gatling Gun	fr	Mitrailleuse Gatling niv. 5
+Lv.5 Gatling Gun	th	Gatling Gun Lv.5
+Lv.5 Gatling Gun	tr	Seviye 5 Gatling Gun
+Lv.5 Grenade Launcher	de	Granatwerfer Lv. 5
+Lv.5 Grenade Launcher	es	Lanzagranadas de nivel 5
+Lv.5 Grenade Launcher	fr	Lance-grenades niv. 5
+Lv.5 Grenade Launcher	th	Grenade Launcher Lv.5
+Lv.5 Grenade Launcher	tr	Seviye 5 El Bombası Fırlatıcısı
+Lv.5 Huuma Shuriken	de	Huuma-Shuriken Lv. 5
+Lv.5 Huuma Shuriken	es	Huuma Shuriken de nivel 5
+Lv.5 Huuma Shuriken	fr	Shuriken Huuma niv. 5
+Lv.5 Huuma Shuriken	th	Huuma Shuriken Lv.5
+Lv.5 Huuma Shuriken	tr	Seviye 5 Fuma Shuriken
+Lv.5 Katar	de	Katar Lv. 5
+Lv.5 Katar	es	Katar de nivel 5
+Lv.5 Katar	fr	Katar niv. 5
+Lv.5 Katar	th	Katar Lv.5
+Lv.5 Katar	tr	Seviye 5 Katar
+Lv.5 Knuckle	de	Faust Lv. 5
+Lv.5 Knuckle	es	Puño de Acero de nivel 5
+Lv.5 Knuckle	fr	Poing américain niv. 5
+Lv.5 Knuckle	th	Fist Lv.5
+Lv.5 Knuckle	tr	Seviye 5 Knuckle
 Lv.5 Lightning Bolt	de	Lightning Bolt Lv. 5
 Lv.5 Lightning Bolt	es	Relámpago de nivel 5
 Lv.5 Lightning Bolt	fr	Éclair niv. 5
 Lv.5 Lightning Bolt	th	Lightening Bolt Lv.5
 Lv.5 Lightning Bolt	tr	Yıldırım Oku Seviye 5
+Lv.5 Mace	de	Streitkolben Lv. 5
+Lv.5 Mace	es	Maza de nivel 5
+Lv.5 Mace	fr	Masse d’armes niv. 5
+Lv.5 Mace	th	Mace Lv.5
+Lv.5 Mace	tr	Seviye 5 Topuz
+Lv.5 Musical Instrument	de	Musikinstrument Lv. 5
+Lv.5 Musical Instrument	es	Instrumento Musical de nivel 5
+Lv.5 Musical Instrument	fr	Instrument de musique niv. 5
+Lv.5 Musical Instrument	th	Instrument Lv.5
+Lv.5 Musical Instrument	tr	Seviye 5 Enstrüman
+Lv.5 One-Handed Spear	de	Einhandspeer Lv. 5
+Lv.5 One-Handed Spear	es	Lanza de una mano de nivel 5
+Lv.5 One-Handed Spear	fr	Lance à une main niv. 5
+Lv.5 One-Handed Spear	th	One-Handed Spear Lv.5
+Lv.5 One-Handed Spear	tr	Seviye 5 Tek Elli Mızrak
+Lv.5 One-Handed Sword	de	Einhandschwert Lv. 5
+Lv.5 One-Handed Sword	es	Espada de una mano de nivel 5
+Lv.5 One-Handed Sword	fr	Épée à une main niv. 5
+Lv.5 One-Handed Sword	th	One-Handed Sword Lv.5
+Lv.5 One-Handed Sword	tr	Seviye 5 Tek Elli Kılıç
+Lv.5 Revolver	de	Revolver Lv. 5
+Lv.5 Revolver	es	Revólver de nivel 5
+Lv.5 Revolver	fr	Revolver niv. 5
+Lv.5 Revolver	th	Revolver Lv.5
+Lv.5 Revolver	tr	Seviye 5 Revolver
+Lv.5 Rifle	de	Gewehr Lv. 5
+Lv.5 Rifle	es	Rifle de nivel 5
+Lv.5 Rifle	fr	Fusil niv. 5
+Lv.5 Rifle	th	Rifle Lv.5
+Lv.5 Rifle	tr	Seviye 5 Tüfek
+Lv.5 Shotgun	de	Schrotflinte Lv. 5
+Lv.5 Shotgun	es	Escopeta de nivel 5
+Lv.5 Shotgun	fr	Fusil à pompe niv. 5
+Lv.5 Shotgun	th	Shotgun Lv.5
+Lv.5 Shotgun	tr	Seviye 5 Pompalı Tüfek
 Lv.5 Soul Strike	de	Seelenschlag Lv. 5
 Lv.5 Soul Strike	es	Golpe de Alma Nv. 5
 Lv.5 Soul Strike	fr	Frappe de l'âme niv. 5
 Lv.5 Soul Strike	th	Soul Strike Lv.5
 Lv.5 Soul Strike	tr	Ruh Darbesi Sv.5
+Lv.5 Staff	de	Stab Lv. 5
+Lv.5 Staff	es	Bastón de nivel 5
+Lv.5 Staff	fr	Canne niv. 5
+Lv.5 Staff	th	Staff Lv.5
+Lv.5 Staff	tr	Seviye 5 Asa
+Lv.5 Two-Handed Axe	de	Zweihandaxt Lv. 5
+Lv.5 Two-Handed Axe	es	Hacha a dos manos de nivel 5
+Lv.5 Two-Handed Axe	fr	Hache à deux mains niv. 5
+Lv.5 Two-Handed Axe	th	Two-Handed Axe Lv.5
+Lv.5 Two-Handed Axe	tr	Seviye 5 Çift Elli Balta
+Lv.5 Two-Handed Spear	de	Zweihandspeer Lv. 5
+Lv.5 Two-Handed Spear	es	Lanza a dos manos de nivel 5
+Lv.5 Two-Handed Spear	fr	Lance à deux mains niv. 5
+Lv.5 Two-Handed Spear	th	Two-Handed Spear Lv.5
+Lv.5 Two-Handed Spear	tr	Seviye 5 Çift Elli Mızrak
+Lv.5 Two-Handed Staff	de	Zweihandstab Lv. 5
+Lv.5 Two-Handed Staff	es	Bastón a dos manos de nivel 5
+Lv.5 Two-Handed Staff	fr	Bâton à deux mains niv. 5
+Lv.5 Two-Handed Staff	th	Two-Handed Staff Lv.5
+Lv.5 Two-Handed Staff	tr	Seviye 5 Çift Elli Asa
+Lv.5 Two-Handed Sword	de	Zweihandschwert Lv. 5
+Lv.5 Two-Handed Sword	es	Espada a dos manos de nivel 5
+Lv.5 Two-Handed Sword	fr	Épée à deux mains niv. 5
+Lv.5 Two-Handed Sword	th	Two-Handed Sword Lv.5
+Lv.5 Two-Handed Sword	tr	Seviye 5 Çift Elli Kılıç
+Lv.5 Whip	de	Peitsche Lv. 5
+Lv.5 Whip	es	Látigo de nivel 5
+Lv.5 Whip	fr	Fouet niv. 5
+Lv.5 Whip	th	Whip Lv.5
+Lv.5 Whip	tr	Seviye 5 Kamçı
 Lv.6 Cookbook	de	Rezeptbuch Lv. 6
 Lv.6 Cookbook	es	Libro de cocina de nivel 6
 Lv.6 Cookbook	fr	Livre de recettes niv. 6
@@ -5645,6 +6383,10 @@ Magic Spellstone	de	Magischer Zauberstein
 Magic Spellstone	es	Piedra del espejo mágico
 Magic Spellstone	fr	Pierre de miroir magique
 Magic Spellstone	tr	Büyü Taşı
+Magical Snowflake	de	Magische Schneeflocke
+Magical Snowflake	es	Copo de nieve mágico
+Magical Snowflake	fr	Flocon de neige magique
+Magical Snowflake	tr	Büyülü Kar Tanesi
 Magician Hat	de	Zauberhut
 Magician Hat	es	Sombrero de mago
 Magician Hat	fr	Chapeau de magicien
@@ -5827,6 +6569,10 @@ Maya Card	de	Maya-Karte
 Maya Card	es	Carta Maya
 Maya Card	fr	Carte de Maya
 Maya Card	tr	Maya Kartı
+Maya's Power	de	Mayas Macht
+Maya's Power	es	Poder de Maya
+Maya's Power	fr	Pouvoir de Maya
+Maya's Power	tr	Maya'nın Gücü
 Meat	de	Fleisch
 Meat	es	Carne
 Meat	fr	Viande
@@ -7050,6 +7796,18 @@ Premium Butterfly Wing (Event Only)	de	Hochwertiger Schmetterlingsflügel (Event
 Premium Butterfly Wing (Event Only)	es	Ala de Mariposa de primera calidad (Evento)
 Premium Butterfly Wing (Event Only)	fr	Ailes de papillon premium (Exclusif à l'événement)
 Premium Butterfly Wing (Event Only)	tr	Premium Kelebek Kanadı (Sadece Etkinlik)
+Premium Christmas Costume Box	de	Kiste für Premium-Weihnachtskostüme
+Premium Christmas Costume Box	es	Caja de disfraz navideño prémium
+Premium Christmas Costume Box	fr	Boîte de costume premium de Noël
+Premium Christmas Costume Box	tr	Premium Noel Kostümü Kutusu
+Premium Christmas Costume Selector	de	Auswahlkiste für Premium-Weihnachtskostüme
+Premium Christmas Costume Selector	es	Caja de selección de disfraz navideño prémium
+Premium Christmas Costume Selector	fr	Boîte de sélection de costume premium de Noël
+Premium Christmas Costume Selector	tr	Premium Noel Kostümü Seçim Kutusu
+Premium Cosmic Costume Box	de	Premiumbox für kosmische Kostüme
+Premium Cosmic Costume Box	es	Caja prémium de disfraces cósmicos
+Premium Cosmic Costume Box	fr	Boîte premium de costumes cosmiques
+Premium Cosmic Costume Box	tr	Premium Kozmik Kostüm Kutusu
 Premium Costume Box	de	Premium-Kostüm-Box
 Premium Costume Box	es	Caja de Disfraz prémium
 Premium Costume Box	fr	Boîte de costume premium
@@ -7672,7 +8430,7 @@ Rogue's Essence Lv.1	tr	Hırsızın Özütü Seviye 1
 Rogue's Essence Lv.2	de	Rogue-Essenz Lv. 2
 Rogue's Essence Lv.2	es	Esencia de Pícaro Nv. 2
 Rogue's Essence Lv.2	fr	Essence de voleur niv. 2
-Rogue's Essence Lv.2	tr	Hırsızın Özütü Seviye 2
+Rogue's Essence Lv.2	tr	Haydudun Özütü 2. Seviye
 Romantic Flower	de	Blütenblatt
 Romantic Flower	es	Pétalo
 Romantic Flower	fr	Petit pétale
@@ -8037,6 +8795,10 @@ Sealed Letter	de	Versiegelter Brief
 Sealed Letter	es	Sobre bien sellado
 Sealed Letter	fr	Lettre hermétiquement scellée
 Sealed Letter	tr	Mühürlü Mektup
+Seasonal Mileage Ticket	de	Saison-Meilenticket
+Seasonal Mileage Ticket	es	Ticket de Millaje de temporada
+Seasonal Mileage Ticket	fr	Ticket de fidélité saisonnier
+Seasonal Mileage Ticket	tr	Sezonluk Milaj Bileti
 Seasoned Jellyfish	de	Gewürzte Quallen
 Seasoned Jellyfish	es	Ensalada de medusa
 Seasoned Jellyfish	fr	Salade de méduse
@@ -8148,7 +8910,7 @@ Shimmering Opal	es	Ópalo de luz radiante
 Shimmering Opal	fr	Opale scintillante
 Shimmering Opal	tr	Parıldayan Opal
 Shimmering Opal Earrings	de	Schimmernde Opal-Ohrringe
-Shimmering Opal Earrings	es	Pendiente de ópalo de luz radiante
+Shimmering Opal Earrings	es	Pendiente de Ópalo Brillante
 Shimmering Opal Earrings	fr	Boucles d’oreilles en opale scintillante
 Shimmering Opal Earrings	tr	Parıldayan Opal Küpe
 Shining Acolyte Armor Package	de	Leuchtendes Rüstungspaket für Akolyth
@@ -8591,6 +9353,10 @@ Snake Scale	de	Schlangenschuppenfragment
 Snake Scale	es	Escama de serpiente
 Snake Scale	fr	Fragment d'écaille de serpent
 Snake Scale	tr	Yılan Pulu Parçası
+Snow Cookie	de	Schneeplätzchen
+Snow Cookie	es	Galleta de nieve
+Snow Cookie	fr	Biscuit de neige
+Snow Cookie	tr	Kar Kurabiyesi
 Snow Crystal	de	Eiskristall
 Snow Crystal	es	Cristal de nieve
 Snow Crystal	fr	Cristal de glace
@@ -8655,15 +9421,30 @@ Spear	de	Speer
 Spear	es	Lanza
 Spear	fr	Lance
 Spear	tr	Mızrak
+Special Buff Package	de	Spezial-Buffpaket
 Special Buff Package	de	Spezielles Buff-Paket
 Special Buff Package	es	Paquete de Potenciadores especiales
+Special Buff Package	es	Paquete especial de buff
 Special Buff Package	fr	Pack de buffs spécial
+Special Buff Package	tr	Özel Buff Paketi
 Special Buff Package	tr	Özel Takviye Paketi
 Special Buff Selection Box	de	Spezielle Buff-Auswahlbox
 Special Buff Selection Box	es	Caja de Selección especial de potenciadores
 Special Buff Selection Box	fr	Boîte de sélection de buffs spéciale
 Special Buff Selection Box	th	Special Buff Select Box
 Special Buff Selection Box	tr	Özel Takviye Seçim Kutusu
+Special Christmas Costume Box	de	Kiste für besondere Weihnachtskostüme
+Special Christmas Costume Box	es	Caja de disfraz navideño especial
+Special Christmas Costume Box	fr	Boîte de costume spécial de Noël
+Special Christmas Costume Box	tr	Özel Noel Kostümü Kutusu
+Special Christmas Costume Selector	de	Auswahlkiste für besondere Weihnachtskostüme
+Special Christmas Costume Selector	es	Caja de selección de disfraz navideño especial
+Special Christmas Costume Selector	fr	Boîte de sélection de costume spécial de Noël
+Special Christmas Costume Selector	tr	Özel Noel Kostümü Seçim Kutusu
+Special Cosmic Costume Box	de	Spezialbox für kosmische Kostüme
+Special Cosmic Costume Box	es	Caja especial de disfraces cósmicos
+Special Cosmic Costume Box	fr	Boîte spéciale de costumes cosmiques
+Special Cosmic Costume Box	tr	Özel Kozmik Kostüm Kutusu
 Special Costume Box	de	Spezielle Kostüm-Box
 Special Costume Box	es	Caja de Disfraz especial
 Special Costume Box	fr	Boîte de costume spéciale
@@ -8698,10 +9479,13 @@ Special Meat Stew	es	Buda salta la muralla especial
 Special Meat Stew	fr	Bouddha saute par-dessus le mur spécial
 Special Meat Stew	th	Special Sausage
 Special Meat Stew	tr	Özel Buddha Duvarı Aşıyor
+Special Recovery Package	de	Spezial-Erholungspaket
 Special Recovery Package	de	Spezielles Erholungspaket
 Special Recovery Package	es	Paquete de Recuperación especial
+Special Recovery Package	es	Paquete especial de recuperación
 Special Recovery Package	fr	Pack de récupération spécial
 Special Recovery Package	tr	Özel İyileşme Paketi
+Special Recovery Package	tr	Özel İyileştirme Paketi
 Special Royal Jelly Herbal Tea	de	Spezial-Royal-Jelly-Kräutertee
 Special Royal Jelly Herbal Tea	es	Té especial de hierbas con jalea real
 Special Royal Jelly Herbal Tea	fr	Thé aux herbes spécial à la gelée royale
@@ -9242,6 +10026,14 @@ Toad Card	de	Kröten-Karte
 Toad Card	es	Carta Sapo
 Toad Card	fr	Carte de Crapaud
 Toad Card	tr	Toad Kartı
+Token of Courage	de	Zeichen des Mutes
+Token of Courage	es	Insignia del valor
+Token of Courage	fr	Insigne de courage
+Token of Courage	tr	Cesaret Nişanı
+Token of Friendship	de	Zeichen der Freundschaft
+Token of Friendship	es	Insignia de la amistad
+Token of Friendship	fr	Insigne d’amitié
+Token of Friendship	tr	Dostluk Nişanı
 Token of Siegfried	de	Zeichen des Siegfried
 Token of Siegfried	es	Emblema de Siegfried
 Token of Siegfried	fr	Insigne de Siegfried
@@ -9808,6 +10600,10 @@ War Badge	de	Kriegsabzeichen
 War Badge	es	Insignia de combate
 War Badge	fr	Emblème de bataille
 War Badge	tr	Savaş Amblemi
+Warm Cotton	de	Warme Baumwolle
+Warm Cotton	es	Algodón cálido
+Warm Cotton	fr	Coton chaud
+Warm Cotton	tr	Sıcak Pamuk
 Weapon +10 Refinement Guarantee Ticket	de	Garantie-Ticket für Waffenverfeinerung +10
 Weapon +10 Refinement Guarantee Ticket	es	Vale de garantía de refinamiento de arma +10
 Weapon +10 Refinement Guarantee Ticket	fr	Bon de garantie de raffinage d'arme +10
@@ -9923,6 +10719,78 @@ White Dyestuffs	de	Weißer Farbstoff
 White Dyestuffs	es	Tinte blanco
 White Dyestuffs	fr	Teinture blanche
 White Dyestuffs	tr	Beyaz Boya
+White Festa Card A	de	White-Festa-Karte A
+White Festa Card A	es	Carta de la White Festa A
+White Festa Card A	fr	Carte de la White Festa A
+White Festa Card A	tr	White Festa Kartı A
+White Festa Card B	de	White-Festa-Karte B
+White Festa Card B	es	Carta de la White Festa B
+White Festa Card B	fr	Carte de la White Festa B
+White Festa Card B	tr	White Festa Kartı B
+White Festa Card C	de	White-Festa-Karte C
+White Festa Card C	es	Carta de la White Festa C
+White Festa Card C	fr	Carte de la White Festa C
+White Festa Card C	tr	White Festa Kartı C
+White Festa Card D	de	White-Festa-Karte D
+White Festa Card D	es	Carta de la White Festa D
+White Festa Card D	fr	Carte de la White Festa D
+White Festa Card D	tr	White Festa Kartı D
+White Festa Card E	de	White-Festa-Karte E
+White Festa Card E	es	Carta de la White Festa E
+White Festa Card E	fr	Carte de la White Festa E
+White Festa Card E	tr	White Festa Kartı E
+White Festa Card F	de	White-Festa-Karte F
+White Festa Card F	es	Carta de la White Festa F
+White Festa Card F	fr	Carte de la White Festa F
+White Festa Card F	tr	White Festa Kartı F
+White Festa Card H	de	White-Festa-Karte H
+White Festa Card H	es	Carta de la White Festa H
+White Festa Card H	fr	Carte de la White Festa H
+White Festa Card H	tr	White Festa Kartı H
+White Festa Card I	de	White-Festa-Karte I
+White Festa Card I	es	Carta de la White Festa I
+White Festa Card I	fr	Carte de la White Festa I
+White Festa Card I	tr	White Festa Kartı I
+White Festa Card L	de	White-Festa-Karte L
+White Festa Card L	es	Carta de la White Festa L
+White Festa Card L	fr	Carte de la White Festa L
+White Festa Card L	tr	White Festa Kartı L
+White Festa Card M	de	White-Festa-Karte M
+White Festa Card M	es	Carta de la White Festa M
+White Festa Card M	fr	Carte de la White Festa M
+White Festa Card M	tr	White Festa Kartı M
+White Festa Card N	de	White-Festa-Karte N
+White Festa Card N	es	Carta de la White Festa N
+White Festa Card N	fr	Carte de la White Festa N
+White Festa Card N	tr	White Festa Kartı N
+White Festa Card O	de	White-Festa-Karte O
+White Festa Card O	es	Carta de la White Festa O
+White Festa Card O	fr	Carte de la White Festa O
+White Festa Card O	tr	White Festa Kartı O
+White Festa Card R	de	White-Festa-Karte R
+White Festa Card R	es	Carta de la White Festa R
+White Festa Card R	fr	Carte de la White Festa R
+White Festa Card R	tr	White Festa Kartı R
+White Festa Card S	de	White-Festa-Karte S
+White Festa Card S	es	Carta de la White Festa S
+White Festa Card S	fr	Carte de la White Festa S
+White Festa Card S	tr	White Festa Kartı S
+White Festa Card T	de	White-Festa-Karte T
+White Festa Card T	es	Carta de la White Festa T
+White Festa Card T	fr	Carte de la White Festa T
+White Festa Card T	tr	White Festa Kartı T
+White Festa Card V	de	White-Festa-Karte V
+White Festa Card V	es	Carta de la White Festa V
+White Festa Card V	fr	Carte de la White Festa V
+White Festa Card V	tr	White Festa Kartı V
+White Festa Card W	de	White-Festa-Karte W
+White Festa Card W	es	Carta de la White Festa W
+White Festa Card W	fr	Carte de la White Festa W
+White Festa Card W	tr	White Festa Kartı W
+White Festa Gift Box	de	White-Festa-Geschenkbox
+White Festa Gift Box	es	Caja de regalo de la White Festa
+White Festa Gift Box	fr	Boîte cadeau de la White Festa
+White Festa Gift Box	tr	White Festa Hediye Kutusu
 White Herb	de	Weißes Kraut
 White Herb	es	Hierba blanca
 White Herb	fr	Herbe blanche
@@ -9977,10 +10845,18 @@ Wing of Red Bat	de	Roter Fledermausflügel
 Wing of Red Bat	es	Ala de murciélago rojo
 Wing of Red Bat	fr	Aile de chauve-souris rouge
 Wing of Red Bat	tr	Kırmızı Yarasa Kanadı
+Winter Cookie	de	Winterplätzchen
+Winter Cookie	es	Galleta de invierno
+Winter Cookie	fr	Biscuit d’hiver
+Winter Cookie	tr	Kış Kurabiyesi
 Winter Package A	de	Winter-Paket A
 Winter Package A	es	Paquete de invierno A
 Winter Package A	fr	Pack Hiver A
 Winter Package A	tr	Kış Paketi A
+Winter Snowflake	de	Winter-Schneeflocke
+Winter Snowflake	es	Copo de nieve invernal
+Winter Snowflake	fr	Flocon de neige hivernal
+Winter Snowflake	tr	Kış Kar Tanesi
 Wire Whip	de	Drahtpeitsche
 Wire Whip	es	Alambre
 Wire Whip	fr	Fil de fer
@@ -11273,6 +12149,16 @@ Zweihander	es	Zweihänder
 [Costume] Bunny Headdress (Bound)	fr	[Costume] Bandeau de lapin (Lié)
 [Costume] Bunny Headdress (Bound)	th	Costume Bunny Head Dress (Bound)
 [Costume] Bunny Headdress (Bound)	tr	[Kostüm] Tavşan Başlığı (Bağlı)
+[Costume] Burning Sun	de	[Kostüm] Brennende Sonne
+[Costume] Burning Sun	es	[Disfraz] Sol ardiente
+[Costume] Burning Sun	fr	[Costume] Soleil ardent
+[Costume] Burning Sun	th	Costume Blazing Sun
+[Costume] Burning Sun	tr	[Kostüm] Yanan Güneş
+[Costume] Burning Sun (Bound)	de	[Kostüm] Brennende Sonne (Gebunden)
+[Costume] Burning Sun (Bound)	es	[Disfraz] Sol ardiente (Vinculado)
+[Costume] Burning Sun (Bound)	fr	[Costume] Soleil ardent (Lié)
+[Costume] Burning Sun (Bound)	th	Costume Blazing Sun (Bound)
+[Costume] Burning Sun (Bound)	tr	[Kostüm] Yanan Güneş (Bağlı)
 [Costume] Butterfly Hairpin	de	[Kostüm] Schmetterlings-Haarspange
 [Costume] Butterfly Hairpin	es	[Disfraz] Horquilla de mariposa
 [Costume] Butterfly Hairpin	fr	[Costume] Barrette papillon
@@ -11322,6 +12208,15 @@ Zweihander	es	Zweihänder
 [Costume] Capybara (Bound)	fr	[Costume] Capybara (Lié)
 [Costume] Capybara (Bound)	th	Costume Capybara (Bound)
 [Costume] Capybara (Bound)	tr	[Kostüm] Kapibara (Bağlı)
+[Costume] Carnivorous Plant Hairpin	de	[Kostüm] Haarspange der fleischfressenden Pflanze
+[Costume] Carnivorous Plant Hairpin	de	[Kostüm] Haarspange der fleischfressenden Pflanze (Gebunden)
+[Costume] Carnivorous Plant Hairpin	es	[Disfraz] Horquilla de planta insectívora
+[Costume] Carnivorous Plant Hairpin	fr	[Costume] Épingle à cheveux ornée d’une plante carnivore
+[Costume] Carnivorous Plant Hairpin	fr	[Costume] Épingle à cheveux ornée d’une plante carnivore (Lié)
+[Costume] Carnivorous Plant Hairpin	th	Costume Maneater Flower Hp
+[Costume] Carnivorous Plant Hairpin	th	Costume Maneater Flower Hp (Bound)
+[Costume] Carnivorous Plant Hairpin	tr	[Kostüm] Böcekçil Bitki Saç Tokası
+[Costume] Carnivorous Plant Hairpin	tr	[Kostüm] Böcekçil Bitki Saç Tokası (Bağlı)
 [Costume] Cat Donut	de	[Kostüm] Katzen-Donut
 [Costume] Cat Donut	es	[Disfraz] Donut de gatito
 [Costume] Cat Donut	fr	[Costume] Donut de chat
@@ -11906,6 +12801,11 @@ Zweihander	es	Zweihänder
 [Costume] Doctor's Urgent Transmission	fr	[Costume] Communication urgente du docteur
 [Costume] Doctor's Urgent Transmission	th	Costume Dr.Nambu's Emergency Transmission
 [Costume] Doctor's Urgent Transmission	tr	[Kostüm] Doktorun Acil Mesajı
+[Costume] Doctor's Urgent Transmission (Bound)	de	[Kostüm] Notruf des Doktors (Gebunden)
+[Costume] Doctor's Urgent Transmission (Bound)	es	[Disfraz] Comunicación Urgente del Doctor (Vinculado)
+[Costume] Doctor's Urgent Transmission (Bound)	fr	[Costume] Communication urgente du docteur (Lié)
+[Costume] Doctor's Urgent Transmission (Bound)	th	Costume Dr.Nambu's Emergency Transmission (Bound)
+[Costume] Doctor's Urgent Transmission (Bound)	tr	[Kostüm] Doktorun Acil Mesajı (Bağlı)
 [Costume] Double Tenth Hat	de	[Kostüm] Doppelter Zehntelhut
 [Costume] Double Tenth Hat	es	[Disfraz] Sombrero Conmemorativo del Doble Diez
 [Costume] Double Tenth Hat	fr	[Costume] Chapeau Double Dix
@@ -12316,6 +13216,11 @@ Zweihander	es	Zweihänder
 [Costume] Farewell Gatchaman!	fr	[Costume] Adieu, Gatchaman !
 [Costume] Farewell Gatchaman!	th	Costume Farewell, Gatchaman!
 [Costume] Farewell Gatchaman!	tr	[Kostüm] Elveda Gatchaman!
+[Costume] Farewell Gatchaman! (Bound)	de	[Kostüm] Leb wohl, Gatchaman! (Gebunden)
+[Costume] Farewell Gatchaman! (Bound)	es	[Disfraz] ¡Adiós, Comando G! (Vinculado)
+[Costume] Farewell Gatchaman! (Bound)	fr	[Costume] Adieu, Gatchaman ! (Lié)
+[Costume] Farewell Gatchaman! (Bound)	th	Costume Farewell, Gatchaman! (Bound)
+[Costume] Farewell Gatchaman! (Bound)	tr	[Kostüm] Elveda Gatchaman! (Bağlı)
 [Costume] Feather Bonnet	de	[Kostüm] Federhut
 [Costume] Feather Bonnet	es	[Disfraz] Sombrero de plumas
 [Costume] Feather Bonnet	fr	[Costume] Chapeau à plumes
@@ -12452,6 +13357,16 @@ Zweihander	es	Zweihänder
 [Costume] Fluttering Wings of Nature (Bound)	fr	[Costume] Ailes de la nature papillonnantes (Lié)
 [Costume] Fluttering Wings of Nature (Bound)	th	Costume Wavy Green Angel Wings (Bound)
 [Costume] Fluttering Wings of Nature (Bound)	tr	[Kostüm] Dalgalanan Doğa Kanatları (Bağlı)
+[Costume] Flying Galapago	de	[Kostüm] Fliegender Galapago
+[Costume] Flying Galapago	es	[Disfraz] Galápago volador
+[Costume] Flying Galapago	fr	[Costume] Galapago volant
+[Costume] Flying Galapago	th	Costume Flying Galapago
+[Costume] Flying Galapago	tr	[Kostüm] Uçan Galapago
+[Costume] Flying Galapago (Bound)	de	[Kostüm] Fliegender Galapago (Gebunden)
+[Costume] Flying Galapago (Bound)	es	[Disfraz] Galápago volador (Vinculado)
+[Costume] Flying Galapago (Bound)	fr	[Costume] Galapago volant (Lié)
+[Costume] Flying Galapago (Bound)	th	Costume Flying Galapago (Bound)
+[Costume] Flying Galapago (Bound)	tr	[Kostüm] Uçan Galapago (Bağlı)
 [Costume] Fox Ears	de	[Kostüm] Fuchsohren
 [Costume] Fox Ears	es	[Disfraz] Orejas de Zorro
 [Costume] Fox Ears	fr	[Costume] Oreilles de renard
@@ -12497,26 +13412,51 @@ Zweihander	es	Zweihänder
 [Costume] G-1 Ken, the Eagle	fr	[Costume] G-1 Ken, l'Aigle
 [Costume] G-1 Ken, the Eagle	th	Costume Ken the Eagle
 [Costume] G-1 Ken, the Eagle	tr	[Kostüm] G-1 Kartal Ken
+[Costume] G-1 Ken, the Eagle (Bound)	de	[Kostüm] G-1 Ken, der Adler (Gebunden)
+[Costume] G-1 Ken, the Eagle (Bound)	es	[Disfraz] G-1 Ken, el Águila (Vinculado)
+[Costume] G-1 Ken, the Eagle (Bound)	fr	[Costume] G-1 Ken, l'Aigle (Lié)
+[Costume] G-1 Ken, the Eagle (Bound)	th	Costume Ken the Eagle (Bound)
+[Costume] G-1 Ken, the Eagle (Bound)	tr	[Kostüm] G-1 Kartal Ken (Bağlı)
 [Costume] G-2 Joe, the Condor	de	[Kostüm] G-2 Joe, der Kondor
 [Costume] G-2 Joe, the Condor	es	[Disfraz] G-2 Joe, el Cóndor
 [Costume] G-2 Joe, the Condor	fr	[Costume] G-2 Joe, le Condor
 [Costume] G-2 Joe, the Condor	th	Costume Joe the Condor
 [Costume] G-2 Joe, the Condor	tr	[Kostüm] G-2 Kondor Joe
+[Costume] G-2 Joe, the Condor (Bound)	de	[Kostüm] G-2 Joe, der Kondor (Gebunden)
+[Costume] G-2 Joe, the Condor (Bound)	es	[Disfraz] G-2 Joe, el Cóndor (Vinculado)
+[Costume] G-2 Joe, the Condor (Bound)	fr	[Costume] G-2 Joe, le Condor (Lié)
+[Costume] G-2 Joe, the Condor (Bound)	th	Costume Joe the Condor (Bound)
+[Costume] G-2 Joe, the Condor (Bound)	tr	[Kostüm] G-2 Kondor Joe (Bağlı)
 [Costume] G-3 Jun, the Swan	de	[Kostüm] G-3 Jun, der Schwan
 [Costume] G-3 Jun, the Swan	es	[Disfraz] G-3 Jun, el Cisne
 [Costume] G-3 Jun, the Swan	fr	[Costume] G-3 Jun, le Cygne
 [Costume] G-3 Jun, the Swan	th	Costume Jun the Swan
 [Costume] G-3 Jun, the Swan	tr	[Kostüm] G-3 Kuğu Jun
+[Costume] G-3 Jun, the Swan (Bound)	de	[Kostüm] G-3 Jun, der Schwan (Gebunden)
+[Costume] G-3 Jun, the Swan (Bound)	es	[Disfraz] G-3 Jun, el Cisne (Vinculado)
+[Costume] G-3 Jun, the Swan (Bound)	fr	[Costume] G-3 Jun, le Cygne (Lié)
+[Costume] G-3 Jun, the Swan (Bound)	th	Costume Jun the Swan (Bound)
+[Costume] G-3 Jun, the Swan (Bound)	tr	[Kostüm] G-3 Kuğu Jun (Bağlı)
 [Costume] G-4 Jinpei, the Swallow	de	[Kostüm] G-4 Jinpei, die Schwalbe
 [Costume] G-4 Jinpei, the Swallow	es	[Disfraz] G-4 Jinpei, la Golondrina
 [Costume] G-4 Jinpei, the Swallow	fr	[Costume] G-4 Jinpei, l'Hirondelle
 [Costume] G-4 Jinpei, the Swallow	th	Costume Jinpei the Swallow
 [Costume] G-4 Jinpei, the Swallow	tr	[Kostüm] G-4 Kırlangıç Jinpei
+[Costume] G-4 Jinpei, the Swallow (Bound)	de	[Kostüm] G-4 Jinpei, die Schwalbe (Gebunden)
+[Costume] G-4 Jinpei, the Swallow (Bound)	es	[Disfraz] G-4 Jinpei, la Golondrina (Vinculado)
+[Costume] G-4 Jinpei, the Swallow (Bound)	fr	[Costume] G-4 Jinpei, l'Hirondelle (Lié)
+[Costume] G-4 Jinpei, the Swallow (Bound)	th	Costume Jinpei the Swallow (Bound)
+[Costume] G-4 Jinpei, the Swallow (Bound)	tr	[Kostüm] G-4 Kırlangıç Jinpei (Bağlı)
 [Costume] G-5 Ryu, the Owl	de	[Kostüm] G-5 Ryu, die Eule
 [Costume] G-5 Ryu, the Owl	es	[Disfraz] G-5 Ryu, el Búho
 [Costume] G-5 Ryu, the Owl	fr	[Costume] G-5 Ryu, le Hibou
 [Costume] G-5 Ryu, the Owl	th	Costume Ryu the Owl
 [Costume] G-5 Ryu, the Owl	tr	[Kostüm] G-5 Baykuş Ryu
+[Costume] G-5 Ryu, the Owl (Bound)	de	[Kostüm] G-5 Ryu, die Eule (Gebunden)
+[Costume] G-5 Ryu, the Owl (Bound)	es	[Disfraz] G-5 Ryu, el Búho (Vinculado)
+[Costume] G-5 Ryu, the Owl (Bound)	fr	[Costume] G-5 Ryu, le Hibou (Lié)
+[Costume] G-5 Ryu, the Owl (Bound)	th	Costume Ryu the Owl (Bound)
+[Costume] G-5 Ryu, the Owl (Bound)	tr	[Kostüm] G-5 Baykuş Ryu (Bağlı)
 [Costume] Gabriel's Wings	de	[Kostüm] Gabriels Flügel
 [Costume] Gabriel's Wings	es	[Disfraz] Alas de Gabriel
 [Costume] Gabriel's Wings	fr	[Costume] Ailes de Gabriel
@@ -12532,6 +13472,21 @@ Zweihander	es	Zweihänder
 [Costume] Galactor's Leader	fr	[Costume] Chef de Galactor
 [Costume] Galactor's Leader	th	Costume Leader of Galactor
 [Costume] Galactor's Leader	tr	[Kostüm] Galactor Lideri
+[Costume] Galactor's Leader (Bound)	de	[Kostüm] Anführer von Galactor (Gebunden)
+[Costume] Galactor's Leader (Bound)	es	[Disfraz] Líder de Galactor (Vinculado)
+[Costume] Galactor's Leader (Bound)	fr	[Costume] Chef de Galactor (Lié)
+[Costume] Galactor's Leader (Bound)	th	Costume Leader of Galactor (Bound)
+[Costume] Galactor's Leader (Bound)	tr	[Kostüm] Galactor Lideri (Bağlı)
+[Costume] Galapago Aquarium	de	[Kostüm] Galapago-Aquarium
+[Costume] Galapago Aquarium	es	[Disfraz] Acuario de Galápago
+[Costume] Galapago Aquarium	fr	[Costume] Aquarium de Galapago
+[Costume] Galapago Aquarium	th	Costume Galapago Aquarium
+[Costume] Galapago Aquarium	tr	[Kostüm] Galapago Akvaryumu
+[Costume] Galapago Aquarium (Bound)	de	[Kostüm] Galapago-Aquarium (Gebunden)
+[Costume] Galapago Aquarium (Bound)	es	[Disfraz] Acuario de Galápago (Vinculado)
+[Costume] Galapago Aquarium (Bound)	fr	[Costume] Aquarium de Galapago (Lié)
+[Costume] Galapago Aquarium (Bound)	th	Costume Galapago Aquarium (Bound)
+[Costume] Galapago Aquarium (Bound)	tr	[Kostüm] Galapago Akvaryumu (Bağlı)
 [Costume] Galapago Hat	de	[Kostüm] Galapago-Hut
 [Costume] Galapago Hat	es	[Disfraz] Sombrero de Galápago
 [Costume] Galapago Hat	fr	[Costume] Chapeau de Galapago
@@ -12567,6 +13522,11 @@ Zweihander	es	Zweihänder
 [Costume] Gatchaman! Move Out!	fr	[Costume] Gatchaman, en avant !
 [Costume] Gatchaman! Move Out!	th	Costume Gatchaman, Move Out!
 [Costume] Gatchaman! Move Out!	tr	[Kostüm] Gatchaman, Harekete Geç!
+[Costume] Gatchaman! Move Out! (Bound)	de	[Kostüm] Gatchaman, ausrücken! (Gebunden)
+[Costume] Gatchaman! Move Out! (Bound)	es	[Disfraz] ¡Comando G, en marcha! (Vinculado)
+[Costume] Gatchaman! Move Out! (Bound)	fr	[Costume] Gatchaman, en avant ! (Lié)
+[Costume] Gatchaman! Move Out! (Bound)	th	Costume Gatchaman, Move Out! (Bound)
+[Costume] Gatchaman! Move Out! (Bound)	tr	[Kostüm] Gatchaman, Harekete Geç! (Bağlı)
 [Costume] Gerhard Von Devi Bag	de	Deviruchi-Rucksack
 [Costume] Gerhard Von Devi Bag	es	Mochila de Deviruchi
 [Costume] Gerhard Von Devi Bag	fr	Sac à dos Deviruchi
@@ -12777,6 +13737,15 @@ Zweihander	es	Zweihänder
 [Costume] Grampa Beard (Bound)	fr	[Costume] Barbe blanche (Lié)
 [Costume] Grampa Beard (Bound)	th	Costume Grampa Beard (Bound)
 [Costume] Grampa Beard (Bound)	tr	[Kostüm] White Beard (Bağlı)
+[Costume] Grand Canyon	de	[Kostüm] Grand Canyon
+[Costume] Grand Canyon	es	[Disfraz] Gran Cañón
+[Costume] Grand Canyon	th	Costume Grand Canyon
+[Costume] Grand Canyon	tr	[Kostüm] Büyük Kanyon
+[Costume] Grand Canyon (Bound)	de	[Kostüm] Grand Canyon (Gebunden)
+[Costume] Grand Canyon (Bound)	es	[Disfraz] Gran Cañón (Vinculado)
+[Costume] Grand Canyon (Bound)	fr	[Costume] Grand Canyon (Lié)
+[Costume] Grand Canyon (Bound)	th	Costume Grand Canyon (Bound)
+[Costume] Grand Canyon (Bound)	tr	[Kostüm] Büyük Kanyon (Bağlı)
 [Costume] Grand Circlet	de	[Kostüm] Reif des Lords
 [Costume] Grand Circlet	es	[Disfraz] Lord Circlet
 [Costume] Grand Circlet	fr	[Costume] Cerceau du Seigneur
@@ -12827,6 +13796,16 @@ Zweihander	es	Zweihänder
 [Costume] Grandpa Shark Hood (Bound)	fr	[Costume] Capuche Grandpa Shark (Lié)
 [Costume] Grandpa Shark Hood (Bound)	th	Costume Grandpa Shark Hood (Bound)
 [Costume] Grandpa Shark Hood (Bound)	tr	[Kostüm] Büyükbaba Köpekbalığı Kapüşonu (Bağlı)
+[Costume] Gravekeeper Blinker	de	[Kostüm] Augenbinde des Totengräbers
+[Costume] Gravekeeper Blinker	es	[Disfraz] Antifaz de sepulturero
+[Costume] Gravekeeper Blinker	fr	[Costume] Bandeau du fossoyeur
+[Costume] Gravekeeper Blinker	th	Costume Gravekeeper Blinker
+[Costume] Gravekeeper Blinker	tr	[Kostüm] Mezarlık Bekçisinin Göz Bandı
+[Costume] Gravekeeper Blinker (Bound)	de	[Kostüm] Augenbinde des Totengräbers (Gebunden)
+[Costume] Gravekeeper Blinker (Bound)	es	[Disfraz] Antifaz de sepulturero (Vinculado)
+[Costume] Gravekeeper Blinker (Bound)	fr	[Costume] Bandeau du fossoyeur (Lié)
+[Costume] Gravekeeper Blinker (Bound)	th	Costume Gravekeeper Blinker (Bound)
+[Costume] Gravekeeper Blinker (Bound)	tr	[Kostüm] Mezarlık Bekçisinin Göz Bandı (Bağlı)
 [Costume] Green Feeler	de	[Kostüm] Grüne Antenne
 [Costume] Green Feeler	es	[Disfraz] Antena verde
 [Costume] Green Feeler	fr	[Costume] Antenne verte
@@ -13047,6 +14026,16 @@ Zweihander	es	Zweihänder
 [Costume] Heart Choco Bag (Bound)	fr	[Costume] Sac cœur en chocolat (Lié)
 [Costume] Heart Choco Bag (Bound)	th	Costume Heart Chocolate Bag (Bound)
 [Costume] Heart Choco Bag (Bound)	tr	[Kostüm] Kalp Choco Çanta (Bağlı)
+[Costume] Heavy Infantry Helm	de	[Kostüm] Helm der schweren Infanterie
+[Costume] Heavy Infantry Helm	es	[Disfraz] Casco de infantería pesada
+[Costume] Heavy Infantry Helm	fr	[Costume] Heaume d’infanterie lourde
+[Costume] Heavy Infantry Helm	th	Costume Infantry Helmet (Upper)
+[Costume] Heavy Infantry Helm	tr	[Kostüm] Ağır Piyade Miğferi
+[Costume] Heavy Infantry Helm (Bound)	de	[Kostüm] Helm der schweren Infanterie (Gebunden)
+[Costume] Heavy Infantry Helm (Bound)	es	[Disfraz] Casco de infantería pesada (Vinculado)
+[Costume] Heavy Infantry Helm (Bound)	fr	[Costume] Heaume d’infanterie lourde (Lié)
+[Costume] Heavy Infantry Helm (Bound)	th	Costume Infantry Helmet (Upper) (Bound)
+[Costume] Heavy Infantry Helm (Bound)	tr	[Kostüm] Ağır Piyade Miğferi (Bağlı)
 [Costume] Helm	de	[Kostüm] Helm
 [Costume] Helm	es	[Disfraz] Yelmo
 [Costume] Helm	fr	[Costume] Casque
@@ -13112,6 +14101,11 @@ Zweihander	es	Zweihänder
 [Costume] Honorary Gatchaman	fr	[Costume] Gatchaman honoraire
 [Costume] Honorary Gatchaman	th	Costume Honorary Gatchaman
 [Costume] Honorary Gatchaman	tr	[Kostüm] Onursal Gatchaman
+[Costume] Honorary Gatchaman (Bound)	de	[Kostüm] Ehrenmitglied von Gatchaman (Gebunden)
+[Costume] Honorary Gatchaman (Bound)	es	[Disfraz] Miembro Honorario de Comando G (Vinculado)
+[Costume] Honorary Gatchaman (Bound)	fr	[Costume] Gatchaman honoraire (Lié)
+[Costume] Honorary Gatchaman (Bound)	th	Costume Honorary Gatchaman (Bound)
+[Costume] Honorary Gatchaman (Bound)	tr	[Kostüm] Onursal Gatchaman (Bağlı)
 [Costume] Hugging Cat	de	[Kostüm] Umarmende Katze
 [Costume] Hugging Cat	es	[Disfraz] Gato abrazador
 [Costume] Hugging Cat	fr	[Costume] Chat câlin
@@ -13192,6 +14186,16 @@ Zweihander	es	Zweihänder
 [Costume] Ifrit’s Breath (Bound)	fr	[Costume] Souffle d’Ifrit (Lié)
 [Costume] Ifrit’s Breath (Bound)	th	Costume Ifrit’s Breath (Bound)
 [Costume] Ifrit’s Breath (Bound)	tr	[Kostüm] İfrit’in Nefesi (Bağlı)
+[Costume] Iguazu Falls	de	[Kostüm] Iguazú-Wasserfälle
+[Costume] Iguazu Falls	es	[Disfraz] Cataratas del Iguazú
+[Costume] Iguazu Falls	fr	[Costume] Chutes d’Iguazú
+[Costume] Iguazu Falls	th	Costume Iguazu Falls
+[Costume] Iguazu Falls	tr	[Kostüm] Iguazú Şelaleleri
+[Costume] Iguazu Falls (Bound)	de	[Kostüm] Iguazú-Wasserfälle (Gebunden)
+[Costume] Iguazu Falls (Bound)	es	[Disfraz] Cataratas del Iguazú (Vinculado)
+[Costume] Iguazu Falls (Bound)	fr	[Costume] Chutes d’Iguazú (Liées)
+[Costume] Iguazu Falls (Bound)	th	Costume Iguazu Falls (Bound)
+[Costume] Iguazu Falls (Bound)	tr	[Kostüm] Iguazú Şelaleleri (Bağlı)
 [Costume] Injured Bandage Eyepatch	de	[Kostüm] Augenklappe des Verwundeten
 [Costume] Injured Bandage Eyepatch	es	[Disfraz] Parche ocular del herido
 [Costume] Injured Bandage Eyepatch	fr	[Costume] Bandeau du blessé
@@ -13282,6 +14286,16 @@ Zweihander	es	Zweihänder
 [Costume] Jakk	fr	[Costume] Valet
 [Costume] Jakk	th	Costume Jakk
 [Costume] Jakk	tr	[Kostüm] Jack
+[Costume] Jasper Crest	de	[Kostüm] Jaspiskrone
+[Costume] Jasper Crest	es	[Disfraz] Cresta de jaspe
+[Costume] Jasper Crest	fr	[Costume] Cimier de jaspe
+[Costume] Jasper Crest	th	Costume Jasper Crest
+[Costume] Jasper Crest	tr	[Kostüm] Jasper Arması
+[Costume] Jasper Crest (Bound)	de	[Kostüm] Jaspiskrone (Gebunden)
+[Costume] Jasper Crest (Bound)	es	[Disfraz] Cresta de jaspe (Vinculado)
+[Costume] Jasper Crest (Bound)	fr	[Costume] Cimier de jaspe (Lié)
+[Costume] Jasper Crest (Bound)	th	Costume Jasper Crest (Bound)
+[Costume] Jasper Crest (Bound)	tr	[Kostüm] Jasper Arması (Bağlı)
 [Costume] Jester Hat	de	[Kostüm] Narrenhut
 [Costume] Jester Hat	es	[Disfraz] Sombrero de payaso
 [Costume] Jester Hat	fr	[Costume] Chapeau de bouffon
@@ -13358,7 +14372,7 @@ Zweihander	es	Zweihänder
 [Costume] Katashiro Flying	th	Costume Katashiro Flying
 [Costume] Katashiro Flying	tr	[Kostüm] Koruyucu Kağıt Bebek
 [Costume] Katashiro Flying (Bound)	de	[Kostüm] Kürbis-Hut (Gebunden)
-[Costume] Katashiro Flying (Bound)	es	[Disfraz] Muñeco de Papel Protector
+[Costume] Katashiro Flying (Bound)	es	[Disfraz] Muñeco de Papel Protector (Vinculado)
 [Costume] Katashiro Flying (Bound)	fr	[Costume] Chapeau citrouille (Lié)
 [Costume] Katashiro Flying (Bound)	th	Costume Katashiro Flying (Bound)
 [Costume] Katashiro Flying (Bound)	tr	[Kostüm] Koruyucu Kağıt Bebek (Bağlı)
@@ -13501,6 +14515,15 @@ Zweihander	es	Zweihänder
 [Costume] Leaf Umbrella (Bound)	fr	[Costume] Parapluie feuille (Lié)
 [Costume] Leaf Umbrella (Bound)	th	Costume Leaf Umbrella (Bound)
 [Costume] Leaf Umbrella (Bound)	tr	[Kostüm] Yaprak Şemsiye (Bağlı)
+[Costume] Let It Snow	de	[Kostüm] Let It Snow
+[Costume] Let It Snow	es	[Disfraz] Que caiga la nieve
+[Costume] Let It Snow	th	Costume Let It Snow
+[Costume] Let It Snow	tr	[Kostüm] Let It Snow
+[Costume] Let It Snow (Bound)	de	[Kostüm] Let It Snow (Gebunden)
+[Costume] Let It Snow (Bound)	es	[Disfraz] Que caiga la nieve (Vinculado)
+[Costume] Let It Snow (Bound)	fr	[Costume] Let It Snow (Lié)
+[Costume] Let It Snow (Bound)	th	Costume Let It Snow (Bound)
+[Costume] Let It Snow (Bound)	tr	[Kostüm] Let It Snow (Bağlı)
 [Costume] Liberty Fort	de	[Kostüm] Bastion der Freiheit
 [Costume] Liberty Fort	es	[Disfraz] Bastión de la libertad
 [Costume] Liberty Fort	fr	[Costume] Bastion de la liberté
@@ -13652,7 +14675,7 @@ Zweihander	es	Zweihänder
 [Costume] Long Tongue	th	Costume Long Tongue
 [Costume] Long Tongue	tr	[Kostüm] Uzun Dil
 [Costume] Long Tongue (Bound)	de	[Kostüm] Lange Zunge (Gebunden)
-[Costume] Long Tongue (Bound)	es	[Disfraz] Lengua larga (vinculada)
+[Costume] Long Tongue (Bound)	es	[Disfraz] Lengua larga (Vinculado)
 [Costume] Long Tongue (Bound)	fr	[Costume] Longue langue (Liée)
 [Costume] Long Tongue (Bound)	th	Costume Long Tongue (Bound)
 [Costume] Long Tongue (Bound)	tr	[Kostüm] Uzun Dil (Bağlı)
@@ -14437,6 +15460,15 @@ Zweihander	es	Zweihänder
 [Costume] Polar Bear Cap	fr	[Costume] Chapeau d'ours blanc
 [Costume] Polar Bear Cap	th	Costume Polar Bear Cap
 [Costume] Polar Bear Cap	tr	[Kostüm] Beyaz Ayı Şapkası
+[Costume] Poncho	de	[Kostüm] Poncho
+[Costume] Poncho	es	[Disfraz] Poncho
+[Costume] Poncho	th	Costume Poncho
+[Costume] Poncho	tr	[Kostüm] Panço
+[Costume] Poncho (Bound)	de	[Kostüm] Poncho (Gebunden)
+[Costume] Poncho (Bound)	es	[Disfraz] Poncho (Vinculado)
+[Costume] Poncho (Bound)	fr	[Costume] Poncho (Lié)
+[Costume] Poncho (Bound)	th	Costume Poncho (Bound)
+[Costume] Poncho (Bound)	tr	[Kostüm] Panço (Bağlı)
 [Costume] Ponytail Hair (Light Purple)	de	[Kostüm] Pferdeschwanz - Helllila
 [Costume] Ponytail Hair (Light Purple)	es	[Disfraz] Pelo de coleta (Lila claro)
 [Costume] Ponytail Hair (Light Purple)	fr	[Costume] Queue-de-cheval - Violet clair
@@ -14700,6 +15732,16 @@ Zweihander	es	Zweihänder
 [Costume] Puppy Headband - Brown (Bound)	fr	[Costume] Oreilles de chiot - Marron (Liées)
 [Costume] Puppy Headband - Brown (Bound)	th	Costume Puppy Headband - Brown (Bound)
 [Costume] Puppy Headband - Brown (Bound)	tr	[Kostüm] Yavru Köpek Kulakları - Kahverengi (Bağlı)
+[Costume] Pure Love Muffler	de	[Kostüm] Schal der reinen Liebe
+[Costume] Pure Love Muffler	es	[Disfraz] Bufanda de amor puro
+[Costume] Pure Love Muffler	fr	[Costume] Écharpe de l’amour pur
+[Costume] Pure Love Muffler	th	Costume Pure Love Muffler
+[Costume] Pure Love Muffler	tr	[Kostüm] Saf Aşk Atkısı
+[Costume] Pure Love Muffler (Bound)	de	[Kostüm] Schal der reinen Liebe (Gebunden)
+[Costume] Pure Love Muffler (Bound)	es	[Disfraz] Bufanda de amor puro (Vinculado)
+[Costume] Pure Love Muffler (Bound)	fr	[Costume] Écharpe de l’amour pur (Lié)
+[Costume] Pure Love Muffler (Bound)	th	Costume Pure Love Muffler (Bound)
+[Costume] Pure Love Muffler (Bound)	tr	[Kostüm] Saf Aşk Atkısı (Bağlı)
 [Costume] Rabbit Butler	de	[Kostüm] Kaninchen-Butler
 [Costume] Rabbit Butler	es	[Disfraz] Mayordomo conejo
 [Costume] Rabbit Butler	fr	[Costume] Majordome lapin
@@ -14929,6 +15971,16 @@ Zweihander	es	Zweihänder
 [Costume] Round Eyes (Bound)	fr	[Costume] Yeux ronds (Liés)
 [Costume] Round Eyes (Bound)	th	Costume Round Eyes (Bound)
 [Costume] Round Eyes (Bound)	tr	[Kostüm] Boş Gözler (Bağlı)
+[Costume] Rudolph Santa Hat	de	[Kostüm] Rudolph-Weihnachtsmütze
+[Costume] Rudolph Santa Hat	es	[Disfraz] Gorro navideño de Rodolfo
+[Costume] Rudolph Santa Hat	fr	[Costume] Bonnet de Noël de Rodolphe
+[Costume] Rudolph Santa Hat	th	Costume Rudolph Santa Hat
+[Costume] Rudolph Santa Hat	tr	[Kostüm] Rudolph Noel Şapkası
+[Costume] Rudolph Santa Hat (Bound)	de	[Kostüm] Rudolph-Weihnachtsmütze (Gebunden)
+[Costume] Rudolph Santa Hat (Bound)	es	[Disfraz] Gorro navideño de Rodolfo (Vinculado)
+[Costume] Rudolph Santa Hat (Bound)	fr	[Costume] Bonnet de Noël de Rodolphe (Lié)
+[Costume] Rudolph Santa Hat (Bound)	th	Costume Rudolph Santa Hat (Bound)
+[Costume] Rudolph Santa Hat (Bound)	tr	[Kostüm] Rudolph Noel Şapkası (Bağlı)
 [Costume] Rudra Wing (Bound)	de	[Kostüm] Rudras Flügel (Gebunden)
 [Costume] Rudra Wing (Bound)	es	[Disfraz] Alas de Rudra
 [Costume] Rudra Wing (Bound)	fr	[Costume] Ailes de Rudra (Lié)
@@ -14969,6 +16021,16 @@ Zweihander	es	Zweihänder
 [Costume] Sandstone Monolith (Bound)	fr	[Costume] Monolithe de grès (Lié)
 [Costume] Sandstone Monolith (Bound)	th	Costume Sandstone Monolith (Bound)
 [Costume] Sandstone Monolith (Bound)	tr	[Kostüm] Kumtaşı Monoliti (Bağlı)
+[Costume] Santa's Sack	de	[Kostüm] Sack des Weihnachtsmanns
+[Costume] Santa's Sack	es	[Disfraz] Saco de Papá Noel
+[Costume] Santa's Sack	fr	[Costume] Hotte du Père Noël
+[Costume] Santa's Sack	th	Costume Santa's Pocket
+[Costume] Santa's Sack	tr	[Kostüm] Noel Baba'nın Çuvalı
+[Costume] Santa's Sack (Bound)	de	[Kostüm] Sack des Weihnachtsmanns (Gebunden)
+[Costume] Santa's Sack (Bound)	es	[Disfraz] Saco de Papá Noel (Vinculado)
+[Costume] Santa's Sack (Bound)	fr	[Costume] Hotte du Père Noël (Liée)
+[Costume] Santa's Sack (Bound)	th	Costume Santa's Pocket (Bound)
+[Costume] Santa's Sack (Bound)	tr	[Kostüm] Noel Baba'nın Çuvalı (Bağlı)
 [Costume] Savage Babe on Shoulder	de	[Kostüm] Savage Babe auf der Schulter
 [Costume] Savage Babe on Shoulder	es	[Disfraz] Savage Bebé sobre el Hombro
 [Costume] Savage Babe on Shoulder	fr	[Costume] Bébé Savage sur l'épaule
@@ -15254,12 +16316,16 @@ Zweihander	es	Zweihänder
 [Costume] Snow Rabbit Knit Hat (Bound)	tr	[Kostüm] Kar Tavşanı Örgü Şapka (Bağlı)
 [Costume] Snowman Hat	de	[Kostüm] Schneemannhut
 [Costume] Snowman Hat	es	[Disfraz] Sombrero de Muñeco de Nieve
+[Costume] Snowman Hat	es	[Disfraz] Sombrero de muñeco de nieve
 [Costume] Snowman Hat	fr	[Costume] Chapeau bonhomme de neige
+[Costume] Snowman Hat	fr	[Costume] Chapeau de bonhomme de neige
 [Costume] Snowman Hat	th	Costume Snowman Hat
 [Costume] Snowman Hat	tr	[Kostüm] Kardan Adam Şapkası
 [Costume] Snowman Hat (Bound)	de	[Kostüm] Schneemannhut (Gebunden)
 [Costume] Snowman Hat (Bound)	es	[Disfraz] Sombrero de Muñeco de Nieve (Vinculado)
+[Costume] Snowman Hat (Bound)	es	[Disfraz] Sombrero de muñeco de nieve (Vinculado)
 [Costume] Snowman Hat (Bound)	fr	[Costume] Chapeau bonhomme de neige (Lié)
+[Costume] Snowman Hat (Bound)	fr	[Costume] Chapeau de bonhomme de neige (Lié)
 [Costume] Snowman Hat (Bound)	th	Costume Snowman Hat (Bound)
 [Costume] Snowman Hat (Bound)	tr	[Kostüm] Kardan Adam Şapkası (Bağlı)
 [Costume] Soda in Mouth	de	[Kostüm] Limonade im Mund
@@ -15634,6 +16700,16 @@ Zweihander	es	Zweihänder
 [Costume] Sun God's Hat (Bound)	fr	[Costume] Chapeau du dieu du Soleil (Lié)
 [Costume] Sun God's Hat (Bound)	th	Costume Sun God's Hat (Bound)
 [Costume] Sun God's Hat (Bound)	tr	[Kostüm] Güneş Tanrısının Şapkası (Bağlı)
+[Costume] Sun God’s Ornament	de	[Kostüm] Sonnengott-Schmuck
+[Costume] Sun God’s Ornament	es	[Disfraz] Adorno del dios del sol
+[Costume] Sun God’s Ornament	fr	[Costume] Ornement du dieu du soleil
+[Costume] Sun God’s Ornament	th	Costume Sun God’s Ornament
+[Costume] Sun God’s Ornament	tr	[Kostüm] Güneş Tanrısı Süsü
+[Costume] Sun God’s Ornament (Bound)	de	[Kostüm] Sonnengott-Schmuck (Gebunden)
+[Costume] Sun God’s Ornament (Bound)	es	[Disfraz] Adorno del dios del sol (Vinculado)
+[Costume] Sun God’s Ornament (Bound)	fr	[Costume] Ornement du dieu du soleil (Lié)
+[Costume] Sun God’s Ornament (Bound)	th	Costume Sun God’s Ornament (Bound)
+[Costume] Sun God’s Ornament (Bound)	tr	[Kostüm] Güneş Tanrısı Süsü (Bağlı)
 [Costume] Sunglasses	de	[Kostüm] Sonnenbrille
 [Costume] Sunglasses	es	[Disfraz] Gafas de sol
 [Costume] Sunglasses	fr	[Costume] Lunettes de soleil
@@ -16369,6 +17445,16 @@ Zweihander	es	Zweihänder
 [Costume] Wing of Raguel (Bound)	fr	[Costume] Ailes de Raquel (Lié)
 [Costume] Wing of Raguel (Bound)	th	Costume Wing of Raguel (Bound)
 [Costume] Wing of Raguel (Bound)	tr	[Kostüm] Raquel'in Kanatları (Bağlı)
+[Costume] Winter Night Bells	de	[Kostüm] Winternachtsglocken
+[Costume] Winter Night Bells	es	[Disfraz] Campanas de la noche invernal
+[Costume] Winter Night Bells	fr	[Costume] Cloches de la nuit hivernale
+[Costume] Winter Night Bells	th	Costume Winter Night Bells
+[Costume] Winter Night Bells	tr	[Kostüm] Kış Gecesi Çanları
+[Costume] Winter Night Bells (Bound)	de	[Kostüm] Winternachtsglocken (Gebunden)
+[Costume] Winter Night Bells (Bound)	es	[Disfraz] Campanas de la noche invernal (Vinculado)
+[Costume] Winter Night Bells (Bound)	fr	[Costume] Cloches de la nuit hivernale (Liées)
+[Costume] Winter Night Bells (Bound)	th	Costume Winter Night Bells (Bound)
+[Costume] Winter Night Bells (Bound)	tr	[Kostüm] Kış Gecesi Çanları (Bağlı)
 [Costume] Witch's Broom	de	[Kostüm] Hexenbesen
 [Costume] Witch's Broom	es	[Disfraz] Escoba de bruja
 [Costume] Witch's Broom	fr	[Costume] Balai de sorcière
@@ -17110,6 +18196,22 @@ Zweihander	es	Zweihänder
 [Event] Lv.50 Achievement Celebration Reward	fr	[Évén.] Récompense niv. 50
 [Event] Lv.50 Achievement Celebration Reward	th	[Event] Level 50 Achievement Celebration Reward
 [Event] Lv.50 Achievement Celebration Reward	tr	[Etkinlik] Sv. 50 Ödülü
+[Event] Maya's Relic (Blue)	de	[Event] Mayas Relikt (blau)
+[Event] Maya's Relic (Blue)	es	[Evento] Reliquia de Maya (azul)
+[Event] Maya's Relic (Blue)	fr	[Évén.] Relique de Maya (bleue)
+[Event] Maya's Relic (Blue)	tr	[Etkinlik] Maya'nın Kalıntısı (Mavi)
+[Event] Maya's Relic (Green)	de	[Event] Mayas Relikt (grün)
+[Event] Maya's Relic (Green)	es	[Evento] Reliquia de Maya (verde)
+[Event] Maya's Relic (Green)	fr	[Évén.] Relique de Maya (verte)
+[Event] Maya's Relic (Green)	tr	[Etkinlik] Maya'nın Kalıntısı (Yeşil)
+[Event] Maya's Relic (Purple)	de	[Event] Mayas Relikt (violett)
+[Event] Maya's Relic (Purple)	es	[Evento] Reliquia de Maya (morada)
+[Event] Maya's Relic (Purple)	fr	[Évén.] Relique de Maya (violette)
+[Event] Maya's Relic (Purple)	tr	[Etkinlik] Maya'nın Kalıntısı (Mor)
+[Event] Maya's Relic (Red)	de	[Event] Mayas Relikt (rot)
+[Event] Maya's Relic (Red)	es	[Evento] Reliquia de Maya (roja)
+[Event] Maya's Relic (Red)	fr	[Évén.] Relique de Maya (rouge)
+[Event] Maya's Relic (Red)	tr	[Etkinlik] Maya'nın Kalıntısı (Kırmızı)
 [Event] Megaphone	de	[Event] Megafon
 [Event] Megaphone	es	[Evento] Megáfono
 [Event] Megaphone	fr	[Évén.] Mégaphone
@@ -17122,6 +18224,11 @@ Zweihander	es	Zweihänder
 [Event] Mimir's Well	es	[Evento] Agua de la Fuente de Mimir
 [Event] Mimir's Well	fr	[Évén.] Eau de source de Mimir
 [Event] Mimir's Well	tr	[Etkinlik] Mimir'in Pınar Suyu
+[Event] Mixed Dish Lv.10 Box of 10	de	[Event] Kiste mit 10 Gemischtes Gericht Lv. 10
+[Event] Mixed Dish Lv.10 Box of 10	es	[Evento] Caja de 10 Platos Nv. 10
+[Event] Mixed Dish Lv.10 Box of 10	fr	[Évén.] Boîte de 10 Assortiments de plats niv. 10
+[Event] Mixed Dish Lv.10 Box of 10	th	[Event] 10 Dishes Lv.10 Box
+[Event] Mixed Dish Lv.10 Box of 10	tr	[Etkinlik] Seviye 10 Karışık Yemek 10 Adetlik Kutu
 [Event] Muscle Activation Potion	de	[Event] Muskelaktivierungstrank
 [Event] Muscle Activation Potion	es	[Evento] Poción activadora muscular
 [Event] Muscle Activation Potion	fr	[Évén.] Potion d'activation musculaire
@@ -17289,6 +18396,14 @@ Zweihander	es	Zweihänder
 [Event] Small Mana Potion	fr	[Évén.] Petite potion de mana
 [Event] Small Mana Potion	th	[Not For Sale] Small Mana Potion
 [Event] Small Mana Potion	tr	[Etkinlik] Küçük Mana İksiri
+[Event] Snowy Gift Bag	de	[Event] Schnee-Geschenkbeutel
+[Event] Snowy Gift Bag	es	[Evento] Bolsa de regalo de nieve
+[Event] Snowy Gift Bag	fr	[Évén.] Sac cadeau enneigé
+[Event] Snowy Gift Bag	tr	[Etkinlik] Karlı Hediye Kesesi
+[Event] Snowy Gift Token	de	[Event] Schnee-Geschenkmarke
+[Event] Snowy Gift Token	es	[Evento] Vale de regalo de nieve
+[Event] Snowy Gift Token	fr	[Évén.] Jeton de cadeau enneigé
+[Event] Snowy Gift Token	tr	[Etkinlik] Karlı Hediye Jetonu
 [Event] Standard Eyesight Enhancer Pouch	de	[Event] Beutel mit Standard-Sehkraftverstärkern
 [Event] Standard Eyesight Enhancer Pouch	es	[Evento] Bolsa de potenciadores visuales estándar
 [Event] Standard Eyesight Enhancer Pouch	fr	[Évén.] Sac de stimulant visuel standard
@@ -17400,6 +18515,22 @@ Zweihander	es	Zweihänder
 [Event] White Potion 20ea Box	fr	[Évén.] Boîte de 20 potions blanches
 [Event] White Potion 20ea Box	th	[Event] 20 White Potion Box
 [Event] White Potion 20ea Box	tr	[Etkinlik] Beyaz İksir 20'li Kutu
+[Event] Winter Gift Box I	de	[Event] Winter-Geschenkbox I
+[Event] Winter Gift Box I	es	[Evento] Caja de regalo de invierno I
+[Event] Winter Gift Box I	fr	[Évén.] Boîte cadeau d’hiver I
+[Event] Winter Gift Box I	tr	[Etkinlik] Kış Hediye Kutusu I
+[Event] Winter Gift Box II	de	[Event] Winter-Geschenkbox II
+[Event] Winter Gift Box II	es	[Evento] Caja de regalo de invierno II
+[Event] Winter Gift Box II	fr	[Évén.] Boîte cadeau d’hiver II
+[Event] Winter Gift Box II	tr	[Etkinlik] Kış Hediye Kutusu II
+[Event] Winter Gift Box III	de	[Event] Winter-Geschenkbox III
+[Event] Winter Gift Box III	es	[Evento] Caja de regalo de invierno III
+[Event] Winter Gift Box III	fr	[Évén.] Boîte cadeau d’hiver III
+[Event] Winter Gift Box III	tr	[Etkinlik] Kış Hediye Kutusu III
+[Event] Winter Gift Box IV	de	[Event] Winter-Geschenkbox IV
+[Event] Winter Gift Box IV	es	[Evento] Caja de regalo de invierno IV
+[Event] Winter Gift Box IV	fr	[Évén.] Boîte cadeau d’hiver IV
+[Event] Winter Gift Box IV	tr	[Etkinlik] Kış Hediye Kutusu IV
 [Event] Wisdom Guild Ticket	de	[Event] Gildenticket der Weisheit
 [Event] Wisdom Guild Ticket	es	[Evento] Billete del Gremio de la Sabiduría
 [Event] Wisdom Guild Ticket	fr	[Évén.] Ticket de guilde de la Sagesse
@@ -17409,6 +18540,11 @@ Zweihander	es	Zweihänder
 [Event] Yellow Potion 20ea Box	fr	[Évén.] Boîte de 20 potions jaunes
 [Event] Yellow Potion 20ea Box	th	[Event] 20 Yellow Potion Box
 [Event] Yellow Potion 20ea Box	tr	[Etkinlik] Sarı İksir 20'li Kutu
+[Event] Yggdrasil Seed Box of 10	de	[Event] Kiste mit 10 Yggdrasil-Samen
+[Event] Yggdrasil Seed Box of 10	es	[Evento] Caja de 10 Semilla de Yggdrasil
+[Event] Yggdrasil Seed Box of 10	fr	[Évén.] Boîte de 10 Graines d’Yggdrasil
+[Event] Yggdrasil Seed Box of 10	th	[Event] 10 Yggdrasil Seed Box
+[Event] Yggdrasil Seed Box of 10	tr	[Etkinlik] Yggdrasil Tohumu 10 Adetlik Kutu
 [GetPoring] Algae Zombiring Device	de	[GetPoring] Algen-Zombiring-Gerät
 [GetPoring] Algae Zombiring Device	es	[GetPoring] Zombiring de Algas Dispositivo
 [GetPoring] Algae Zombiring Device	fr	[GetPoring] Appareil Zombiring Algues
@@ -17434,6 +18570,10 @@ Zweihander	es	Zweihänder
 [GetPoring] Baphoring Jr. Device	fr	[GetPoring] Appareil Baphoring Jr.
 [GetPoring] Baphoring Jr. Device	th	[Get Poring] Baphoring Jr. Device
 [GetPoring] Baphoring Jr. Device	tr	[GetPoring] Baphoring Jr. Cihazı
+[GetPoring] Black Bear Pickyring Device	de	[GetPoring] Schwarzbär-Pickyring-Gerät
+[GetPoring] Black Bear Pickyring Device	es	[GetPoring] Dispositivo Pickyring Oso Negro
+[GetPoring] Black Bear Pickyring Device	fr	[GetPoring] Appareil Pickyring Ours Noir
+[GetPoring] Black Bear Pickyring Device	tr	[GetPoring] Kara Ayı Pickyring Cihazı
 [GetPoring] Blue Moon Loliruring Device	de	[GetPoring] Blaumond-Loliruring-Gerät
 [GetPoring] Blue Moon Loliruring Device	es	[GetPoring] Loliruring de Luna Azul Dispositivo
 [GetPoring] Blue Moon Loliruring Device	fr	[GetPoring] Appareil Loliruring Lune Bleue
@@ -17474,6 +18614,10 @@ Zweihander	es	Zweihänder
 [GetPoring] Chestnut Withering Device	fr	[GetPoring] Appareil Flétring Châtaigne
 [GetPoring] Chestnut Withering Device	th	[Get Poring] Chestnut Withering Device
 [GetPoring] Chestnut Withering Device	tr	[GetPoring] Kestane Solguncuk Cihazı
+[GetPoring] Chick Pickyring Device	de	[GetPoring] Küken-Pickyring-Gerät
+[GetPoring] Chick Pickyring Device	es	[GetPoring] Dispositivo Pickyring Pollito
+[GetPoring] Chick Pickyring Device	fr	[GetPoring] Appareil Pickyring Poussin
+[GetPoring] Chick Pickyring Device	tr	[GetPoring] Civciv Pickyring Cihazı
 [GetPoring] Citrus Snowring Device	de	[GetPoring] Zitrus-Schneering-Gerät
 [GetPoring] Citrus Snowring Device	es	[GetPoring] Nevoring Cítrico Dispositivo
 [GetPoring] Citrus Snowring Device	fr	[GetPoring] Appareil Neigering Agrume
@@ -17694,11 +18838,19 @@ Zweihander	es	Zweihänder
 [GetPoring] Pecoring Device	fr	[GetPoring] Appareil Pecoring
 [GetPoring] Pecoring Device	th	[Get Poring] Pecopecoring Device
 [GetPoring] Pecoring Device	tr	[GetPoring] Pecoring Cihazı
+[GetPoring] Penguin Pickyring Device	de	[GetPoring] Pinguin-Pickyring-Gerät
+[GetPoring] Penguin Pickyring Device	es	[GetPoring] Dispositivo Pickyring Pingüino
+[GetPoring] Penguin Pickyring Device	fr	[GetPoring] Appareil Pickyring Pingouin
+[GetPoring] Penguin Pickyring Device	tr	[GetPoring] Penguen Pickyring Cihazı
 [GetPoring] Pickle Nutsring Device	de	[GetPoring] Gurken-Nussring-Gerät
 [GetPoring] Pickle Nutsring Device	es	[GetPoring] Cacahuering de Pepinillo Dispositivo
 [GetPoring] Pickle Nutsring Device	fr	[GetPoring] Appareil Noixring Cornichon
 [GetPoring] Pickle Nutsring Device	th	[Get Poring] Pickle Nutsring Device
 [GetPoring] Pickle Nutsring Device	tr	[GetPoring] Turşu Fıstıkçık Cihazı
+[GetPoring] Pickyring Device	de	[GetPoring] Pickyring-Gerät
+[GetPoring] Pickyring Device	es	[GetPoring] Pickyring Dispositivo
+[GetPoring] Pickyring Device	fr	[GetPoring] Appareil Pickyring
+[GetPoring] Pickyring Device	tr	[GetPoring] Pickyring Cihazı
 [GetPoring] Pippin Kiwiring Device	de	[GetPoring] Grünapfel-Kiwiring-Gerät
 [GetPoring] Pippin Kiwiring Device	es	[GetPoring] Kiwiring de Manzana Verde Dispositivo
 [GetPoring] Pippin Kiwiring Device	fr	[GetPoring] Appareil Kiwiring Pomme Verte
@@ -17759,6 +18911,10 @@ Zweihander	es	Zweihänder
 [GetPoring] Snowberry Parfait Nyang Device	fr	[GetPoring] Appareil Parfait Nyang Symphorine
 [GetPoring] Snowberry Parfait Nyang Device	th	[Get Poring] Snowberry Parfait Nyang Device
 [GetPoring] Snowberry Parfait Nyang Device	tr	[GetPoring] Kar Çileği Parfe Nyang Cihazı
+[GetPoring] Snowflake Pickyring Device	de	[GetPoring] Schneeflocken-Pickyring-Gerät
+[GetPoring] Snowflake Pickyring Device	es	[GetPoring] Dispositivo Pickyring Copo de Nieve
+[GetPoring] Snowflake Pickyring Device	fr	[GetPoring] Appareil Pickyring Flocon
+[GetPoring] Snowflake Pickyring Device	tr	[GetPoring] Kar Tanesi Pickyring Cihazı
 [GetPoring] Snowring Device	de	[GetPoring] Schneering-Gerät
 [GetPoring] Snowring Device	es	[GetPoring] Snowring Dispositivo
 [GetPoring] Snowring Device	fr	[GetPoring] Appareil Neigering
@@ -17894,6 +19050,15 @@ Zweihander	es	Zweihänder
 [Maya] Subjugation Reward Box (Deluxe)	fr	[Maya] Boîte de récompense d'élimination (Supérieure)
 [Maya] Subjugation Reward Box (Deluxe)	th	[Maya] Subjugation Reward Box (Advanced)
 [Maya] Subjugation Reward Box (Deluxe)	tr	[Maya] Avlanma Ödül Kutusu (Gelişmiş)
+[Maya] Subjugation Reward Box (High Grade)	de	[Maya] Unterwerfungs-Belohnungskiste (hohe Stufe)
+[Maya] Subjugation Reward Box (High Grade)	fr	[Maya] Boîte de récompense d'élimination (Grade supérieur)
+[Maya] Subjugation Reward Box (High Grade)	tr	[Maya] Avlanma Ödül Kutusu (Yüksek Seviye)
+[Maya] Subjugation Reward Box (Low Grade)	de	[Maya] Unterwerfungs-Belohnungskiste (niedrige Stufe)
+[Maya] Subjugation Reward Box (Low Grade)	fr	[Maya] Boîte de récompense d'élimination (Grade inférieur)
+[Maya] Subjugation Reward Box (Low Grade)	tr	[Maya] Avlanma Ödül Kutusu (Düşük Seviye)
+[Maya] Subjugation Reward Box (Mid Grade)	de	[Maya] Unterwerfungs-Belohnungskiste (mittlere Stufe)
+[Maya] Subjugation Reward Box (Mid Grade)	fr	[Maya] Boîte de récompense d'élimination (Grade intermédiaire)
+[Maya] Subjugation Reward Box (Mid Grade)	tr	[Maya] Avlanma Ödül Kutusu (Orta Seviye)
 [Maya] Subjugation Reward Box (Standard)	de	[Maya] Unterwerfungs-Belohnungskiste (Standard)
 [Maya] Subjugation Reward Box (Standard)	es	[Maya] Caja de recompensa de caza (Normal)
 [Maya] Subjugation Reward Box (Standard)	fr	[Maya] Boîte de récompense d'élimination (Standard)
@@ -18106,6 +19271,18 @@ Zweihander	es	Zweihänder
 [Phreeoni] Subjugation Reward Box (Deluxe)	fr	[Phreeoni] Boîte de récompense d'élimination (Supérieure)
 [Phreeoni] Subjugation Reward Box (Deluxe)	th	[Phreeoni] Subjugation Reward Box (Advanced)
 [Phreeoni] Subjugation Reward Box (Deluxe)	tr	[Phreeoni] Avlanma Ödül Kutusu (Gelişmiş)
+[Phreeoni] Subjugation Reward Box (High Grade)	de	[Phreeoni] Unterwerfungs-Belohnungskiste (hohe Stufe)
+[Phreeoni] Subjugation Reward Box (High Grade)	es	[Phreeoni] Caja de recompensa de caza (superior)
+[Phreeoni] Subjugation Reward Box (High Grade)	fr	[Phreeoni] Boîte de récompense d'élimination (Grade supérieur)
+[Phreeoni] Subjugation Reward Box (High Grade)	tr	[Phreeoni] Avlanma Ödül Kutusu (Yüksek Seviye)
+[Phreeoni] Subjugation Reward Box (Low Grade)	de	[Phreeoni] Unterwerfungs-Belohnungskiste (niedrige Stufe)
+[Phreeoni] Subjugation Reward Box (Low Grade)	es	[Phreeoni] Caja de recompensa de caza (inferior)
+[Phreeoni] Subjugation Reward Box (Low Grade)	fr	[Phreeoni] Boîte de récompense d'élimination (Grade inférieur)
+[Phreeoni] Subjugation Reward Box (Low Grade)	tr	[Phreeoni] Avlanma Ödül Kutusu (Düşük Seviye)
+[Phreeoni] Subjugation Reward Box (Mid Grade)	de	[Phreeoni] Unterwerfungs-Belohnungskiste (mittlere Stufe)
+[Phreeoni] Subjugation Reward Box (Mid Grade)	es	[Phreeoni] Caja de recompensa de caza (intermedia)
+[Phreeoni] Subjugation Reward Box (Mid Grade)	fr	[Phreeoni] Boîte de récompense d'élimination (Grade intermédiaire)
+[Phreeoni] Subjugation Reward Box (Mid Grade)	tr	[Phreeoni] Avlanma Ödül Kutusu (Orta Seviye)
 [Phreeoni] Subjugation Reward Box (Standard)	de	[Phreeoni] Unterwerfungs-Belohnungskiste (Standard)
 [Phreeoni] Subjugation Reward Box (Standard)	es	[Phreeoni] Caja de recompensa de caza (Normal)
 [Phreeoni] Subjugation Reward Box (Standard)	fr	[Phreeoni] Boîte de récompense d'élimination (Standard)
@@ -18177,6 +19354,10 @@ Zweihander	es	Zweihänder
 [VIP] Costume Selection Box (SEA)	es	[VIP] Caja de selección de disfraz (SEA)
 [VIP] Costume Selection Box (SEA)	fr	[VIP] Boîte de costume (SEA)
 [VIP] Costume Selection Box (SEA)	tr	[VIP] Kostüm Seçim Kutusu (SEA)
+[VVIP] Veteran Costume Selection Box	de	[VVIP] Veteranen-Kostüm-Auswahlkiste
+[VVIP] Veteran Costume Selection Box	es	[VVIP] Caja de selección de disfraz veterano
+[VVIP] Veteran Costume Selection Box	fr	[VVIP] Boîte de sélection de costume de vétéran
+[VVIP] Veteran Costume Selection Box	tr	[VVIP] Kıdemli Kostüm Seçim Kutusu
 ★ Bastard Sword	de	★ Bastardschwert
 ★ Bastard Sword	es	★ Espada Bastarda
 ★ Bastard Sword	fr	★ Épée bâtarde

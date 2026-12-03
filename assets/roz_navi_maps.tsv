@@ -18,6 +18,8 @@ an_d02_b	300	300
 an_d02_z	300	300
 anthell01	300	300
 anthell02	300	300
+b_an_d02	300	300
+b_an_d02_z	300	300
 b_gef_d01	300	300
 b_gef_d01_z	300	300
 b_gef_d02	260	260
@@ -28,6 +30,8 @@ b_gef_f10	400	400
 b_gef_f10_z	400	400
 b_maz_d03	200	200
 b_maz_d03_z	200	200
+b_moc_f17	400	400
+b_moc_f17_z	400	400
 b_pay_d04	240	240
 b_pay_d04_z	240	240
 b_prt_d04	200	200
