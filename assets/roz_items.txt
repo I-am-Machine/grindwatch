@@ -485,6 +485,9 @@ Chonchon Egg
 Chonchon Egg Lv.1
 Chonchon Egg Lv.2
 Christmas Cookie Card
+Christmas Scroll
+Christmas Scroll 10 Box
+Christmas Scroll Box
 Chrysalis
 Chung Jah
 Chuseok Package A
@@ -539,6 +542,9 @@ Coral Reef
 Cornutus Card
 Correlation Between Magic and Power
 Corsair
+Cosmic Scroll
+Cosmic Scroll 10 Box
+Cosmic Scroll Box
 Costume Binding Injector
 Costume Change Ticket
 Costume Change Ticket Box
@@ -753,6 +759,9 @@ Enriched Elunium
 Enriched Elunium 10ea Box
 Enriched Elunium Box (10)
 Enriched Elunium Package
+Enriched Ore Package I
+Enriched Ore Package II
+Enriched Ore Package III
 Enriched Oridecon
 Enriched Oridecon 10ea Box
 Enriched Oridecon Box (10)
@@ -814,6 +823,8 @@ Fei-chai & Morroc Card
 Fei-chai Egg Lv.1
 Fei-chai Egg Lv.2
 Female Thief Bug Card
+Festa Card Envelope
+Festi Cookie
 Field Shovel
 Fighting Spirit Lv.3
 Fighting Spirit Lv.4
@@ -856,6 +867,7 @@ Flame Heart
 Flash Arrow
 Flipper Salad
 Flora Card
+Flora Cookie
 Flower
 Flower Band
 Flower Hairpin
@@ -1046,6 +1058,9 @@ HD Carnium 10ea Box
 HD Elunium
 HD Elunium 10ea Box
 HD Elunium Package
+HD Ore Package I
+HD Ore Package II
+HD Ore Package III
 HD Oridecon
 HD Oridecon 10ea Box
 HD Oridecon Package
@@ -1151,6 +1166,7 @@ INT Exchange Stone (Middle)
 INT Reduction Potion
 INT Stone (Middle)
 INT Stone (Upper)
+Ice Candy
 Ice Cream
 Ice Cubic
 Illusion Flower
@@ -1326,27 +1342,159 @@ Lunatic Egg Lv.2
 Lute
 Lutie Cold Noodle
 Lutie Lady's Pancake
+Lv.1 Armor Shadow
+Lv.1 Axe
+Lv.1 Book
+Lv.1 Bow
+Lv.1 Clip
 Lv.1 Cookbook
+Lv.1 Dagger
+Lv.1 Earring Shadow
 Lv.1 Frost Diver
+Lv.1 Gatling Gun
+Lv.1 Glasses
+Lv.1 Grenade Launcher
+Lv.1 Hat
+Lv.1 Hood
+Lv.1 Huuma Shuriken
+Lv.1 Katar
+Lv.1 Knuckle
+Lv.1 Mace
+Lv.1 Mask
+Lv.1 Musical Instrument
+Lv.1 One-Handed Spear
+Lv.1 One-Handed Sword
+Lv.1 Pendant Shadow
+Lv.1 Revolver
+Lv.1 Rifle
+Lv.1 Sandals
+Lv.1 Shield
+Lv.1 Shield Shadow
+Lv.1 Shirt
+Lv.1 Shoes Shadow
+Lv.1 Shotgun
+Lv.1 Staff
+Lv.1 Two-Handed Axe
+Lv.1 Two-Handed Spear
+Lv.1 Two-Handed Staff
+Lv.1 Two-Handed Sword
+Lv.1 Weapon Shadow
+Lv.1 Whip
 Lv.10 Blessing Scroll
 Lv.10 Cookbook
 Lv.10 Increase AGI Scroll
+Lv.2 Axe
+Lv.2 Book
+Lv.2 Bow
+Lv.2 Clip
 Lv.2 Cookbook
+Lv.2 Dagger
+Lv.2 Gatling Gun
+Lv.2 Glasses
+Lv.2 Grenade Launcher
+Lv.2 Hat
+Lv.2 Hood
+Lv.2 Huuma Shuriken
+Lv.2 Katar
+Lv.2 Knuckle
+Lv.2 Mace
+Lv.2 Mask
+Lv.2 Musical Instrument
+Lv.2 One-Handed Spear
+Lv.2 One-Handed Sword
+Lv.2 Revolver
+Lv.2 Rifle
+Lv.2 Sandals
+Lv.2 Shield
+Lv.2 Shirt
+Lv.2 Shotgun
+Lv.2 Staff
+Lv.2 Two-Handed Axe
+Lv.2 Two-Handed Spear
+Lv.2 Two-Handed Staff
+Lv.2 Two-Handed Sword
+Lv.2 Whip
+Lv.3 Axe
+Lv.3 Book
+Lv.3 Bow
 Lv.3 Cookbook
+Lv.3 Dagger
 Lv.3 Earth Spike
 Lv.3 Fire Bolt
+Lv.3 Gatling Gun
+Lv.3 Grenade Launcher
 Lv.3 Heal
+Lv.3 Huuma Shuriken
+Lv.3 Katar
+Lv.3 Knuckle
 Lv.3 Lightning Bolt
+Lv.3 Mace
+Lv.3 Musical Instrument
+Lv.3 One-Handed Spear
+Lv.3 One-Handed Sword
+Lv.3 Revolver
+Lv.3 Rifle
+Lv.3 Shotgun
 Lv.3 Soul Strike
+Lv.3 Staff
+Lv.3 Two-Handed Axe
+Lv.3 Two-Handed Spear
+Lv.3 Two-Handed Staff
+Lv.3 Two-Handed Sword
+Lv.3 Whip
+Lv.4 Axe
+Lv.4 Book
+Lv.4 Bow
 Lv.4 Cookbook
+Lv.4 Dagger
+Lv.4 Gatling Gun
+Lv.4 Grenade Launcher
+Lv.4 Huuma Shuriken
+Lv.4 Katar
+Lv.4 Knuckle
+Lv.4 Mace
+Lv.4 Musical Instrument
+Lv.4 One-Handed Spear
+Lv.4 One-Handed Sword
+Lv.4 Revolver
+Lv.4 Rifle
+Lv.4 Shotgun
+Lv.4 Staff
+Lv.4 Two-Handed Axe
+Lv.4 Two-Handed Spear
+Lv.4 Two-Handed Staff
+Lv.4 Two-Handed Sword
+Lv.4 Whip
 Lv.5 Aspersio Scroll
+Lv.5 Axe
+Lv.5 Book
+Lv.5 Bow
 Lv.5 Cold Bolt
 Lv.5 Cookbook
+Lv.5 Dagger
 Lv.5 Fire Bolt
 Lv.5 Fire Wall
 Lv.5 Frost Diver
+Lv.5 Gatling Gun
+Lv.5 Grenade Launcher
+Lv.5 Huuma Shuriken
+Lv.5 Katar
+Lv.5 Knuckle
 Lv.5 Lightning Bolt
+Lv.5 Mace
+Lv.5 Musical Instrument
+Lv.5 One-Handed Spear
+Lv.5 One-Handed Sword
+Lv.5 Revolver
+Lv.5 Rifle
+Lv.5 Shotgun
 Lv.5 Soul Strike
+Lv.5 Staff
+Lv.5 Two-Handed Axe
+Lv.5 Two-Handed Spear
+Lv.5 Two-Handed Staff
+Lv.5 Two-Handed Sword
+Lv.5 Whip
 Lv.6 Cookbook
 Lv.7 Cookbook
 Lv.8 Cookbook
@@ -1375,6 +1523,7 @@ Mage Coat
 Mage's Essence Lv.1
 Mage's Essence Lv.2
 Magic Spellstone
+Magical Snowflake
 Magician Hat
 Magician's Gloves
 Magnifier
@@ -1421,6 +1570,7 @@ Matyr's Leash
 MaxHP Stone (Middle)
 MaxSP Stone (Lower)
 Maya Card
+Maya's Power
 Meat
 Medicine Bowl
 Medium Stone (Upper)
@@ -1726,6 +1876,9 @@ Premium Buff Box
 Premium Buff Package
 Premium Butterfly Wing
 Premium Butterfly Wing (Event Only)
+Premium Christmas Costume Box
+Premium Christmas Costume Selector
+Premium Cosmic Costume Box
 Premium Costume Box
 Premium Costume Box I
 Premium Course Meal
@@ -1969,6 +2122,7 @@ Sea-Otter Card
 Sea-Otter Cell
 Sea-otter Fur
 Sealed Letter
+Seasonal Mileage Ticket
 Seasoned Jellyfish
 Seed of Life
 Several Books
@@ -2102,6 +2256,7 @@ Snail's Shell
 Snake Card
 Snake Hair Wrapped in Flames
 Snake Scale
+Snow Cookie
 Snow Crystal
 Soft Blade of Grass
 Soft Feather
@@ -2121,6 +2276,9 @@ Spawn
 Spear
 Special Buff Package
 Special Buff Selection Box
+Special Christmas Costume Box
+Special Christmas Costume Selector
+Special Cosmic Costume Box
 Special Costume Box
 Special Costume Box I
 Special Dragon Beard Noodles
@@ -2263,6 +2421,8 @@ Tightly Sealed Letter
 Tights
 Tiny Egg Shell
 Toad Card
+Token of Courage
+Token of Friendship
 Token of Siegfried
 Token of Siegfried 10ea Box
 Tolerance: Acid Bomb Lv.1
@@ -2401,6 +2561,7 @@ Wanderer Outer
 Wanderer's Sakkat
 War Axe
 War Badge
+Warm Cotton
 Weapon +10 Refinement Guarantee Ticket
 Weapon +11 Refinement Guarantee Ticket
 Weapon +12 Refinement Guarantee Ticket
@@ -2430,6 +2591,24 @@ Whirlwind Footprint
 Whirlwind Footprint (Garment)
 Whisper Card
 White Dyestuffs
+White Festa Card A
+White Festa Card B
+White Festa Card C
+White Festa Card D
+White Festa Card E
+White Festa Card F
+White Festa Card H
+White Festa Card I
+White Festa Card L
+White Festa Card M
+White Festa Card N
+White Festa Card O
+White Festa Card R
+White Festa Card S
+White Festa Card T
+White Festa Card V
+White Festa Card W
+White Festa Gift Box
 White Herb
 White Potion
 White Slim Potion
@@ -2443,7 +2622,9 @@ Wind Ghost Card
 Wind of Verdure
 Wind of Verdure Jellostone
 Wing of Red Bat
+Winter Cookie
 Winter Package A
+Winter Snowflake
 Wire Whip
 Witch Starsand
 Witch's Broom
@@ -2719,6 +2900,8 @@ Zweihander
 [Costume] Bunny Band (Bound)
 [Costume] Bunny Headdress
 [Costume] Bunny Headdress (Bound)
+[Costume] Burning Sun
+[Costume] Burning Sun (Bound)
 [Costume] Butterfly Hairpin
 [Costume] Butterfly Hairpin (Bound)
 [Costume] Cactus Hat
@@ -2729,6 +2912,7 @@ Zweihander
 [Costume] Captain's Pipe (Bound)
 [Costume] Capybara
 [Costume] Capybara (Bound)
+[Costume] Carnivorous Plant Hairpin
 [Costume] Cat Donut
 [Costume] Cat Donut (Bound)
 [Costume] Cat Ear Hat
@@ -2846,6 +3030,7 @@ Zweihander
 [Costume] Divine Phoenix
 [Costume] Divine Phoenix (Bound)
 [Costume] Doctor's Urgent Transmission
+[Costume] Doctor's Urgent Transmission (Bound)
 [Costume] Double Tenth Hat
 [Costume] Double Tenth Hat (Bound)
 [Costume] Double Tenth Scarf
@@ -2928,6 +3113,7 @@ Zweihander
 [Costume] Fancy Flower
 [Costume] Fancy Flower (Bound)
 [Costume] Farewell Gatchaman!
+[Costume] Farewell Gatchaman! (Bound)
 [Costume] Feather Bonnet
 [Costume] Feather Bonnet (Bound)
 [Costume] Fedora
@@ -2954,6 +3140,8 @@ Zweihander
 [Costume] Fluttering Vermilion Wings (Bound)
 [Costume] Fluttering Wings of Nature
 [Costume] Fluttering Wings of Nature (Bound)
+[Costume] Flying Galapago
+[Costume] Flying Galapago (Bound)
 [Costume] Fox Ears
 [Costume] Fox Ears (Bound)
 [Costume] Frog Prince Hat
@@ -2963,13 +3151,21 @@ Zweihander
 [Costume] Funeral Hat
 [Costume] Funeral Hat (Bound)
 [Costume] G-1 Ken, the Eagle
+[Costume] G-1 Ken, the Eagle (Bound)
 [Costume] G-2 Joe, the Condor
+[Costume] G-2 Joe, the Condor (Bound)
 [Costume] G-3 Jun, the Swan
+[Costume] G-3 Jun, the Swan (Bound)
 [Costume] G-4 Jinpei, the Swallow
+[Costume] G-4 Jinpei, the Swallow (Bound)
 [Costume] G-5 Ryu, the Owl
+[Costume] G-5 Ryu, the Owl (Bound)
 [Costume] Gabriel's Wings
 [Costume] Gabriel's Wings (Bound)
 [Costume] Galactor's Leader
+[Costume] Galactor's Leader (Bound)
+[Costume] Galapago Aquarium
+[Costume] Galapago Aquarium (Bound)
 [Costume] Galapago Hat
 [Costume] Galapago Hat (Bound)
 [Costume] Garden of Eden
@@ -2977,6 +3173,7 @@ Zweihander
 [Costume] Gas Mask
 [Costume] Gas Mask (Bound)
 [Costume] Gatchaman! Move Out!
+[Costume] Gatchaman! Move Out! (Bound)
 [Costume] Gerhard Von Devi Bag
 [Costume] Gerhard Von Devi Bag (Bound)
 [Costume] Ghost Bandana
@@ -3019,6 +3216,8 @@ Zweihander
 [Costume] Goldfish Head Hat (Bound)
 [Costume] Grampa Beard
 [Costume] Grampa Beard (Bound)
+[Costume] Grand Canyon
+[Costume] Grand Canyon (Bound)
 [Costume] Grand Circlet
 [Costume] Grand Circlet (Bound)
 [Costume] Grandma Shark Bag
@@ -3029,6 +3228,8 @@ Zweihander
 [Costume] Grandpa Shark Bag (Bound)
 [Costume] Grandpa Shark Hood
 [Costume] Grandpa Shark Hood (Bound)
+[Costume] Gravekeeper Blinker
+[Costume] Gravekeeper Blinker (Bound)
 [Costume] Green Feeler
 [Costume] Green Feeler (Bound)
 [Costume] Green Frog Hood
@@ -3073,6 +3274,8 @@ Zweihander
 [Costume] Heart Angel (Bound)
 [Costume] Heart Choco Bag
 [Costume] Heart Choco Bag (Bound)
+[Costume] Heavy Infantry Helm
+[Costume] Heavy Infantry Helm (Bound)
 [Costume] Helm
 [Costume] Helm (Bound)
 [Costume] Hero Mask
@@ -3086,6 +3289,7 @@ Zweihander
 [Costume] Honey Pancake
 [Costume] Honey Pancake (Bound)
 [Costume] Honorary Gatchaman
+[Costume] Honorary Gatchaman (Bound)
 [Costume] Hugging Cat
 [Costume] Hugging Cat (Bound)
 [Costume] Husky Hat
@@ -3102,6 +3306,8 @@ Zweihander
 [Costume] Idol's Flower Stage (Bound)
 [Costume] Ifrit’s Breath
 [Costume] Ifrit’s Breath (Bound)
+[Costume] Iguazu Falls
+[Costume] Iguazu Falls (Bound)
 [Costume] Injured Bandage Eyepatch
 [Costume] Injured Bandage Eyepatch (Bound)
 [Costume] Ink Painting - Day
@@ -3120,6 +3326,8 @@ Zweihander
 [Costume] Jack be Dandy
 [Costume] Jack be Dandy (Bound)
 [Costume] Jakk
+[Costume] Jasper Crest
+[Costume] Jasper Crest (Bound)
 [Costume] Jester Hat
 [Costume] Jester Hat (Bound)
 [Costume] Jewel Crown
@@ -3164,6 +3372,8 @@ Zweihander
 [Costume] Lazy Cat Luke (Bound)
 [Costume] Leaf Umbrella
 [Costume] Leaf Umbrella (Bound)
+[Costume] Let It Snow
+[Costume] Let It Snow (Bound)
 [Costume] Liberty Fort
 [Costume] Liberty Fort (Bound)
 [Costume] Light Tower
@@ -3352,6 +3562,8 @@ Zweihander
 [Costume] Poker Face
 [Costume] Poker Face (Bound)
 [Costume] Polar Bear Cap
+[Costume] Poncho
+[Costume] Poncho (Bound)
 [Costume] Ponytail Hair (Light Purple)
 [Costume] Ponytail Hair - Black
 [Costume] Ponytail Hair - Black (Bound)
@@ -3404,6 +3616,8 @@ Zweihander
 [Costume] Puppy Headband (Bound)
 [Costume] Puppy Headband - Brown
 [Costume] Puppy Headband - Brown (Bound)
+[Costume] Pure Love Muffler
+[Costume] Pure Love Muffler (Bound)
 [Costume] Rabbit Butler
 [Costume] Rabbit Butler (Bound)
 [Costume] Rabbit Headdress
@@ -3450,6 +3664,8 @@ Zweihander
 [Costume] Rotating Gears (Bound)
 [Costume] Round Eyes
 [Costume] Round Eyes (Bound)
+[Costume] Rudolph Santa Hat
+[Costume] Rudolph Santa Hat (Bound)
 [Costume] Rudra Wing (Bound)
 [Costume] Rudra Wings
 [Costume] Rune Helm
@@ -3458,6 +3674,8 @@ Zweihander
 [Costume] Sales Banner (Bound)
 [Costume] Sandstone Monolith
 [Costume] Sandstone Monolith (Bound)
+[Costume] Santa's Sack
+[Costume] Santa's Sack (Bound)
 [Costume] Savage Babe on Shoulder
 [Costume] Savage Babe on Shoulder (Bound)
 [Costume] Scales of Judgment
@@ -3589,6 +3807,8 @@ Zweihander
 [Costume] Summer Forest Vacation (Bound)
 [Costume] Sun God's Hat
 [Costume] Sun God's Hat (Bound)
+[Costume] Sun God’s Ornament
+[Costume] Sun God’s Ornament (Bound)
 [Costume] Sunglasses
 [Costume] Sunglasses (Bound)
 [Costume] Sunset Shrine
@@ -3735,6 +3955,8 @@ Zweihander
 [Costume] Wind of the Prairie (Bound)
 [Costume] Wing of Raguel
 [Costume] Wing of Raguel (Bound)
+[Costume] Winter Night Bells
+[Costume] Winter Night Bells (Bound)
 [Costume] Witch's Broom
 [Costume] Witch's Broom (Bound)
 [Costume] Witch's Cloak
@@ -3901,9 +4123,14 @@ Zweihander
 [Event] Lv.40 Achievement Celebration Reward
 [Event] Lv.45 Achievement Celebration Reward
 [Event] Lv.50 Achievement Celebration Reward
+[Event] Maya's Relic (Blue)
+[Event] Maya's Relic (Green)
+[Event] Maya's Relic (Purple)
+[Event] Maya's Relic (Red)
 [Event] Megaphone
 [Event] Mental Recovery Box
 [Event] Mimir's Well
+[Event] Mixed Dish Lv.10 Box of 10
 [Event] Muscle Activation Potion
 [Event] OneOne Reward Box I
 [Event] OneOne Reward Box II
@@ -3942,6 +4169,8 @@ Zweihander
 [Event] Small Healing Potion
 [Event] Small Life Potion
 [Event] Small Mana Potion
+[Event] Snowy Gift Bag
+[Event] Snowy Gift Token
 [Event] Standard Eyesight Enhancer Pouch
 [Event] Survey Reward
 [Event] Token of Siegfried
@@ -3967,13 +4196,19 @@ Zweihander
 [Event] Weapon +8 Refine Reward Box
 [Event] Weapon +9 Refine Reward Box
 [Event] White Potion 20ea Box
+[Event] Winter Gift Box I
+[Event] Winter Gift Box II
+[Event] Winter Gift Box III
+[Event] Winter Gift Box IV
 [Event] Wisdom Guild Ticket
 [Event] Yellow Potion 20ea Box
+[Event] Yggdrasil Seed Box of 10
 [GetPoring] Algae Zombiring Device
 [GetPoring] Alpine Snowring Device
 [GetPoring] Baby Deviruchi Device
 [GetPoring] Banarina Device
 [GetPoring] Baphoring Jr. Device
+[GetPoring] Black Bear Pickyring Device
 [GetPoring] Blue Moon Loliruring Device
 [GetPoring] Blue Sporing Device
 [GetPoring] Buldak Onigiring Device
@@ -3982,6 +4217,7 @@ Zweihander
 [GetPoring] Cheese Sporing Device
 [GetPoring] Cheese Takoring Device
 [GetPoring] Chestnut Withering Device
+[GetPoring] Chick Pickyring Device
 [GetPoring] Citrus Snowring Device
 [GetPoring] Cosmic Takoring Device
 [GetPoring] Cream Soda Loliruring Device
@@ -4026,7 +4262,9 @@ Zweihander
 [GetPoring] Passionate Pecopecoring Device
 [GetPoring] Peaceful Pecopecoring Device
 [GetPoring] Pecoring Device
+[GetPoring] Penguin Pickyring Device
 [GetPoring] Pickle Nutsring Device
+[GetPoring] Pickyring Device
 [GetPoring] Pippin Kiwiring Device
 [GetPoring] Pippin Loliruring Device
 [GetPoring] Plague Pecopecoring Device
@@ -4039,6 +4277,7 @@ Zweihander
 [GetPoring] Roasted Nutsring Device
 [GetPoring] Sheep Poodle Poring Device
 [GetPoring] Snowberry Parfait Nyang Device
+[GetPoring] Snowflake Pickyring Device
 [GetPoring] Snowring Device
 [GetPoring] Soda Parfait Nyang Device
 [GetPoring] Spicy Banarina Device
@@ -4067,6 +4306,9 @@ Zweihander
 [Golden Thief Bug] Subjugation Reward Box (Standard)
 [Maya] Energy Fragment
 [Maya] Subjugation Reward Box (Deluxe)
+[Maya] Subjugation Reward Box (High Grade)
+[Maya] Subjugation Reward Box (Low Grade)
+[Maya] Subjugation Reward Box (Mid Grade)
 [Maya] Subjugation Reward Box (Standard)
 [Moonlight Flower] Doll Reward (High Grade)
 [Moonlight Flower] Doll Reward (Low Grade)
@@ -4113,6 +4355,9 @@ Zweihander
 [Pharaoh] Subjugation Reward Box (Standard)
 [Phreeoni] Energy Fragment
 [Phreeoni] Subjugation Reward Box (Deluxe)
+[Phreeoni] Subjugation Reward Box (High Grade)
+[Phreeoni] Subjugation Reward Box (Low Grade)
+[Phreeoni] Subjugation Reward Box (Mid Grade)
 [Phreeoni] Subjugation Reward Box (Standard)
 [Quest] Life Insurance
 [Quest] Premium Course Meal
@@ -4130,6 +4375,7 @@ Zweihander
 [Tao Gunka] Subjugation Reward Box (Standard)
 [VIP] Costume Selection Box (EU)
 [VIP] Costume Selection Box (SEA)
+[VVIP] Veteran Costume Selection Box
 ★ Bastard Sword
 ★ Bastard Sword Forging Token
 ★ Book

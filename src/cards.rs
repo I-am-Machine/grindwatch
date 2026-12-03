@@ -297,6 +297,17 @@ mod tests {
         assert!(is_card_word("Kingbird") && is_card_word("of Champion") && !is_card_word("Gakkung"));
     }
 
+    /// The Gatchaman cards (client patch of 29.10.2026) name a piece with signs in their words
+    /// ("Take Flight!!", "I'll Smash You!"). The Bird Missile Card's "Fire!" is left out of the
+    /// table on purpose: without its "!" it is the first word of Fire Arrow, which would then be
+    /// read as an Arrow with that card.
+    #[test]
+    fn gatchaman_cards_in_names() {
+        assert_eq!(split("Take Flight!! Stiletto"), (vec!["Gatchaman Card".to_string()], "Stiletto".to_string()));
+        assert_eq!(split("I'll Smash You! Stiletto"), (vec!["Galactor Army Card".to_string()], "Stiletto".to_string()));
+        assert_eq!(split("Fire Arrow"), (vec![], "Fire Arrow".to_string()));
+    }
+
     /// A piece's name as the game gives it, from its item and its card, and back.
     #[test]
     fn names_of_pieces_with_cards() {

@@ -486,6 +486,9 @@ Chonchon Egg	9006
 Chonchon Egg Lv.1	313592
 Chonchon Egg Lv.2	313593
 Christmas Cookie Card	4235
+Christmas Scroll	108782
+Christmas Scroll 10 Box	201299
+Christmas Scroll Box	201298
 Chrysalis	915
 Chung Jah	735
 Chuseok Package A	105565
@@ -540,6 +543,9 @@ Coral Reef	7013
 Cornutus Card	4061
 Correlation Between Magic and Power	1000646
 Corsair	5019
+Cosmic Scroll	108659
+Cosmic Scroll 10 Box	201276,201289
+Cosmic Scroll Box	201275,201288
 Costume Binding Injector	1002169
 Costume Change Ticket	6959
 Costume Change Ticket Box	201110,201228
@@ -754,6 +760,9 @@ Enriched Elunium	7619
 Enriched Elunium 10ea Box	200268
 Enriched Elunium Box (10)	201076,201222
 Enriched Elunium Package	201091
+Enriched Ore Package I	201279,201292
+Enriched Ore Package II	201280,201293
+Enriched Ore Package III	201281,201294
 Enriched Oridecon	7620
 Enriched Oridecon 10ea Box	200267
 Enriched Oridecon Box (10)	201077,201223
@@ -815,6 +824,8 @@ Fei-chai & Morroc Card	300550
 Fei-chai Egg Lv.1	314784
 Fei-chai Egg Lv.2	300735
 Female Thief Bug Card	4026
+Festa Card Envelope	23554
+Festi Cookie	23551
 Field Shovel	6381
 Fighting Spirit Lv.3	4809
 Fighting Spirit Lv.4	4808
@@ -857,6 +868,7 @@ Flame Heart	994
 Flash Arrow	1760
 Flipper Salad	12042
 Flora Card	4080
+Flora Cookie	23552
 Flower	712
 Flower Band	2215
 Flower Hairpin	5061
@@ -1014,9 +1026,9 @@ Ground Petite Egg	9022
 Ground Petite Egg Lv.1	313624
 Ground Petite Egg Lv.2	313625
 Grove Card	4377
-Growth Elixir	105743
+Growth Elixir	105743,108786
 Growth Elixir 5ea Box	200915,201202
-Growth Elixir Package	201088
+Growth Elixir Package	201088,201287
 Growth Potion 5ea Box	200779
 Guard	460058,460068
 Guard's Boots	470464
@@ -1047,6 +1059,9 @@ HD Carnium 10ea Box	200885,201172
 HD Elunium	1001206
 HD Elunium 10ea Box	200882,201169
 HD Elunium Package	201089
+HD Ore Package I	201282,201295
+HD Ore Package II	201283,201296
+HD Ore Package III	201284,201297
 HD Oridecon	1001205
 HD Oridecon 10ea Box	200883,201170
 HD Oridecon Package	201090
@@ -1152,6 +1167,7 @@ INT Exchange Stone (Middle)	25005
 INT Reduction Potion	22705
 INT Stone (Middle)	6946
 INT Stone (Upper)	6637
+Ice Candy	23548
 Ice Cream	536
 Ice Cubic	7066
 Illusion Flower	710
@@ -1327,27 +1343,159 @@ Lunatic Egg Lv.2	313589
 Lute	570056,570058
 Lutie Cold Noodle	12059
 Lutie Lady's Pancake	12045
+Lv.1 Armor Shadow	24778
+Lv.1 Axe	520024
+Lv.1 Book	540068
+Lv.1 Bow	700070
+Lv.1 Clip	490286
 Lv.1 Cookbook	7472
+Lv.1 Dagger	510096
+Lv.1 Earring Shadow	24782
 Lv.1 Frost Diver	700
+Lv.1 Gatling Gun	830028
+Lv.1 Glasses	410208
+Lv.1 Grenade Launcher	840023
+Lv.1 Hat	400359
+Lv.1 Hood	480249
+Lv.1 Huuma Shuriken	650035
+Lv.1 Katar	610047
+Lv.1 Knuckle	560043
+Lv.1 Mace	590056
+Lv.1 Mask	420178
+Lv.1 Musical Instrument	570040
+Lv.1 One-Handed Spear	530040
+Lv.1 One-Handed Sword	500067
+Lv.1 Pendant Shadow	24783
+Lv.1 Revolver	800029
+Lv.1 Rifle	810029
+Lv.1 Sandals	470178
+Lv.1 Shield	460048
+Lv.1 Shield Shadow	24780
+Lv.1 Shirt	450249
+Lv.1 Shoes Shadow	24781
+Lv.1 Shotgun	820023
+Lv.1 Staff	550108
+Lv.1 Two-Handed Axe	620023
+Lv.1 Two-Handed Spear	630021
+Lv.1 Two-Handed Staff	640041
+Lv.1 Two-Handed Sword	600035
+Lv.1 Weapon Shadow	24779
+Lv.1 Whip	580041
 Lv.10 Blessing Scroll	12215
 Lv.10 Cookbook	7481
 Lv.10 Increase AGI Scroll	12216
+Lv.2 Axe	520027
+Lv.2 Book	540069
+Lv.2 Bow	700071
+Lv.2 Clip	490287
 Lv.2 Cookbook	7473
+Lv.2 Dagger	510097
+Lv.2 Gatling Gun	830029
+Lv.2 Glasses	410209
+Lv.2 Grenade Launcher	840024
+Lv.2 Hat	400360
+Lv.2 Hood	480250
+Lv.2 Huuma Shuriken	650036
+Lv.2 Katar	610049
+Lv.2 Knuckle	560044
+Lv.2 Mace	590057
+Lv.2 Mask	420179
+Lv.2 Musical Instrument	570041
+Lv.2 One-Handed Spear	530041
+Lv.2 One-Handed Sword	500068
+Lv.2 Revolver	800030
+Lv.2 Rifle	810030
+Lv.2 Sandals	470179
+Lv.2 Shield	460049
+Lv.2 Shirt	450250
+Lv.2 Shotgun	820024
+Lv.2 Staff	550110
+Lv.2 Two-Handed Axe	620024
+Lv.2 Two-Handed Spear	630022
+Lv.2 Two-Handed Staff	640042
+Lv.2 Two-Handed Sword	600036
+Lv.2 Whip	580042
+Lv.3 Axe	520028
+Lv.3 Book	540071
+Lv.3 Bow	700072
 Lv.3 Cookbook	7474
+Lv.3 Dagger	510098
 Lv.3 Earth Spike	686
 Lv.3 Fire Bolt	690
+Lv.3 Gatling Gun	830030
+Lv.3 Grenade Launcher	840025
 Lv.3 Heal	12001
+Lv.3 Huuma Shuriken	650037
+Lv.3 Katar	610050
+Lv.3 Knuckle	560045
 Lv.3 Lightning Bolt	692
+Lv.3 Mace	590058
+Lv.3 Musical Instrument	570042
+Lv.3 One-Handed Spear	530042
+Lv.3 One-Handed Sword	500069
+Lv.3 Revolver	800031
+Lv.3 Rifle	810031
+Lv.3 Shotgun	820025
 Lv.3 Soul Strike	694
+Lv.3 Staff	550111
+Lv.3 Two-Handed Axe	620025
+Lv.3 Two-Handed Spear	630023
+Lv.3 Two-Handed Staff	640043
+Lv.3 Two-Handed Sword	600037
+Lv.3 Whip	580043
+Lv.4 Axe	520029
+Lv.4 Book	540072
+Lv.4 Bow	700073
 Lv.4 Cookbook	7475
+Lv.4 Dagger	510099
+Lv.4 Gatling Gun	830031
+Lv.4 Grenade Launcher	840026
+Lv.4 Huuma Shuriken	650038
+Lv.4 Katar	610051
+Lv.4 Knuckle	560046
+Lv.4 Mace	590059
+Lv.4 Musical Instrument	570043
+Lv.4 One-Handed Spear	530043
+Lv.4 One-Handed Sword	500070
+Lv.4 Revolver	800032
+Lv.4 Rifle	810032
+Lv.4 Shotgun	820026
+Lv.4 Staff	550112
+Lv.4 Two-Handed Axe	620026
+Lv.4 Two-Handed Spear	630024
+Lv.4 Two-Handed Staff	640044
+Lv.4 Two-Handed Sword	600038
+Lv.4 Whip	580044
 Lv.5 Aspersio Scroll	12217
+Lv.5 Axe	520030
+Lv.5 Book	540073
+Lv.5 Bow	700074
 Lv.5 Cold Bolt	689
 Lv.5 Cookbook	7476
+Lv.5 Dagger	510100
 Lv.5 Fire Bolt	691
 Lv.5 Fire Wall	699
 Lv.5 Frost Diver	12000
+Lv.5 Gatling Gun	830032
+Lv.5 Grenade Launcher	840027
+Lv.5 Huuma Shuriken	650039
+Lv.5 Katar	610052
+Lv.5 Knuckle	560047
 Lv.5 Lightning Bolt	693
+Lv.5 Mace	590060
+Lv.5 Musical Instrument	570044
+Lv.5 One-Handed Spear	530044
+Lv.5 One-Handed Sword	500071
+Lv.5 Revolver	800033
+Lv.5 Rifle	810033
+Lv.5 Shotgun	820027
 Lv.5 Soul Strike	695
+Lv.5 Staff	550113
+Lv.5 Two-Handed Axe	28144
+Lv.5 Two-Handed Spear	630025
+Lv.5 Two-Handed Staff	640045
+Lv.5 Two-Handed Sword	600039
+Lv.5 Whip	580045
 Lv.6 Cookbook	7477
 Lv.7 Cookbook	7478
 Lv.8 Cookbook	7479
@@ -1376,6 +1524,7 @@ Mage Coat	2334
 Mage's Essence Lv.1	29390
 Mage's Essence Lv.2	29396
 Magic Spellstone	105348
+Magical Snowflake	25425
 Magician Hat	5045
 Magician's Gloves	32200
 Magnifier	611
@@ -1422,6 +1571,7 @@ Matyr's Leash	2618
 MaxHP Stone (Middle)	6717
 MaxSP Stone (Lower)	6718
 Maya Card	27154
+Maya's Power	108598
 Meat	517
 Medicine Bowl	7134
 Medium Stone (Upper)	6791
@@ -1727,6 +1877,9 @@ Premium Buff Box	201079
 Premium Buff Package	201007
 Premium Butterfly Wing	105052
 Premium Butterfly Wing (Event Only)	105053
+Premium Christmas Costume Box	201301
+Premium Christmas Costume Selector	108790
+Premium Cosmic Costume Box	201278,201291
 Premium Costume Box	201099
 Premium Costume Box I	201108
 Premium Course Meal	23604,107039
@@ -1970,6 +2123,7 @@ Sea-Otter Card	4326
 Sea-Otter Cell	1000658
 Sea-otter Fur	7065
 Sealed Letter	25378
+Seasonal Mileage Ticket	1003401
 Seasoned Jellyfish	12054
 Seed of Life	7140
 Several Books	7431
@@ -2103,6 +2257,7 @@ Snail's Shell	946
 Snake Card	4037
 Snake Hair Wrapped in Flames	1002450
 Snake Scale	926
+Snow Cookie	23549
 Snow Crystal	7088
 Soft Blade of Grass	7194
 Soft Feather	7063
@@ -2120,8 +2275,11 @@ Soul Haunted Bread	12092
 Soul Staff	1472
 Spawn	908
 Spear	1404,530052
-Special Buff Package	201087
+Special Buff Package	201087,201286
 Special Buff Selection Box	108083
+Special Christmas Costume Box	201300
+Special Christmas Costume Selector	108789
+Special Cosmic Costume Box	201277,201290
 Special Costume Box	201100
 Special Costume Box I	201109
 Special Dragon Beard Noodles	25380
@@ -2130,7 +2288,7 @@ Special Light Costume Box	201249
 Special Limited Package I	201082
 Special Limited Package II	201083
 Special Meat Stew	12089
-Special Recovery Package	201086
+Special Recovery Package	201086,201285
 Special Royal Jelly Herbal Tea	12077
 Special Shadow Costume Box	201148
 Special Toast	12093
@@ -2264,6 +2422,8 @@ Tightly Sealed Letter	25379
 Tights	450313,450328
 Tiny Egg Shell	10012
 Toad Card	4306
+Token of Courage	1003367
+Token of Friendship	1003368
 Token of Siegfried	7621,25310
 Token of Siegfried 10ea Box	12922,200904,201191
 Tolerance: Acid Bomb Lv.1	1000061
@@ -2402,6 +2562,7 @@ Wanderer Outer	2584
 Wanderer's Sakkat	19361
 War Axe	1306
 War Badge	7773
+Warm Cotton	25426
 Weapon +10 Refinement Guarantee Ticket	6993
 Weapon +11 Refinement Guarantee Ticket	6238
 Weapon +12 Refinement Guarantee Ticket	6584
@@ -2431,6 +2592,24 @@ Whirlwind Footprint	313066
 Whirlwind Footprint (Garment)	1001616
 Whisper Card	4102
 White Dyestuffs	982
+White Festa Card A	7461
+White Festa Card B	6011
+White Festa Card C	6012
+White Festa Card D	7599
+White Festa Card E	7462
+White Festa Card F	7463
+White Festa Card H	7464
+White Festa Card I	7598
+White Festa Card L	7465
+White Festa Card M	6015
+White Festa Card N	7466
+White Festa Card O	7467
+White Festa Card R	7602
+White Festa Card S	7601
+White Festa Card T	6017
+White Festa Card V	6018
+White Festa Card W	7470
+White Festa Gift Box	108632
 White Herb	509
 White Potion	504
 White Slim Potion	547
@@ -2444,7 +2623,9 @@ Wind Ghost Card	4264
 Wind of Verdure	992
 Wind of Verdure Jellostone	25471
 Wing of Red Bat	7006
+Winter Cookie	23550
 Winter Package A	106053
+Winter Snowflake	1270114
 Wire Whip	580057,580063
 Witch Starsand	1061
 Witch's Broom	26140
@@ -2720,6 +2901,8 @@ Zweihander	1168
 [Costume] Bunny Band (Bound)	401027
 [Costume] Bunny Headdress	20031
 [Costume] Bunny Headdress (Bound)	401031
+[Costume] Burning Sun	19808
+[Costume] Burning Sun (Bound)	401665
 [Costume] Butterfly Hairpin	19771
 [Costume] Butterfly Hairpin (Bound)	400840
 [Costume] Cactus Hat	20297
@@ -2730,6 +2913,7 @@ Zweihander	1168
 [Costume] Captain's Pipe (Bound)	420542
 [Costume] Capybara	410399
 [Costume] Capybara (Bound)	410540
+[Costume] Carnivorous Plant Hairpin	20485,401657
 [Costume] Cat Donut	480429
 [Costume] Cat Donut (Bound)	480688
 [Costume] Cat Ear Hat	20499
@@ -2847,6 +3031,7 @@ Zweihander	1168
 [Costume] Divine Phoenix	480318
 [Costume] Divine Phoenix (Bound)	480739
 [Costume] Doctor's Urgent Transmission	420731
+[Costume] Doctor's Urgent Transmission (Bound)	420763
 [Costume] Double Tenth Hat	31587
 [Costume] Double Tenth Hat (Bound)	401033
 [Costume] Double Tenth Scarf	31835
@@ -2929,6 +3114,7 @@ Zweihander	1168
 [Costume] Fancy Flower	20205
 [Costume] Fancy Flower (Bound)	400841
 [Costume] Farewell Gatchaman!	420729
+[Costume] Farewell Gatchaman! (Bound)	420765
 [Costume] Feather Bonnet	20057
 [Costume] Feather Bonnet (Bound)	400880
 [Costume] Fedora	19828
@@ -2955,6 +3141,8 @@ Zweihander	1168
 [Costume] Fluttering Vermilion Wings (Bound)	480949
 [Costume] Fluttering Wings of Nature	480060
 [Costume] Fluttering Wings of Nature (Bound)	480948
+[Costume] Flying Galapago	20349
+[Costume] Flying Galapago (Bound)	420835
 [Costume] Fox Ears	20018
 [Costume] Fox Ears (Bound)	401053
 [Costume] Frog Prince Hat	19758
@@ -2964,13 +3152,21 @@ Zweihander	1168
 [Costume] Funeral Hat	20114
 [Costume] Funeral Hat (Bound)	400871
 [Costume] G-1 Ken, the Eagle	430026
+[Costume] G-1 Ken, the Eagle (Bound)	430032
 [Costume] G-2 Joe, the Condor	430027
+[Costume] G-2 Joe, the Condor (Bound)	430033
 [Costume] G-3 Jun, the Swan	430028
+[Costume] G-3 Jun, the Swan (Bound)	430034
 [Costume] G-4 Jinpei, the Swallow	430029
+[Costume] G-4 Jinpei, the Swallow (Bound)	430035
 [Costume] G-5 Ryu, the Owl	430030
+[Costume] G-5 Ryu, the Owl (Bound)	430036
 [Costume] Gabriel's Wings	20530
 [Costume] Gabriel's Wings (Bound)	480859
 [Costume] Galactor's Leader	430025
+[Costume] Galactor's Leader (Bound)	430037
+[Costume] Galapago Aquarium	480457
+[Costume] Galapago Aquarium (Bound)	480825
 [Costume] Galapago Hat	19852
 [Costume] Galapago Hat (Bound)	400886
 [Costume] Garden of Eden	31388
@@ -2978,6 +3174,7 @@ Zweihander	1168
 [Costume] Gas Mask	19736
 [Costume] Gas Mask (Bound)	436016
 [Costume] Gatchaman! Move Out!	420730
+[Costume] Gatchaman! Move Out! (Bound)	420764
 [Costume] Gerhard Von Devi Bag	20518
 [Costume] Gerhard Von Devi Bag (Bound)	480635
 [Costume] Ghost Bandana	20055
@@ -3020,6 +3217,8 @@ Zweihander	1168
 [Costume] Goldfish Head Hat (Bound)	401169
 [Costume] Grampa Beard	19783
 [Costume] Grampa Beard (Bound)	420462
+[Costume] Grand Canyon	421039
+[Costume] Grand Canyon (Bound)	421049
 [Costume] Grand Circlet	19795
 [Costume] Grand Circlet (Bound)	401018
 [Costume] Grandma Shark Bag	480821
@@ -3030,6 +3229,8 @@ Zweihander	1168
 [Costume] Grandpa Shark Bag (Bound)	480966
 [Costume] Grandpa Shark Hood	401376
 [Costume] Grandpa Shark Hood (Bound)	401588
+[Costume] Gravekeeper Blinker	410074
+[Costume] Gravekeeper Blinker (Bound)	410768
 [Costume] Green Feeler	19524
 [Costume] Green Feeler (Bound)	400849
 [Costume] Green Frog Hood	31943
@@ -3074,6 +3275,8 @@ Zweihander	1168
 [Costume] Heart Angel (Bound)	420563
 [Costume] Heart Choco Bag	20570
 [Costume] Heart Choco Bag (Bound)	480624
+[Costume] Heavy Infantry Helm	31555
+[Costume] Heavy Infantry Helm (Bound)	401656
 [Costume] Helm	19526
 [Costume] Helm (Bound)	401009
 [Costume] Hero Mask	410047
@@ -3087,6 +3290,7 @@ Zweihander	1168
 [Costume] Honey Pancake	20256
 [Costume] Honey Pancake (Bound)	400846
 [Costume] Honorary Gatchaman	401207
+[Costume] Honorary Gatchaman (Bound)	401297
 [Costume] Hugging Cat	400182
 [Costume] Hugging Cat (Bound)	400888
 [Costume] Husky Hat	31457
@@ -3103,6 +3307,8 @@ Zweihander	1168
 [Costume] Idol's Flower Stage (Bound)	410488
 [Costume] Ifrit’s Breath	19817
 [Costume] Ifrit’s Breath (Bound)	421053
+[Costume] Iguazu Falls	420446
+[Costume] Iguazu Falls (Bound)	421048
 [Costume] Injured Bandage Eyepatch	410343
 [Costume] Injured Bandage Eyepatch (Bound)	410551
 [Costume] Ink Painting - Day	420423
@@ -3121,6 +3327,8 @@ Zweihander	1168
 [Costume] Jack be Dandy	19525
 [Costume] Jack be Dandy (Bound)	401010
 [Costume] Jakk	20397
+[Costume] Jasper Crest	400221
+[Costume] Jasper Crest (Bound)	401661
 [Costume] Jester Hat	19865
 [Costume] Jester Hat (Bound)	401073
 [Costume] Jewel Crown	31711
@@ -3165,6 +3373,8 @@ Zweihander	1168
 [Costume] Lazy Cat Luke (Bound)	420688
 [Costume] Leaf Umbrella	20605
 [Costume] Leaf Umbrella (Bound)	480711
+[Costume] Let It Snow	31390
+[Costume] Let It Snow (Bound)	401156
 [Costume] Liberty Fort	420902
 [Costume] Liberty Fort (Bound)	420905
 [Costume] Light Tower	420867
@@ -3353,6 +3563,8 @@ Zweihander	1168
 [Costume] Poker Face	19792
 [Costume] Poker Face (Bound)	436012
 [Costume] Polar Bear Cap	19707
+[Costume] Poncho	420445
+[Costume] Poncho (Bound)	421047
 [Costume] Ponytail Hair (Light Purple)	31969
 [Costume] Ponytail Hair - Black	31968
 [Costume] Ponytail Hair - Black (Bound)	420476
@@ -3405,6 +3617,8 @@ Zweihander	1168
 [Costume] Puppy Headband (Bound)	401098
 [Costume] Puppy Headband - Brown	400921
 [Costume] Puppy Headband - Brown (Bound)	401107
+[Costume] Pure Love Muffler	31887
+[Costume] Pure Love Muffler (Bound)	421059
 [Costume] Rabbit Butler	410200
 [Costume] Rabbit Butler (Bound)	410516
 [Costume] Rabbit Headdress	20200
@@ -3451,6 +3665,8 @@ Zweihander	1168
 [Costume] Rotating Gears (Bound)	480714
 [Costume] Round Eyes	19624
 [Costume] Round Eyes (Bound)	410513
+[Costume] Rudolph Santa Hat	19697
+[Costume] Rudolph Santa Hat (Bound)	401682
 [Costume] Rudra Wing (Bound)	480587
 [Costume] Rudra Wings	20746
 [Costume] Rune Helm	31160
@@ -3459,6 +3675,8 @@ Zweihander	1168
 [Costume] Sales Banner (Bound)	400848
 [Costume] Sandstone Monolith	420874
 [Costume] Sandstone Monolith (Bound)	420882
+[Costume] Santa's Sack	20592
+[Costume] Santa's Sack (Bound)	481033
 [Costume] Savage Babe on Shoulder	31787
 [Costume] Savage Babe on Shoulder (Bound)	410406
 [Costume] Scales of Judgment	410385
@@ -3514,8 +3732,8 @@ Zweihander	1168
 [Costume] Snake Hat (Bound)	400864
 [Costume] Snow Rabbit Knit Hat	19990
 [Costume] Snow Rabbit Knit Hat (Bound)	401026
-[Costume] Snowman Hat	400585
-[Costume] Snowman Hat (Bound)	401123
+[Costume] Snowman Hat	20231,400585
+[Costume] Snowman Hat (Bound)	401123,401152
 [Costume] Soda in Mouth	31261
 [Costume] Soda in Mouth (Bound)	420723
 [Costume] Soldier Backpack	20581
@@ -3590,6 +3808,8 @@ Zweihander	1168
 [Costume] Summer Forest Vacation (Bound)	480569
 [Costume] Sun God's Hat	19840
 [Costume] Sun God's Hat (Bound)	430017
+[Costume] Sun God’s Ornament	410395
+[Costume] Sun God’s Ornament (Bound)	410761
 [Costume] Sunglasses	19830
 [Costume] Sunglasses (Bound)	410405
 [Costume] Sunset Shrine	420872
@@ -3736,6 +3956,8 @@ Zweihander	1168
 [Costume] Wind of the Prairie (Bound)	400856
 [Costume] Wing of Raguel	20578
 [Costume] Wing of Raguel (Bound)	480589
+[Costume] Winter Night Bells	410295
+[Costume] Winter Night Bells (Bound)	410793
 [Costume] Witch's Broom	20588
 [Costume] Witch's Broom (Bound)	480970
 [Costume] Witch's Cloak	31852
@@ -3902,9 +4124,14 @@ Zweihander	1168
 [Event] Lv.40 Achievement Celebration Reward	107685,107688
 [Event] Lv.45 Achievement Celebration Reward	107686,107689
 [Event] Lv.50 Achievement Celebration Reward	107687,107690
+[Event] Maya's Relic (Blue)	1003373
+[Event] Maya's Relic (Green)	1003375
+[Event] Maya's Relic (Purple)	1003374
+[Event] Maya's Relic (Red)	1003376
 [Event] Megaphone	107897
 [Event] Mental Recovery Box	107907
 [Event] Mimir's Well	23732
+[Event] Mixed Dish Lv.10 Box of 10	108681
 [Event] Muscle Activation Potion	108295
 [Event] OneOne Reward Box I	108535
 [Event] OneOne Reward Box II	108536
@@ -3943,6 +4170,8 @@ Zweihander	1168
 [Event] Small Healing Potion	107337
 [Event] Small Life Potion	12516
 [Event] Small Mana Potion	23012,107336
+[Event] Snowy Gift Bag	108658
+[Event] Snowy Gift Token	1003380
 [Event] Standard Eyesight Enhancer Pouch	108331
 [Event] Survey Reward	107650
 [Event] Token of Siegfried	6316
@@ -3968,13 +4197,19 @@ Zweihander	1168
 [Event] Weapon +8 Refine Reward Box	107885
 [Event] Weapon +9 Refine Reward Box	107886
 [Event] White Potion 20ea Box	107724
+[Event] Winter Gift Box I	108645
+[Event] Winter Gift Box II	108646
+[Event] Winter Gift Box III	108647
+[Event] Winter Gift Box IV	108648
 [Event] Wisdom Guild Ticket	108203
 [Event] Yellow Potion 20ea Box	107723
+[Event] Yggdrasil Seed Box of 10	108680
 [GetPoring] Algae Zombiring Device	1240067
 [GetPoring] Alpine Snowring Device	1240031
 [GetPoring] Baby Deviruchi Device	1240010
 [GetPoring] Banarina Device	1240015
 [GetPoring] Baphoring Jr. Device	1240001
+[GetPoring] Black Bear Pickyring Device	1240091
 [GetPoring] Blue Moon Loliruring Device	1240085
 [GetPoring] Blue Sporing Device	1240087
 [GetPoring] Buldak Onigiring Device	1240061
@@ -3983,6 +4218,7 @@ Zweihander	1168
 [GetPoring] Cheese Sporing Device	1240088
 [GetPoring] Cheese Takoring Device	1240047
 [GetPoring] Chestnut Withering Device	1240072
+[GetPoring] Chick Pickyring Device	1240092
 [GetPoring] Citrus Snowring Device	1240030
 [GetPoring] Cosmic Takoring Device	1240049
 [GetPoring] Cream Soda Loliruring Device	1240082
@@ -4027,7 +4263,9 @@ Zweihander	1168
 [GetPoring] Passionate Pecopecoring Device	1240018
 [GetPoring] Peaceful Pecopecoring Device	1240020
 [GetPoring] Pecoring Device	1240000
+[GetPoring] Penguin Pickyring Device	1240093
 [GetPoring] Pickle Nutsring Device	1240062
+[GetPoring] Pickyring Device	1240090
 [GetPoring] Pippin Kiwiring Device	1240051
 [GetPoring] Pippin Loliruring Device	1240084
 [GetPoring] Plague Pecopecoring Device	1240021
@@ -4040,6 +4278,7 @@ Zweihander	1168
 [GetPoring] Roasted Nutsring Device	1240063
 [GetPoring] Sheep Poodle Poring Device	1240041
 [GetPoring] Snowberry Parfait Nyang Device	1240057
+[GetPoring] Snowflake Pickyring Device	1240094
 [GetPoring] Snowring Device	1240002
 [GetPoring] Soda Parfait Nyang Device	1240054
 [GetPoring] Spicy Banarina Device	1240080
@@ -4068,6 +4307,9 @@ Zweihander	1168
 [Golden Thief Bug] Subjugation Reward Box (Standard)	105468
 [Maya] Energy Fragment	1002390
 [Maya] Subjugation Reward Box (Deluxe)	105481
+[Maya] Subjugation Reward Box (High Grade)	108500
+[Maya] Subjugation Reward Box (Low Grade)	108498
+[Maya] Subjugation Reward Box (Mid Grade)	108499
 [Maya] Subjugation Reward Box (Standard)	105472
 [Moonlight Flower] Doll Reward (High Grade)	107511
 [Moonlight Flower] Doll Reward (Low Grade)	107509
@@ -4114,6 +4356,9 @@ Zweihander	1168
 [Pharaoh] Subjugation Reward Box (Standard)	106057
 [Phreeoni] Energy Fragment	1002386
 [Phreeoni] Subjugation Reward Box (Deluxe)	105478
+[Phreeoni] Subjugation Reward Box (High Grade)	108497
+[Phreeoni] Subjugation Reward Box (Low Grade)	108495
+[Phreeoni] Subjugation Reward Box (Mid Grade)	108496
 [Phreeoni] Subjugation Reward Box (Standard)	105469
 [Quest] Life Insurance	102336
 [Quest] Premium Course Meal	102331
@@ -4131,6 +4376,7 @@ Zweihander	1168
 [Tao Gunka] Subjugation Reward Box (Standard)	105664
 [VIP] Costume Selection Box (EU)	107704
 [VIP] Costume Selection Box (SEA)	107703
+[VVIP] Veteran Costume Selection Box	108508
 ★ Bastard Sword	600070
 ★ Bastard Sword Forging Token	1002315
 ★ Book	540118

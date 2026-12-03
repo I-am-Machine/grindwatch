@@ -61,6 +61,8 @@ an_d02_y	Ant Hell 2F	dungeon
 an_d02_z	Ant Hell 2F	dungeon
 anthell01	Ant Hell 1F	dungeon
 anthell02	Ant Hell 2F	dungeon
+b_an_d02	Ant Hell 2F	dungeon
+b_an_d02_z	Ant Hell 2F	dungeon
 b_gef_d01	Geffen Dungeon B2F	dungeon
 b_gef_d01_z	Geffen Dungeon B2F	dungeon
 b_gef_d02	Geffen Dungeon B3F	dungeon
@@ -72,6 +74,8 @@ b_gef_f10	Orc Village	field
 b_gef_f10_z	Orc Village	field
 b_maz_d03	Labyrinth Forest 3F	dungeon
 b_maz_d03_z	Labyrinth Forest 3F	dungeon
+b_moc_f17	Sograt Desert	field
+b_moc_f17_z	Sograt Desert	field
 b_pay_d04	Payon Cave 5F (Abandoned Village)	dungeon
 b_pay_d04_z	Payon Cave 5F (Abandoned Village)	dungeon
 b_prt_d04	Culvert 4F	dungeon
