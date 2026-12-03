@@ -509,6 +509,34 @@ pub fn navi_size(code: &str) -> Option<(u16, u16)> {
     navi().size.get(base_code(code)).copied()
 }
 
+/// The floor of the map named `name` that the minimap drew at `side` cells (the arrow's measure,
+/// `minimap::map_side`; sizes agree within `agree` of the navigation's), where the name stands
+/// for another floor: "Clock Tower 1F" measured at 320 cells is "Clock Tower B1F" (alde_dun01,
+/// 320), not 1F (c_tower1, 400). Up to 1.3.322 the tracker took B1F for "1F" read with a slip (see
+/// `same_map`), and a mini boss mark saved then still carries the floor above (HolyMorningStar's
+/// Sieglouse, 29.11.2026): no character's map was that any more, so its ring and card line stayed
+/// away. Only the letters before a floor's number may differ; `None` where the name fits the
+/// size, or not exactly one other floor does.
+pub fn floor_by_size(name: &str, side: f32, agree: f32) -> Option<&'static str> {
+    let (shown, field) = split_field(name);
+    if field.is_some() {
+        return None;
+    }
+    let fits = |n: &str| map_code(n).and_then(navi_size).filter(|(w, h)| w == h).is_some_and(|(w, _)| (side - f32::from(w)).abs() <= agree * f32::from(w));
+    if fits(shown) {
+        return None;
+    }
+    // The name with the letters before each floor's number left out: "clock tower 1f".
+    let floorless = |s: &str| key(s).split(' ').map(|t| t.find(|c: char| c.is_ascii_digit()).map_or(t, |i| &t[i..])).collect::<Vec<_>>().join(" ");
+    let (own, want) = (key(shown), floorless(shown));
+    if !want.chars().any(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let mut found = maps().names.iter().filter(|n| n.0 != own && floorless(n.1) == want && fits(n.1)).map(|n| n.1);
+    let one = found.next()?;
+    found.next().is_none().then_some(one)
+}
+
 /// The game's command that guides a character to the cell (`x`, `y`) of the map or channel
 /// `code`: "/navi alde_d04_b 243/192". The navigation knows every channel as a map of its own
 /// (the client's navi_map.lub); a character on a channel is not guided to a place on the original
@@ -796,6 +824,22 @@ mod tests {
         assert!(same_map("Undersea Cave 1F", "Undersea Cave 1E"));
         assert!(same_map("Northern Cave Lu", "Northern Cave Lut"));
         assert!(!same_map("Clock Tower B2F", "Clock Tower B1F"));
+    }
+
+    /// A floor named wrongly, told by the size the minimap drew it at: HolyMorningStar's mark of
+    /// 29.11.2026 said "Clock Tower 1F" (400 cells) with the arrow's 320.6, that is B1F.
+    #[test]
+    fn the_size_tells_the_floor_a_name_missed() {
+        assert_eq!(floor_by_size("Clock Tower 1F", 320.62457, 0.04), Some("Clock Tower B1F"));
+        assert_eq!(floor_by_size("Clock Tower B1F", 401.0, 0.04), Some("Clock Tower 1F"));
+        // The name fits: nothing to change (2F and B2F both have 300 cells).
+        assert_eq!(floor_by_size("Clock Tower 1F", 399.0, 0.04), None);
+        assert_eq!(floor_by_size("Clock Tower B1F", 320.0, 0.04), None);
+        assert_eq!(floor_by_size("Clock Tower 2F", 300.0, 0.04), None);
+        // No floor of that size, a name without a floor, a field of a shared name.
+        assert_eq!(floor_by_size("Clock Tower 1F", 250.0, 0.04), None);
+        assert_eq!(floor_by_size("Sograt Desert", 320.0, 0.04), None);
+        assert_eq!(floor_by_size("Prontera Field (prt_fild08)", 320.0, 0.04), None);
     }
 
     /// The channels of the client's resnametable: six per map, its letter last; Zero's own copies

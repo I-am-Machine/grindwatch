@@ -8362,11 +8362,7 @@ impl Engine {
                     let tick = grindwatch::bossmarks::Tick { char: &name, map: map.as_deref(), pos, side, dead, picked_up: !chat.items.is_empty(), hits: &hits };
                     let changes = grindwatch::bossmarks::book().tick(&tick, now, unix);
                     for change in changes {
-                        c.map_event(match change {
-                            grindwatch::bossmarks::Change::Marked(m) => m.log_line(),
-                            grindwatch::bossmarks::Change::Met(m) => format!("Miniboss {} wieder getroffen: Markierung bei {}, {} weg", m.boss, m.x, m.y),
-                            grindwatch::bossmarks::Change::Searched(m) => format!("Miniboss {} bei {}, {} abgesucht und nicht gefunden: Markierung weg", m.boss, m.x, m.y),
-                        });
+                        c.map_event(change.log_line());
                     }
                 }
             }
@@ -10247,6 +10243,11 @@ impl Engine {
                         c.vending.is_some()
                     ),
                 ));
+                // What happened to its map, the mini boss marks and fights included (a missed
+                // mark, 03.12.2026: whether its coordinates were read at all).
+                for e in &c.map_events {
+                    txt.push_str(&format!("    Map-Ereignis: {e}\r\n"));
+                }
             }
         }
         let _ = std::fs::write(dir.join("dump.txt"), txt);
