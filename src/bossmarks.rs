@@ -185,6 +185,35 @@ impl Mark {
     pub fn log_line(&self) -> String {
         format!("Miniboss {} markiert: {} bei {}, {} ({})", self.boss, self.map, self.x, self.y, self.away.word())
     }
+
+    /// Puts the floor right where the arrow measured another floor of the same name
+    /// (`mapnames::floor_by_size`): marks saved up to 1.3.322 on Clock Tower B1F say "Clock Tower
+    /// 1F". True when it changed.
+    fn fix_floor(&mut self) -> bool {
+        let Some(name) = self.side.filter(|_| !self.name_fits()).and_then(|s| crate::mapnames::floor_by_size(&self.map, s, SIDE_AGREE)) else { return false };
+        self.map = name.to_string();
+        true
+    }
+}
+
+/// The marks as read from the file, with their floors put right (`Mark::fix_floor`) and one per
+/// mini boss and map, the newest. True when any changed.
+fn fixed_floors(marks: &mut Vec<Mark>) -> bool {
+    let mut changed = false;
+    for m in marks.iter_mut() {
+        changed |= m.fix_floor();
+    }
+    if changed {
+        let mut kept: Vec<Mark> = Vec::new();
+        for m in marks.drain(..).rev() {
+            if !kept.iter().any(|k| k.boss == m.boss && crate::mapnames::same_map(&k.map, &m.map)) {
+                kept.push(m);
+            }
+        }
+        kept.reverse();
+        *marks = kept;
+    }
+    changed
 }
 
 /// What a tick changed.
@@ -196,6 +225,21 @@ pub enum Change {
     Met(Mark),
     /// Characters searched around a mark long enough without meeting the mini boss: gone.
     Searched(Mark),
+    /// A fight ended without a mark, and why (for the tracker's log: when a mark is missed, the
+    /// log tells whether the coordinates were read at all).
+    Over { boss: String, map: String, why: &'static str },
+}
+
+impl Change {
+    /// The line for the tracker's log.
+    pub fn log_line(&self) -> String {
+        match self {
+            Change::Marked(m) => m.log_line(),
+            Change::Met(m) => format!("Miniboss {} wieder getroffen: Markierung bei {}, {} weg", m.boss, m.x, m.y),
+            Change::Searched(m) => format!("Miniboss {} bei {}, {} abgesucht und nicht gefunden: Markierung weg", m.boss, m.x, m.y),
+            Change::Over { boss, map, why } => format!("Miniboss {boss} auf {map}: keine Markierung, {why}"),
+        }
+    }
 }
 
 /// What the engine read of one character in a tick.
@@ -267,6 +311,9 @@ pub fn book() -> MutexGuard<'static, Marks> {
         b.loaded = true;
         if !cfg!(test) {
             b.marks = crate::config::load_json_or_keep(&path());
+            if fixed_floors(&mut b.marks) {
+                b.save();
+            }
         }
     }
     b
@@ -307,10 +354,11 @@ fn cells(a: (u16, u16), b: (u16, u16)) -> u16 {
 
 impl Marks {
     /// Whether the engine should read the character's coordinates in this tick: it fights a mini
-    /// boss, one of its new lines names one, or its map (`map`) has a mark it may search around.
-    pub fn wants_position(&self, char: &str, map: Option<&str>, now: f64, hits: &[Hit]) -> bool {
+    /// boss (or did: the first tick after [`LEAVE`] ends the fight), one of its new lines names
+    /// one, or its map (`map`) has a mark it may search around.
+    pub fn wants_position(&self, char: &str, map: Option<&str>, _now: f64, hits: &[Hit]) -> bool {
         hits.iter().any(|h| miniboss_named(&h.monster).is_some())
-            || self.chars.get(char).and_then(|t| t.fight.as_ref()).is_some_and(|f| now - f.last <= LEAVE)
+            || self.chars.get(char).is_some_and(|t| t.fight.is_some())
             || map.is_some_and(|m| self.on_map(m).next().is_some())
     }
 
@@ -359,26 +407,42 @@ impl Marks {
             } else {
                 None
             };
+            let over = |f: &Fight, why: &'static str| Change::Over { boss: f.boss.to_string(), map: f.map.clone(), why };
             match (away, f.spot) {
+                (Some(_), Some(_)) if f.looted => {
+                    trail.left = Some(now);
+                    out.push(over(&f, "nach der letzten Zeile etwas aufgehoben (besiegt?), dann weg"));
+                }
                 (Some(away), Some((x, y))) => {
                     trail.left = Some(now);
-                    if !f.looted {
-                        let side = decide_side(&f.map, &f.sides);
-                        let m = Mark { boss: f.boss.to_string(), map: f.map, x, y, char: t.char.to_string(), away, at: unix, side };
-                        self.marks.retain(|o| !(o.boss == m.boss && crate::mapnames::same_map(&o.map, &m.map)));
-                        self.searched.retain(|(boss, map), _| !(*boss == m.boss && crate::mapnames::same_map(map, &m.map)));
-                        self.marks.push(m.clone());
-                        if self.marks.len() > KEEP {
-                            let cut = self.marks.len() - KEEP;
-                            self.marks.drain(..cut);
-                        }
-                        out.push(Change::Marked(m));
+                    let side = decide_side(&f.map, &f.sides);
+                    let m = Mark { boss: f.boss.to_string(), map: f.map, x, y, char: t.char.to_string(), away, at: unix, side };
+                    self.marks.retain(|o| !(o.boss == m.boss && crate::mapnames::same_map(&o.map, &m.map)));
+                    self.searched.retain(|(boss, map), _| !(*boss == m.boss && crate::mapnames::same_map(map, &m.map)));
+                    self.marks.push(m.clone());
+                    if self.marks.len() > KEEP {
+                        let cut = self.marks.len() - KEEP;
+                        self.marks.drain(..cut);
                     }
+                    out.push(Change::Marked(m));
                 }
-                (Some(_), None) => trail.left = Some(now),
+                (Some(_), None) => {
+                    trail.left = Some(now);
+                    out.push(over(&f, "weg, aber die Koordinaten unter der Minimap wurden im Kampf nie gelesen"));
+                }
                 (None, _) if fresh => trail.fight = Some(f),
                 // Over: killed, or it walked off. Its coordinates are not read until the next.
-                (None, _) => trail.pos = None,
+                (None, spot) => {
+                    trail.pos = None;
+                    out.push(over(
+                        &f,
+                        if spot.is_some() {
+                            "15 s ohne Zeile und ohne Wegflug (besiegt oder weggegangen)"
+                        } else {
+                            "15 s ohne Zeile, die Koordinaten unter der Minimap wurden im Kampf nie gelesen"
+                        },
+                    ));
+                }
             }
         }
         let late = trail.left.is_some_and(|l| now - l < LATE);
@@ -432,7 +496,7 @@ impl Marks {
                 f.sides.push(side);
             }
         }
-        if !out.is_empty() {
+        if out.iter().any(|c| !matches!(c, Change::Over { .. })) {
             self.save();
         }
         out
@@ -508,19 +572,56 @@ mod tests {
         b.tick(&tick(MAP, Some((120, 80)), &[hit("Mastering", false)]), 0.0, 1000);
         let loot = Tick { picked_up: true, ..tick(MAP, Some((120, 81)), &[]) };
         b.tick(&loot, 2.0, 1002);
-        assert!(b.tick(&tick(MAP, Some((20, 20)), &[]), 3.0, 1003).is_empty());
+        let c = b.tick(&tick(MAP, Some((20, 20)), &[]), 3.0, 1003);
+        assert!(matches!(&c[..], [Change::Over { boss, why, .. }] if boss == "Mastering" && why.contains("aufgehoben")), "{c:?}");
         assert!(b.marks.is_empty());
     }
 
-    /// A teleport long after the last line: the fight was over. No mark, and no more reads.
+    /// A teleport long after the last line: the fight was over. No mark, and no more reads. The
+    /// first tick after `LEAVE` ends the fight, and the log tells whether its coordinates were
+    /// read (when a mark is missed, that is the first question).
     #[test]
     fn a_teleport_long_after_the_fight_is_no_getaway() {
         let mut b = Marks::default();
         b.tick(&tick(MAP, Some((120, 80)), &[hit("Vocal", true)]), 0.0, 1000);
-        assert!(b.tick(&tick(MAP, None, &[]), LEAVE + 1.0, 1016).is_empty());
+        assert!(b.wants_position("Foo", Some(MAP), LEAVE + 1.0, &[]));
+        let c = b.tick(&tick(MAP, None, &[]), LEAVE + 1.0, 1016);
+        assert_eq!(c.iter().map(Change::log_line).collect::<Vec<_>>(), ["Miniboss Vocal auf Prontera Field (prt_fild08): keine Markierung, 15 s ohne Zeile und ohne Wegflug (besiegt oder weggegangen)"]);
         assert!(!b.wants_position("Foo", Some(MAP), LEAVE + 2.0, &[]));
         assert!(b.tick(&tick(MAP, Some((10, 10)), &[]), LEAVE + 3.0, 1018).is_empty());
         assert!(b.marks.is_empty());
+        // Coordinates never read in the fight: a getaway leaves no mark, and the log says why.
+        let mut b = Marks::default();
+        b.tick(&tick(MAP, None, &[hit("Vocal", true)]), 0.0, 1000);
+        let c = b.tick(&Tick { dead: true, ..tick(MAP, None, &[]) }, 1.0, 1001);
+        assert!(matches!(&c[..], [Change::Over { why, .. }] if why.contains("nie gelesen")), "{c:?}");
+        assert!(b.marks.is_empty());
+    }
+
+    /// Marks saved up to 1.3.322 on Clock Tower B1F carry "Clock Tower 1F" (the arrow measured
+    /// 320 cells, 1F has 400): read again, they are on B1F, where HolyMorningStar's card and
+    /// minimap show them again (02.12.2026: "miniboss funktion geht nicht mehr mit markieren auf
+    /// der karte bei HolyMorningStar"). Of two marks of one mini boss on one map the newer stays.
+    #[test]
+    fn marks_on_the_floor_above_are_put_on_their_floor() {
+        let old = Mark { boss: "Sieglouse".into(), map: "Clock Tower 1F".into(), x: 100, y: 130, char: "HolyMorningStar".into(), away: Away::Teleport, at: 1795969588, side: Some(320.62457) };
+        let mut marks = vec![old.clone()];
+        assert!(fixed_floors(&mut marks));
+        assert_eq!(marks, vec![Mark { map: "Clock Tower B1F".into(), ..old.clone() }]);
+        let b = Marks { marks, ..Default::default() };
+        assert!(b.wants_position("HolyMorningStar", Some("Clock Tower B1F"), 0.0, &[]));
+        assert_eq!(b.on_map("Clock Tower B1F").count(), 1);
+        assert_eq!(b.marks[0].navi(Some('d')).as_deref(), Some("/navi alde_d01_d 100/130"));
+        // Right ones stay as they are; a really measured 1F too.
+        let mut right = vec![Mark { map: "Clock Tower B1F".into(), ..old.clone() }, Mark { boss: "Extra Joker".into(), map: "Clock Tower B4F".into(), side: Some(300.0), ..old.clone() }, Mark { side: Some(399.0), ..old.clone() }, Mark { side: None, ..old.clone() }];
+        let before = right.clone();
+        assert!(!fixed_floors(&mut right));
+        assert_eq!(right, before);
+        // The old one and a newer one on B1F: the newer stays.
+        let newer = Mark { map: "Clock Tower B1F".into(), x: 200, at: old.at + 3600, ..old.clone() };
+        let mut two = vec![old.clone(), newer.clone()];
+        assert!(fixed_floors(&mut two));
+        assert_eq!(two, vec![newer]);
     }
 
     /// Another map (a Butterfly Wing) or its death: marked as well, on the map of the fight.
