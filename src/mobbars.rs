@@ -53,6 +53,14 @@ impl<'a> Pixels<'a> {
     pub fn tolerant(self) -> Self {
         Self { tolerant: true, ..self }
     }
+
+    /// A part of the picture, `w` × `h` from (`x`, `y`), in place (no copy).
+    pub fn sub(self, x: u32, y: u32, w: u32, h: u32) -> Self {
+        let (x, y) = (x.min(self.w), y.min(self.h));
+        let (w, h) = (w.min(self.w - x), h.min(self.h - y));
+        let start = (y as usize * self.stride + x as usize * 4).min(self.data.len());
+        Self { data: &self.data[start..], w, h, ..self }
+    }
 }
 
 /// Steps of colour a pixel of a picture undone from the game's UI scaling may lie outside its
@@ -118,8 +126,9 @@ pub const FIGHT_ZONE: (i32, i32, i32, i32) = (-130, -80, 150, 130);
 pub const COVERED: f32 = 0.35;
 
 impl Pixels<'_> {
+    /// Whether the pixel has the body colour of the game's windows.
     #[inline]
-    fn is_ui(&self, x: u32, y: u32) -> bool {
+    pub fn is_ui(&self, x: u32, y: u32) -> bool {
         let i = y as usize * self.stride + x as usize * 4;
         let d = &self.data[i..i + 3];
         let (r, g, b) = if self.bgra { (d[2], d[1], d[0]) } else { (d[0], d[1], d[2]) };

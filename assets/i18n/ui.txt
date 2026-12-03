@@ -3197,3 +3197,43 @@ de: Markierung auch auf der Minikarte im Spiel zeigen (ein kleines Fenster über
 en: Also show the mark on the minimap in the game (a small window over the minimap, every click goes through to the game)
 fr: Afficher aussi le marquage sur la minicarte du jeu (une petite fenêtre au-dessus de la minicarte, chaque clic passe au jeu)
 es: Mostrar la marca también en el minimapa del juego (una pequeña ventana sobre el minimapa, cada clic pasa al juego)
+
+de: WoE-Ton
+en: WoE sound
+fr: Son WoE
+es: Sonido de WoE
+
+de: Ton, sobald ein anderer Char ins Bild kommt
+en: Sound as soon as another char comes into view
+fr: Son dès qu'un autre perso entre à l'écran
+es: Sonido en cuanto otro pj entra en pantalla
+
+de: Nur Chars anderer Gilden (deine eigene Gilde bleibt stumm)
+en: Only chars of other guilds (your own guild stays silent)
+fr: Seulement les persos d'autres guildes (ta propre guilde reste muette)
+es: Solo pjs de otros gremios (tu propio gremio no suena)
+
+de: Auf den WoE-Maps zeichnet das Spiel über jedem Spieler das Emblem seiner Gilde. Taucht in einem deiner Spielfenster ein Emblem neu auf, spielt der Tracker einen kurzen Ton, höchstens alle {} Sekunden. Dein eigener Char zählt nicht. Chars ohne Gilde haben kein Emblem und bleiben stumm.
+en: On the WoE maps the game draws each player's guild emblem above them. When an emblem newly appears in one of your game windows, the tracker plays a short sound, at most every {} seconds. Your own char doesn't count. Chars without a guild have no emblem and stay silent.
+fr: Sur les maps WoE, le jeu affiche au-dessus de chaque joueur l'emblème de sa guilde. Quand un emblème apparaît dans une de tes fenêtres de jeu, le tracker joue un son court, au plus toutes les {} secondes. Ton propre perso ne compte pas. Les persos sans guilde n'ont pas d'emblème et restent muets.
+es: En los mapas de WoE el juego dibuja sobre cada jugador el emblema de su gremio. Cuando aparece un emblema nuevo en una de tus ventanas de juego, el tracker reproduce un sonido corto, como mucho cada {} segundos. Tu propio pj no cuenta. Los pjs sin gremio no tienen emblema y no suenan.
+
+de: Im Spiel muss dafür in den Einstellungen das Gildenemblem an sein.
+en: For this, "Guild Emblem On" must be set in the game's settings.
+fr: Pour cela, l'emblème de guilde doit être activé dans les options du jeu.
+es: Para ello, «Mostrar emblema del gremio» debe estar activado en las opciones del juego.
+
+de: Noch keine Gildenembleme des Spiels gefunden. Das Spiel legt sie im Ordner _tmpEmblem in seinem Ordner ab, sobald es Gilden zeigt.
+en: No guild emblems of the game found yet. The game stores them in the _tmpEmblem folder inside its folder as soon as it shows guilds.
+fr: Aucun emblème de guilde du jeu trouvé pour l'instant. Le jeu les enregistre dans le dossier _tmpEmblem de son dossier dès qu'il affiche des guildes.
+es: Aún no se encontraron emblemas de gremio del juego. El juego los guarda en la carpeta _tmpEmblem dentro de su carpeta en cuanto muestra gremios.
+
+de: {} Gildenembleme bekannt. Gerade ist keiner deiner Chars auf einer WoE-Map.
+en: {} guild emblems known. None of your chars is on a WoE map right now.
+fr: {} emblèmes de guilde connus. Aucun de tes persos n'est sur une map WoE en ce moment.
+es: {} emblemas de gremio conocidos. Ahora mismo ninguno de tus pjs está en un mapa de WoE.
+
+de: {} Gildenembleme bekannt. {} Spielfenster auf WoE-Maps werden beobachtet, Töne bisher: {}.
+en: {} guild emblems known. {} game windows on WoE maps are being watched, sounds so far: {}.
+fr: {} emblèmes de guilde connus. {} fenêtres de jeu sur des maps WoE sont surveillées, sons jusqu'ici : {}.
+es: {} emblemas de gremio conocidos. Se vigilan {} ventanas de juego en mapas de WoE, sonidos hasta ahora: {}.

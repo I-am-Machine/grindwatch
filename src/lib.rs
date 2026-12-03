@@ -62,6 +62,8 @@ pub mod mapshare;
 pub mod mapstay;
 pub mod maptex;
 pub mod mobbars;
+pub mod emblems;
+pub mod woesound;
 pub mod namebook;
 pub mod namereport;
 pub mod names;

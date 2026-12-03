@@ -376,6 +376,9 @@ fn main() {
     grindwatch::deathclip::set_lengths(cfg.death_clip_secs, cfg.woe_clip_secs);
     grindwatch::deathclip::set_enabled(cfg.death_clips);
     grindwatch::deathclip::set_woe_enabled(cfg.woe_clips);
+    // The WoE sound: its switches on the same page.
+    grindwatch::woesound::set_on(cfg.woe_sound);
+    grindwatch::woesound::set_others_only(cfg.woe_sound_others);
     // The MVP timer: its switch on the page with the MVP sign at the top.
     grindwatch::mvp::set_enabled(cfg.mvp_timer);
     grindwatch::miniboss::set_sound(cfg.miniboss_sound);

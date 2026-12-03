@@ -4874,6 +4874,9 @@ struct Engine {
     notifier: Option<Notifier>,
     /// The version of the name book last checked for removed names (see `drop_removed_names`).
     names_version: u64,
+    /// The version of the name book whose names the WoE sound's check last saw (`woesound`),
+    /// `u64::MAX` before the first.
+    woe_names_checked: u64,
     /// The storage run messages went out for: its deadline (engine time) and how far (1: window
     /// open, 2: last reminder); when the plan is next computed.
     plan_reminded: Option<(f64, u8)>,
@@ -5045,6 +5048,7 @@ impl Engine {
             events: Vec::new(),
             notifier,
             names_version: 0,
+            woe_names_checked: u64::MAX,
             plan_reminded: None,
             next_plan: 0.0,
             status_since: None,
@@ -6008,7 +6012,28 @@ impl Engine {
             .filter(|(_, c)| c.out_of_game() || c.loading || c.map.as_deref().is_some_and(grindwatch::mapnames::no_hunting))
             .map(|(id, _)| *id)
             .collect();
-        self.kills.lock().unwrap().calm = calm;
+        // And which ones are on a WoE map, for the WoE sound (`woesound`).
+        let woe = self
+            .clients
+            .iter()
+            .filter(|(_, c)| !c.out_of_game() && !c.loading && c.map.as_deref().is_some_and(grindwatch::mapnames::is_siege))
+            .map(|(id, _)| *id)
+            .collect();
+        {
+            let mut k = self.kills.lock().unwrap();
+            k.calm = calm;
+            k.woe = woe;
+        }
+        // The characters of the players the WoE sound is not for (see `woesound`): the names of
+        // the book and of the windows.
+        {
+            let s = self.shared.lock().unwrap();
+            if self.woe_names_checked != s.names.version {
+                self.woe_names_checked = s.names.version;
+                grindwatch::woesound::note_names(s.names.names.iter().map(String::as_str));
+            }
+        }
+        grindwatch::woesound::note_names(self.clients.values().filter_map(|c| c.name.as_deref()));
     }
 
     /// Key presses and mouse actions go to the window in front: on a game window they are the

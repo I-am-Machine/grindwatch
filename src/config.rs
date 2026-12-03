@@ -119,6 +119,12 @@ pub struct AppConfig {
     pub woe_clips: bool,
     /// Seconds before the kill a WoE clip holds.
     pub woe_clip_secs: u32,
+    /// WoE-Ton: a short sound as soon as another character comes into the picture of a game
+    /// window on a WoE map, told by its guild emblem (see `woesound`). Off until the player turns
+    /// it on (the castle with "WoE" at the top).
+    pub woe_sound: bool,
+    /// ... only for characters of other guilds than the own one.
+    pub woe_sound_others: bool,
     /// MVP-Timer: the tracker reads the MVP announcements and the game's boss alarm in the chat
     /// (see `mvp`). On unless the player turns it off (the MVP sign at the top).
     pub mvp_timer: bool,
@@ -981,6 +987,8 @@ impl Default for AppConfig {
             death_clip_secs: crate::deathclip::DEATH_SECS_DEFAULT,
             woe_clips: false,
             woe_clip_secs: crate::deathclip::WOE_SECS_DEFAULT,
+            woe_sound: false,
+            woe_sound_others: false,
             mvp_timer: true,
             miniboss_sound: false,
             miniboss_overlay: true,
@@ -1101,6 +1109,16 @@ pub fn save_woe_clips(path: &Path, on: bool) -> Result<(), String> {
     let _guard = PART_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut cfg = AppConfig::load(path);
     cfg.woe_clips = on;
+    cfg.save(path)
+}
+
+/// Writes the switches of the WoE sound (`AppConfig::woe_sound`, `woe_sound_others`) into
+/// `config.json` and leaves everything else in it as it is.
+pub fn save_woe_sound(path: &Path, on: bool, others: bool) -> Result<(), String> {
+    let _guard = PART_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cfg = AppConfig::load(path);
+    cfg.woe_sound = on;
+    cfg.woe_sound_others = others;
     cfg.save(path)
 }
 
@@ -1545,6 +1563,10 @@ mod tests {
         save_miniboss_sound(&p, true).unwrap();
         let back = AppConfig::load(&p);
         assert!(back.miniboss_sound && back.death_clips && back.woe_clips);
+        assert!(!AppConfig::default().woe_sound && !back.woe_sound && !back.woe_sound_others);
+        save_woe_sound(&p, true, true).unwrap();
+        let back = AppConfig::load(&p);
+        assert!(back.woe_sound && back.woe_sound_others && back.miniboss_sound && back.woe_clips);
         assert_eq!(back.exp_from_bar, ["-Sandra-", "Holycashcow"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
