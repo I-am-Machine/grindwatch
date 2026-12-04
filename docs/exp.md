@@ -68,8 +68,8 @@ was was ist, und wo man am echten Spiel nachsehen kann, wie gut es stimmt.
   wie die seitdem gezählte EXP. Und das Tempo der kommenden Zeit schwankt: 10. bis 90. Perzentil
   der Mittel so vieler aufeinanderfolgender früherer Viertelstunden, wie in die Zeit passen
   (`Prior::spread`); zwei Stunden voraus schwankt das Mittel weniger als eine Viertelstunde.
-  Kurz vor dem Level steht nur das obere Ende („< 16 min“). Das Overlay zeigt eine Zeit, die
-  Übersicht die Zeit mit der Spanne daneben, der Tooltip, womit gerechnet wurde.
+  Kurz vor dem Level steht nur das obere Ende („< 16 min“). Die Übersicht zeigt die Zeit mit
+  der Spanne daneben, der Tooltip, womit gerechnet wurde.
 
 ## Geprüft
 

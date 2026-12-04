@@ -10,20 +10,20 @@
 //! its shapes go to a window of its own outside every screen, which paints them and takes the
 //! picture. A window of its own, because the main window draws nothing while it is minimized or
 //! hidden behind its icon, which is how the tracker mostly runs while its player is away, and
-//! eframe takes no picture of the overlay's immediate windows. While the answers are on, the
-//! hidden window of the panels (`client::keeper`) keeps the main window's frames running when it
-//! is minimized: without one the "Status" would wait until the window is opened again.
+//! eframe takes no picture of immediate windows. While the answers are on, a hidden window of
+//! ours (`super::keeper`) keeps the main window's frames running when it is minimized: without
+//! one the "Status" would wait until the window is opened again.
 
-use super::{row, Row};
-use super::{reg, semi, App, BG, MUTED, TEXT};
-use crate::engine::CharView;
+use super::{duration_short, inv_hint, inv_short, reg, semi, App, BG, MUTED, TEXT};
+use crate::engine::{CharView, Tone};
 use eframe::egui::{self, Align, Layout, Pos2, Rect, RichText, Vec2};
 use grindwatch::telegram::{Cmd, Notifier};
+use grindwatch::util::fmt_compact;
 use grindwatch::{tr, trf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// The picture's window: named apart from "Grindwatch Overlay…", whose windows the overlay looks
+/// The picture's window: named apart from the rings' windows on the minimaps, which are looked
 /// for by their names.
 const TITLE: &str = "Grindwatch Statusbild";
 /// Far away from every screen (left of and above them).
@@ -70,17 +70,70 @@ struct Job {
     done: bool,
 }
 
+/// One character in the overview as text, for when no picture comes.
+struct Line {
+    name: String,
+    /// EXP/h, and whether it is a rate ("/h" behind it) and not "misst…" or "–".
+    exp: String,
+    per_h: bool,
+    /// What is wrong, if anything.
+    status: Option<String>,
+}
+
+/// The line under a character's name: the problem of its status line (dead, autohunt off, no EXP,
+/// disconnected, hanging client), else an inventory that is full or about to be (by its potions
+/// only: it says so), a closed inventory or a setting in the game that keeps the tracker from
+/// reading.
+fn status(c: &CharView) -> Option<String> {
+    let bad = matches!(c.hunt.0, Tone::Bad | Tone::Warn);
+    if c.pots_over.is_some() && c.autohunt != Some(false) && !bad {
+        return Some(tr!("Inventar voll durch Pots").to_string());
+    }
+    if bad {
+        return Some(c.hunt.1.clone());
+    }
+    let full = match c.weight_full_secs {
+        _ if c.autohunt == Some(false) => None,
+        Some(s) if s <= 0.0 => Some(tr!("Inventar voll").to_string()),
+        Some(s) if s < 1800.0 => Some(trf!("Inventar voll in {}", duration_short(s))),
+        _ => None,
+    };
+    full.or_else(|| {
+        inv_hint(c).map(|_| {
+            match () {
+                _ if c.weight_hidden => inv_short(c),
+                _ if c.pots_active || c.conv_on => tr!("Inventar zu oder falscher Tab"),
+                _ => tr!("Inventar zu"),
+            }
+            .to_string()
+        })
+    })
+    .or_else(|| c.chat_hint.first().map(|h| h.0.clone()))
+}
+
+fn char_line(c: &CharView) -> Line {
+    let (exp, per_h) = match c.base_per_h {
+        // At the highest level no EXP comes: nothing is being measured.
+        _ if c.max_level => ("–".to_string(), false),
+        Some(v) if c.rate_estimated => (format!("≈ {}", fmt_compact(v)), true),
+        Some(v) => (fmt_compact(v), true),
+        None => (tr!("misst…").to_string(), false),
+    };
+    // The engine's placeholder while the name is read, in the player's language.
+    let name = if c.name == crate::engine::UNNAMED { tr!("Name wird erkannt…").to_string() } else { c.name.clone() };
+    Line { name, exp, per_h, status: status(c) }
+}
+
 /// The overview as lines of text: per character its name, EXP/h and the line under the name.
-fn as_text(caption: &str, rows: &[Row]) -> String {
+fn as_text(caption: &str, lines: &[Line]) -> String {
     let mut out = caption.to_string();
-    if rows.is_empty() {
+    if lines.is_empty() {
         out.push('\n');
         out.push_str(tr!("Kein Ragnarok-Client gefunden"));
     }
-    for r in rows {
-        let per_h = r.exp.1 != MUTED || r.exp.0.starts_with('≈');
-        out.push_str(&format!("\n{}: {}{}", r.name, r.exp.0, if per_h { " /h" } else { "" }));
-        if let Some((s, _)) = &r.status {
+    for l in lines {
+        out.push_str(&format!("\n{}: {}{}", l.name, l.exp, if l.per_h { " /h" } else { "" }));
+        if let Some(s) = &l.status {
             out.push_str(&format!(" · {}", s));
         }
     }
@@ -158,13 +211,13 @@ impl App {
             s.cfg.connected() && s.cfg.status_cmd
         };
         if listening {
-            super::client::keeper(ctx);
+            super::keeper(ctx);
         }
         // A second "Status" while a picture is being made gets that one.
-        if self.notifier.take_status_ask() && self.overlay.shot.is_none() {
-            self.overlay.shot = Some(self.shot_start(ctx, views));
+        if self.notifier.take_status_ask() && self.shot.is_none() {
+            self.shot = Some(self.shot_start(ctx, views));
         }
-        let Some(shot) = &self.overlay.shot else { return };
+        let Some(shot) = &self.shot else { return };
         {
             let mut j = shot.job.lock().unwrap_or_else(|e| e.into_inner());
             if !j.done && shot.since.elapsed() > GIVE_UP {
@@ -173,7 +226,7 @@ impl App {
             }
             if j.done {
                 drop(j);
-                self.overlay.shot = None;
+                self.shot = None;
                 return;
             }
         }
@@ -196,8 +249,8 @@ impl App {
         let now = chrono::Local::now().format("%H:%M").to_string();
         let caption = trf!("Status um {}", now);
         let (shapes, size) = self.overview_shapes(ctx, views, &caption);
-        let rows: Vec<Row> = views.iter().map(row).collect();
-        let job = Job { text: as_text(&caption, &rows), shapes, caption, frames: 0, done: false };
+        let lines: Vec<Line> = views.iter().map(char_line).collect();
+        let job = Job { text: as_text(&caption, &lines), shapes, caption, frames: 0, done: false };
         Shot { job: Arc::new(Mutex::new(job)), size, since: Instant::now() }
     }
 
@@ -264,7 +317,8 @@ mod tests {
             wa_seen: Default::default(),
             wa_show: false,
             capture: None,
-            overlay: Default::default(),
+            shot: None,
+            markers: Default::default(),
             show_plan: false,
             zeny_reset_ask: None,
             show_market: false,
@@ -273,9 +327,9 @@ mod tests {
             char_reset_ask: None,
             session_reset_ask: false,
             name_remove_ask: None,
-            update: super::super::super::update_ui::UpdateUi::offline(),
+            update: super::super::update_ui::UpdateUi::offline(),
             background: Default::default(),
-            lang: super::super::super::lang_ui::LangUi::new(),
+            lang: super::super::lang_ui::LangUi::new(),
             show_clips: false,
             clips: Default::default(),
             show_woe: false,
@@ -349,7 +403,7 @@ mod tests {
     /// The overview of the picture drawn in a frame of a window 800 x 600 big.
     fn drawn(app: &mut App, views: &[CharView]) -> (egui::layers::PaintList, Vec2, egui::FullOutput) {
         let ctx = egui::Context::default();
-        super::super::super::set_app_look(&ctx);
+        super::super::set_app_look(&ctx);
         let mut got = None;
         let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), ..Default::default() };
         let mut out = ctx.run_ui(input, |ui| got = Some(app.overview_shapes(ui.ctx(), views, "Status um 14:32")));
@@ -359,8 +413,8 @@ mod tests {
         (shapes, size, out)
     }
 
-    /// The picture is the window's overview "Alle Chars" with every value, not the overlay's
-    /// short list (name, EXP/h, potions): the Zeny of all accounts, per character level and map,
+    /// The picture is the window's overview "Alle Chars" with every value, not a short list (name,
+    /// EXP/h, potions): the Zeny of all accounts, per character level and map,
     /// EXP/h, level-up, kills, Zeny/h, inventory full, weight, potions, map totals, HP and SP and
     /// what is wrong. It lies within the picture, and none of it shows in the main window.
     #[test]
@@ -415,25 +469,36 @@ mod tests {
         assert!(size.y < 200.0, "{size:?}");
     }
 
-    fn line(name: &str, exp: (&str, egui::Color32), status: Option<&str>) -> Row {
-        let mut r = row(&CharView { name: name.into(), ..Default::default() });
-        r.exp = (exp.0.to_string(), exp.1);
-        r.status = status.map(|s| (s.to_string(), super::super::WARN));
-        r
+    fn line(name: &str, exp: &str, per_h: bool, status: Option<&str>) -> Line {
+        Line { name: name.into(), exp: exp.into(), per_h, status: status.map(str::to_string) }
     }
 
     #[test]
     fn the_overview_as_text() {
-        let rows = vec![
-            line("Lisel_Hexe", ("1,62 Mio", super::super::BASE), None),
-            line("Bandito", ("≈ 980k", MUTED), Some("Inventar voll in 12 min")),
-            line("JustSage", ("misst…", MUTED), None),
+        let lines = vec![
+            line("Lisel_Hexe", "1,62 Mio", true, None),
+            line("Bandito", "≈ 980k", true, Some("Inventar voll in 12 min")),
+            line("JustSage", "misst…", false, None),
         ];
         assert_eq!(
-            as_text("Status um 14:32", &rows),
+            as_text("Status um 14:32", &lines),
             "Status um 14:32\nLisel_Hexe: 1,62 Mio /h\nBandito: ≈ 980k /h · Inventar voll in 12 min\nJustSage: misst…"
         );
         assert_eq!(as_text("Status um 14:32", &[]), "Status um 14:32\nKein Ragnarok-Client gefunden");
+    }
+
+    /// A character's line of the text: EXP/h as a rate while measured, else "misst…"; what is
+    /// wrong behind it (autohunt off), nothing while it farms well.
+    #[test]
+    fn a_characters_line_of_the_text() {
+        let v = views();
+        let farmer = char_line(&v[0]);
+        assert!(farmer.per_h && !farmer.exp.is_empty() && farmer.status.is_none(), "{:?} {:?}", farmer.exp, farmer.status);
+        let off = char_line(&v[1]);
+        assert_eq!((off.exp.as_str(), off.per_h, off.status.as_deref()), ("misst…", false, Some("Autohunt aus")));
+        let mut full = v[0].clone();
+        full.weight_full_secs = Some(720.0);
+        assert_eq!(char_line(&full).status.as_deref(), Some("Inventar voll in 12 min"));
     }
 
     #[test]

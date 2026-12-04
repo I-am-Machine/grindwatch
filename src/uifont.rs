@@ -239,44 +239,8 @@ fn bold_table() -> &'static Table {
     })
 }
 
-/// The fonts of the status window (Alt+A), as GDI draws them on this PC: its labels ("Str", "Agi",
-/// "Vit", "Int", "Dex", "Luk") in Arial Bold at lfHeight -11, its numbers ("40", "+23") in Arial at
-/// -11, not in the window font. Measured on Holycashcow's window of 2026-10-16 17:46: all six
-/// labels and all nine characters of its numbers (0-5, 7, 9, "+") pixel for pixel, no other face
-/// of tools/tahoma12.ps1 (Tahoma, Verdana, Segoe UI, Microsoft Sans Serif .. at -10 to -13). The
-/// client asks for some face Windows draws as Arial (Gulim and Dotum, not installed here, give the
-/// same pixels). `tools/tahoma12.ps1` makes the tables again, see there.
-const STATUS_LABELS: &str = include_str!("../assets/arialbold11.txt");
-const STATUS_NUMBERS: &str = include_str!("../assets/arial11.txt");
-
-fn status_labels() -> &'static Table {
-    static PARSED: OnceLock<Table> = OnceLock::new();
-    PARSED.get_or_init(|| {
-        let (cell, glyphs) = parse(STATUS_LABELS);
-        build(cell, glyphs)
-    })
-}
-
-fn status_numbers() -> &'static Table {
-    static PARSED: OnceLock<Table> = OnceLock::new();
-    PARSED.get_or_init(|| {
-        let (cell, glyphs) = parse(STATUS_NUMBERS);
-        build(cell, glyphs)
-    })
-}
-
-/// [`read`] for a number of the status window ("40", "+23"), in its font ([`STATUS_NUMBERS`]).
-pub fn read_status_number(img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool) -> Option<String> {
-    read_in(status_numbers(), img, pen, top, x_end, ink, None)
-}
-
-/// [`paint`] in the status window's fonts, for tests: its labels (`bold`) or its numbers.
-pub fn paint_status(img: &mut Rgba, pen: i32, top: i32, text: &str, bold: bool, color: [u8; 4]) -> Option<i32> {
-    paint_in(if bold { status_labels() } else { status_numbers() }, img, pen, top, text, color)
-}
-
 /// The rows of the Basic Information window below the job ("Base Lv. 64", "Job Lv. 65"): Arial at
-/// -11 like the status window's numbers, not the window font (OnlyAutoHunt's window of 2026-10-16
+/// -11, not the window font (OnlyAutoHunt's window of 2026-10-16
 /// 23:58, `werte_7_235845.png`: "Base Lv. 64" pixel for pixel, cap height 8 where Tahoma 12 has
 /// 9), printable ASCII. `tools/tahoma12.ps1` makes the table again, see there.
 const SMALL_TEXT: &str = include_str!("../assets/arial11text.txt");
@@ -604,12 +568,6 @@ pub fn find_any(img: &Rgba, texts: &[&str], x_range: (i32, i32), top_range: (i32
     None
 }
 
-/// [`find`] for a label of the status window ("Str", "Agi" ..), in its bold font
-/// ([`STATUS_LABELS`]).
-pub fn find_status_label(img: &Rgba, text: &str, x_range: (i32, i32), top_range: (i32, i32), ink: &dyn Fn([u8; 4]) -> bool) -> Option<(i32, i32)> {
-    find_in(status_labels(), img, text, x_range, top_range, ink)
-}
-
 fn find_in(t: &'static Table, img: &Rgba, text: &str, x_range: (i32, i32), top_range: (i32, i32), ink: &dyn Fn([u8; 4]) -> bool) -> Option<(i32, i32)> {
     let (lo, comp, adv) = composite_in(t, text)?;
     let n = comp.len() as i32;
@@ -719,8 +677,7 @@ impl Table {
 /// until the end gap, and every full decode is kept; `cut` once the decode gave up on a text
 /// (`MAX_DECODES` reached or `MAX_CHARS` glyphs deep), so that the decodes kept are not all.
 /// `unsure`: pixels the glyphs are not held to (by the same columns; none where it is shorter):
-/// ink that may be the text's or another drawing's under it, which the glyphs may take or leave,
-/// or pixels that may hold the text's ink or not ([`read_open`]).
+/// ink that may be the text's or another drawing's under it, which the glyphs may take or leave.
 struct Decode<'a> {
     t: &'static Table,
     cols: &'a [u16],
@@ -986,56 +943,16 @@ pub fn read_unsure(img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8;
     read_in(table(), img, pen, top, x_end, ink, Some(Doubt::Ink(unsure)))
 }
 
-/// [`read_unsure`] where the pixels `open(x, y)` say nothing either way: the glyphs may have ink
-/// there or not, whatever the picture shows. For a line another drawing may have inked or wiped
-/// (the second line of a wrapped item name in the equipment window, whose ink the first line's
-/// white shadow wipes where it falls on it). Two texts that differ only there read as nothing.
-/// In the printable ASCII of the item names ([`item_table`]): the open rows over a line hold the
-/// accents of all the other letters, whose decodes would be more than the decode follows.
-pub fn read_open(img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool, open: &dyn Fn(i32, i32) -> bool) -> Option<String> {
-    read_in(item_table(), img, pen, top, x_end, ink, Some(Doubt::Open(open)))
-}
-
-/// The window font's glyphs of the item names of the English client, printable ASCII: for the
-/// reads whose doubtful pixels would let accented look-alikes in ([`read_open`],
-/// [`read_unsure_all`]). A name with another letter reads as nothing there.
-fn item_table() -> &'static Table {
-    static PARSED: OnceLock<Table> = OnceLock::new();
-    PARSED.get_or_init(|| {
-        let (cell, glyphs) = parse(TABLE);
-        build(cell, glyphs.into_iter().filter(|g| (' '..='~').contains(&g.ch)).map(|g| Glyph { twins: Vec::new(), ..g }).collect())
-    })
-}
-
 /// Pixels a decode does not hold the glyphs to: ink that may be another drawing's
-/// ([`read_unsure`]), or pixels that may hold ink or not ([`read_open`]).
+/// ([`read_unsure`]).
 #[derive(Clone, Copy)]
 enum Doubt<'a> {
     Ink(&'a dyn Fn(i32, i32) -> bool),
-    Open(&'a dyn Fn(i32, i32) -> bool),
 }
 
 fn read_in(t: &'static Table, img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool, unsure: Option<Doubt>) -> Option<String> {
     let texts = decodes_at(t, img, pen, top, x_end, ink, unsure)?;
     choose(texts.iter().map(|text| resolve(t, text)).collect())
-}
-
-/// Every text [`read_unsure`] could take the pixels for, each in the characters it shows
-/// ([`resolve`]) and with how rare they are (summed, see [`rarity`]; [`read_unsure`] takes the
-/// least rare), for a caller that tells them apart by other pixels: the first line of a wrapped
-/// item name, whose descenders ("y" or "v") lie under the ascenders of the line below. In the
-/// item names' ASCII ([`item_table`]). Empty when nothing fits or the decode gave up.
-pub fn read_unsure_all(img: &Rgba, pen: i32, top: i32, x_end: i32, ink: &dyn Fn([u8; 4]) -> bool, unsure: &dyn Fn(i32, i32) -> bool) -> Vec<(String, u32)> {
-    let t = item_table();
-    let mut out: Vec<(String, u32)> = Vec::new();
-    for text in decodes_at(t, img, pen, top, x_end, ink, Some(Doubt::Ink(unsure))).unwrap_or_default() {
-        if let Some((rare, Some(r))) = resolve(t, &text) {
-            if !out.iter().any(|o| o.0 == r) {
-                out.push((r, rare));
-            }
-        }
-    }
-    out
 }
 
 /// The decodes of the cell at `pen` and `top` (see [`read`]), not yet settled.
@@ -1046,11 +963,10 @@ fn decodes_at(t: &'static Table, img: &Rgba, pen: i32, top: i32, x_end: i32, ink
     }
     let origin = pen - LEFT;
     let cols = columns(t.cell, img, top, origin, x_end, ink);
-    let mask = |c: u16, i: usize, u: &dyn Fn(i32, i32) -> bool, inked: bool| (0..t.cell as i32).filter(|&r| (!inked || c >> r & 1 == 1) && u(origin + i as i32, top + r)).fold(0, |m, r| m | 1 << r);
+    let mask = |c: u16, i: usize, u: &dyn Fn(i32, i32) -> bool| (0..t.cell as i32).filter(|&r| c >> r & 1 == 1 && u(origin + i as i32, top + r)).fold(0, |m, r| m | 1 << r);
     let doubt: Vec<u16> = match unsure {
         // The unsure ink: only where there is ink.
-        Some(Doubt::Ink(u)) => cols.iter().enumerate().map(|(i, &c)| mask(c, i, u, true)).collect(),
-        Some(Doubt::Open(u)) => cols.iter().enumerate().map(|(i, &c)| mask(c, i, u, false)).collect(),
+        Some(Doubt::Ink(u)) => cols.iter().enumerate().map(|(i, &c)| mask(c, i, u)).collect(),
         None => Vec::new(),
     };
     decodes(t, &cols, &doubt, origin, pen, x_end)

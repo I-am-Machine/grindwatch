@@ -35,10 +35,6 @@ const CARD_EDGE: Color32 = Color32::from_rgb(45, 49, 82);
 const TG_FILL: Color32 = Color32::from_rgb(36, 129, 204);
 const HP: Color32 = Color32::from_rgb(92, 214, 92);
 const SP: Color32 = Color32::from_rgb(86, 150, 255);
-/// Marks the elemental converters where only a dot tells what a number is (the overlays).
-const CONV: Color32 = Color32::from_rgb(222, 132, 232);
-/// Marks the arrows counted on the shortcut bar.
-const ARROWS: Color32 = Color32::from_rgb(214, 170, 96);
 
 fn all_chars() -> &'static str {
     tr!("Alle Charaktere")
@@ -1474,7 +1470,7 @@ fn range_text(lo: f64, hi: f64) -> Option<String> {
     })
 }
 
-/// "Level-Up in" as text (`short`: for the overview and the game overlay, one time): the range
+/// "Level-Up in" as text (`short`: for the overview, one time): the range
 /// how early and late the level may come, at the end of a level only its upper end ("< 14 min");
 /// one time where the range has no room, "≈" in front where the EXP left is known too roughly.
 fn level_up_text(c: &CharView, short: bool) -> Option<String> {
@@ -1496,7 +1492,7 @@ fn level_up_sub(c: &CharView) -> String {
     }
 }
 
-/// Time to the next base level at the current pace, for the overview and the game overlay.
+/// Time to the next base level at the current pace, for the overview.
 fn level_up_cell(c: &CharView) -> (String, Color32) {
     if c.max_level {
         return (tr!("Höchststufe").to_string(), MUTED);
@@ -1509,7 +1505,7 @@ fn level_up_cell(c: &CharView) -> (String, Color32) {
 }
 
 /// "Job-Level-Up in" as text, like `level_up_text`: in the character's view the range how early
-/// and late the job level may come, one time in the overview and the game overlay ("short"),
+/// and late the job level may come, one time in the overview ("short"),
 /// only the upper end where it may come any moment ("< 7 min").
 fn job_up_text(c: &CharView, short: bool) -> Option<String> {
     let (e, lo, hi) = c.job_eta?;
@@ -1521,7 +1517,7 @@ fn job_up_text(c: &CharView, short: bool) -> Option<String> {
     })
 }
 
-/// Time to the next job level, for the overview and the game overlay: "misst…" while there is no
+/// Time to the next job level, for the overview: "misst…" while there is no
 /// Job progress per hour yet, "–" while the bar does not move or its fill is not read.
 fn job_up_cell(c: &CharView) -> (String, Color32) {
     match (job_up_text(c, true), c.job_pct_per_h) {
@@ -1588,13 +1584,12 @@ fn weight_text(w: (u32, u32, f64)) -> String {
     format!("{} / {} ({:.0} %{})", fmt_int(w.0 as u64), fmt_int(w.1 as u64), share * 100.0, age)
 }
 
-// The game overlay lives in its own file but inside this module, so it shares the palette, the
-// helpers and the portrait textures of the overview.
-#[path = "overlay.rs"]
-mod overlay;
-// The Landgris calculator: the card on a character's page and `App::open_calculator`.
-#[path = "calc_ui.rs"]
-mod calc_ui;
+// The overview as a picture for Telegram ("Status" to the bot).
+#[path = "status_shot.rs"]
+mod shot;
+// The rings of mini bosses left alive on the game's minimap.
+#[path = "minimap_marker.rs"]
+mod marker;
 // In-app updates: the header button, its panel and the line on the help page.
 #[path = "update_ui.rs"]
 mod update_ui;
@@ -1613,6 +1608,21 @@ mod clips_ui;
 // The MVP timers: the MVP sign among the buttons at the top.
 #[path = "mvp_ui.rs"]
 mod mvp_ui;
+
+/// A hidden window of ours while a ring shows on a minimap or the answers to "Status" in Telegram
+/// are on (`shot`). eframe runs the main window's frames while it is minimized only if it has
+/// another window that may be seen, so without one a tracker started minimized (with Windows)
+/// would show no ring and take no picture. It is never shown and never painted.
+fn keeper(ctx: &egui::Context) {
+    let builder = egui::ViewportBuilder::default()
+        .with_title("Grindwatch · Wache")
+        .with_decorations(false)
+        .with_taskbar(false)
+        .with_active(false)
+        .with_inner_size(Vec2::splat(1.0))
+        .with_visible(false);
+    ctx.show_viewport_deferred(egui::ViewportId::from_hash_of("grindwatch_overlay_keeper"), builder, |_, _| {});
+}
 
 /// A notifications page: Telegram (paper plane at the top) or WhatsApp (green bubble next to it).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1653,8 +1663,10 @@ pub struct App {
     /// The guide is open ("?" at the top; by itself on the very first start).
     /// A picture of the overview is being taken for Telegram (since when).
     capture: Option<Instant>,
-    /// The game overlay: its settings panel and the state of its window.
-    overlay: overlay::OverlayUi,
+    /// The overview's picture for Telegram while it is made.
+    shot: Option<shot::Shot>,
+    /// The rings of mini bosses left alive on the game windows' minimaps.
+    markers: marker::Markers,
     /// The night-rest setting is open under the header (moon next to the name).
     show_plan: bool,
     /// "Gesamt auf 0 setzen" was clicked once and waits for the confirmation (since when).
@@ -1802,7 +1814,8 @@ impl App {
             wa_seen: (String::new(), String::new()),
             wa_show: false,
             capture: None,
-            overlay: Default::default(),
+            shot: None,
+            markers: Default::default(),
             show_plan: false,
             zeny_reset_ask: None,
             map_reset_ask: None,
@@ -2084,7 +2097,7 @@ impl App {
 
     /// The button under a character's name that starts its measurement over: the circular
     /// arrow and the label in a framed button. `armed` after the first click: in warning colour,
-    /// asking for the second one (like the arrow beside the overlay).
+    /// asking for the second one.
     fn restart_button(ui: &mut egui::Ui, armed: bool) -> egui::Response {
         let text = if armed { tr!("Nochmal klicken: Messung neu starten") } else { tr!("Messung neu starten") };
         let galley = ui.painter().layout_no_wrap(text.to_string(), semi(12.5), Color32::PLACEHOLDER);
@@ -2225,8 +2238,7 @@ impl App {
     }
 }
 
-/// `App::run_when` with the clock given: `clock(secs)` is the time of day `secs` from now. The
-/// game overlay shares it, and its tests pass a fixed clock.
+/// `App::run_when` with the clock given: `clock(secs)` is the time of day `secs` from now.
 fn run_when_at(from: f64, until: f64, next: bool, words: bool, clock: impl Fn(f64) -> String) -> (String, Color32, Color32) {
     let (text, open) = if until <= 60.0 {
         (tr!("jetzt").to_string(), true)
@@ -4132,8 +4144,6 @@ impl App {
                     }
                 });
         }
-        ui.add_space(12.0);
-        self.calc_card(ui, c);
     }
 
     /// Whether the character's "Messung neu starten" waits for its second click; a first click
@@ -4146,8 +4156,7 @@ impl App {
     }
 
     /// A click on a character's restart button (in its view or its row of the overview): the
-    /// first arms it, the second within 10 seconds starts the measurement over, like the circular
-    /// arrow beside the overlay.
+    /// first arms it, the second within 10 seconds starts the measurement over.
     fn restart_click(&mut self, id: isize, armed: bool) {
         if armed {
             self.char_reset_ask = None;
@@ -4155,6 +4164,25 @@ impl App {
         } else {
             self.char_reset_ask = Some((id, Instant::now()));
         }
+    }
+
+    /// Starts the measurement of the character on game window `id` over ("Messung neu starten"
+    /// in its view or the circular arrow in its row): the engine restarts it with its next tick.
+    fn reset_char(&mut self, id: isize) {
+        self.shared.lock().unwrap().reset = Some(id);
+    }
+
+    /// Starts the measurement of every character over at once ("Sitzung neu starten" above the
+    /// overview).
+    fn reset_all_chars(&mut self) {
+        self.shared.lock().unwrap().reset_all = true;
+    }
+
+    /// Our windows besides the main one, every frame: the rings of mini bosses on the game's
+    /// minimaps and the picture of the overview for Telegram.
+    fn side_windows(&mut self, ctx: &egui::Context, views: &[CharView]) {
+        self.minimap_marks(ctx, views);
+        self.status_shot(ctx, views);
     }
 
     /// The storage plan as a card above the characters: how often the inventories have to be
@@ -4615,9 +4643,9 @@ impl App {
 }
 
 impl eframe::App for App {
-    /// Clear colour of every window: fully transparent, which the overlay panels (deferred
-    /// viewports, cleared with this colour) need around their rounded corners. The main window
-    /// is opaque and its panels cover all of it.
+    /// Clear colour of every window: fully transparent, which the rings on the minimaps (deferred
+    /// viewports, cleared with this colour) need around them. The main window is opaque and its
+    /// panels cover all of it.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         [0.0; 4]
     }
@@ -4666,12 +4694,12 @@ impl eframe::App for App {
         // Hidden behind the tray icon (closed with "×"), the page is not laid out: Windows never
         // tells a hidden window that it is unseen, so eframe went on laying out and painting the
         // whole page every half second and at every tick of the reading, the market page with its
-        // questions to the server too (27.10.2026). The overview over the game, the panels and a
-        // picture for Telegram go on.
+        // questions to the server too (27.10.2026). The rings on the minimaps and a picture for
+        // Telegram go on.
         if platform::window_hidden() && self.capture.is_none() && self.shared.lock().unwrap().status_request.is_none() {
             // A clip playing on a clips page stops: nobody sees it.
             self.clips_close_all();
-            self.overlay_window(&ctx, &views);
+            self.side_windows(&ctx, &views);
             ctx.request_repaint_after(Duration::from_millis(500));
             return;
         }
@@ -4818,7 +4846,6 @@ impl eframe::App for App {
                         self.show_woe = false;
                         self.show_mvp = false;
                     }
-                    self.overlay_button(ui);
                     // The storage plan and the update, in the same row as every other button.
                     if Self::bell_button(ui, self.show_plan, urgent).on_hover_text(bell_tip).clicked() {
                         self.show_plan = !self.show_plan;
@@ -4834,7 +4861,6 @@ impl eframe::App for App {
             if self.show_plan {
                 self.plan_panel(ui);
             }
-            self.overlay_panel(ui);
             if let Some((msg, t)) = &self.banner {
                 if t.elapsed() < Duration::from_secs(12) {
                     ui.add_space(8.0);
@@ -4918,7 +4944,7 @@ impl eframe::App for App {
                 }
             });
         });
-        self.overlay_window(&ctx, &views);
+        self.side_windows(&ctx, &views);
         ctx.request_repaint_after(Duration::from_millis(500));
     }
 }
@@ -4987,8 +5013,8 @@ mod tests {
         assert!(tip.contains("Rechnung: 49 Stück ÷ 3 pro Stunde = reicht 16 h 20 min."), "{tip}");
     }
 
-    /// "Job-Level-Up in": the Job bar left over Job per hour, as the character's view, the
-    /// overview and the overlay show it, and its explanation with the numbers.
+    /// "Job-Level-Up in": the Job bar left over Job per hour, as the character's view and the
+    /// overview show it, and its explanation with the numbers.
     #[test]
     fn job_level_up_from_the_job_bar() {
         let mut c = farmer();

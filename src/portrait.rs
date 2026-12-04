@@ -63,13 +63,62 @@ fn stripe(phase: u32, row: u32) -> Rgb {
     [STRIPES[((row + phase) / 2 % 2) as usize]; 3]
 }
 
+/// The title of the character's own equipment window, "Equipped Items", as the client draws it
+/// (crisp 1 px letters, dark on the light title bar), and where it starts from the preview's left
+/// border column and its top row: the window's left edge lies 113 px left of that column, its top
+/// 37 rows above, the title 18 px and 2 rows in from there. Another player's equipment (opened
+/// from the party list) comes in the same window with that player's name in the title: its
+/// preview is not this character.
+const OWN_TITLE: [&str; 12] = [
+    ".................................................#.......................................",
+    "######...............#...........................#.....###..#............................",
+    "#................................................#......#...#............................",
+    "#.......#####.#....#.#.#.###..#.###...####...#####......#..####..####..####.###...###....",
+    "#......#....#.#....#.#.##...#.##...#.#....#.#....#......#...#...#....#.#...#...#.#.......",
+    "######.#....#.#....#.#.#....#.#....#.#....#.#....#......#...#...#....#.#...#...#.#.......",
+    "#......#....#.#....#.#.#....#.#....#.######.#....#......#...#...######.#...#...#..##.....",
+    "#......#....#.#....#.#.#....#.#....#.#......#....#......#...#...#......#...#...#....#....",
+    "#......#...##.#...##.#.#....#.#....#.#....#.#...##......#...#...#....#.#...#...#....#....",
+    "######..###.#..###.#.#.#####..#####...####...###.#.....###...##..####..#...#...#.###.....",
+    "............#..........#......#..........................................................",
+    "............#..........#......#..........................................................",
+];
+const OWN_TITLE_AT: (i32, i32) = (-113 + 18, -37 + 2);
+/// Pixels of the title that may differ (the cursor passing by).
+const OWN_TITLE_MAX_MISS: usize = 6;
+
+/// Whether the equipment window whose preview's left border column is `bx` and whose preview
+/// starts at row `top` is the character's own: its title reads "Equipped Items". False as well
+/// where the title bar is out of the picture.
+fn own_window(frame: &Rgba, bx: u32, top: u32) -> bool {
+    let (x0, y0) = (bx as i32 + OWN_TITLE_AT.0, top as i32 + OWN_TITLE_AT.1);
+    let mut miss = 0;
+    for (dy, row) in OWN_TITLE.iter().enumerate() {
+        for (dx, c) in row.bytes().enumerate() {
+            let (x, y) = (x0 + dx as i32, y0 + dy as i32);
+            if x < 0 || y < 0 || x as u32 >= frame.w || y as u32 >= frame.h {
+                return false;
+            }
+            let p = frame.px(x as u32, y as u32);
+            let dark = p[0].max(p[1]).max(p[2]) < 120;
+            if dark != (c == b'#') {
+                miss += 1;
+                if miss > OWN_TITLE_MAX_MISS {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
 /// Front portrait from an open equipment window (Alt+Q) anywhere in `frame`, with the
 /// background keyed out to transparency. Only the character's own window: another player's
 /// equipment (opened from the party list) shows the same preview with that player in it, under
-/// another title (`equip::own_window`).
+/// another title (`own_window`).
 pub fn from_equip_window(frame: &Rgba) -> Option<Rgba> {
     let preview = find_preview(frame)?;
-    if !crate::equip::own_window(frame, preview.x - 1, preview.y) {
+    if !own_window(frame, preview.x - 1, preview.y) {
         return None;
     }
     let figure = key_preview(frame, &preview);
@@ -78,14 +127,6 @@ pub fn from_equip_window(frame: &Rgba) -> Option<Rgba> {
     let x0 = opaque.center_x(EQUIP_BUST_TOP, side)? - side as i32 / 2;
     let visible = opaque.count(x0, EQUIP_BUST_TOP, side, side) * 100 >= (side * side) as usize * 15;
     visible.then(|| fit(&figure.crop(x0, EQUIP_BUST_TOP, side, side)))
-}
-
-/// The item list of an open equipment window (Alt+Q), for the calculator: the x of the preview's
-/// left border column and the top row of the border, which is also the top of the first item row
-/// (see `equip`).
-pub fn equip_panel(frame: &Rgba) -> Option<(u32, u32)> {
-    let p = find_preview(frame)?;
-    Some((p.x - 1, p.y))
 }
 
 /// The preview is the striped area between two long grey border columns `PANEL_PITCH` apart.
@@ -725,6 +766,30 @@ mod tests {
 
     fn alpha(img: &Rgba, x: u32, y: u32) -> u8 {
         img.px(x, y)[3]
+    }
+
+    #[test]
+    fn own_title_is_read_in_the_captures_only_where_it_stands() {
+        assert!(OWN_TITLE.iter().all(|r| r.len() == OWN_TITLE[0].len()));
+        crate::skip_without_fixtures!();
+        for name in ["portrait_equip0.png", "portrait_equip3.png"] {
+            let f = fixture(name);
+            let p = find_preview(&f).unwrap();
+            let (bx, top) = (p.x - 1, p.y);
+            assert!(own_window(&f, bx, top), "{name}");
+            // The title bar cut off, or another title (the letters wiped): not the own window.
+            assert!(!own_window(&f, bx, top + 40), "{name}: shifted");
+            let mut wiped = f.clone();
+            let (x0, y0) = (bx as i32 + OWN_TITLE_AT.0, top as i32 + OWN_TITLE_AT.1);
+            for y in y0..y0 + OWN_TITLE.len() as i32 {
+                for x in x0..x0 + OWN_TITLE[0].len() as i32 {
+                    let i = ((y as u32 * wiped.w + x as u32) * 4) as usize;
+                    wiped.data[i..i + 3].copy_from_slice(&[0xf4, 0xf4, 0xf4]);
+                }
+            }
+            assert!(!own_window(&wiped, bx, top), "{name}: wiped");
+            assert!(from_equip_window(&wiped).is_none(), "{name}: portrait from another player's window");
+        }
     }
 
     /// The clean world scene with its character (seen from behind) replaced by the front
