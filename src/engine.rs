@@ -92,10 +92,6 @@ const MARKET_FRONT_TOWN_GAP: f64 = 0.5;
 /// Longest pause of the tracker after which the map a window showed counts as read once (see
 /// `Client::map_before`): an update's restart takes 10 to 20 seconds.
 const MAP_RESTORE_SECS: i64 = 90;
-/// What `Engine::equip_probe` grabs around the equipment window's preview (its two border
-/// columns 56 px apart, 130 rows high), with this margin on every side.
-const EQUIP_PROBE_MARGIN: u32 = 4;
-const EQUIP_PROBE_SIZE: (u32, u32) = (57 + 2 * EQUIP_PROBE_MARGIN, 131 + 2 * EQUIP_PROBE_MARGIN);
 /// Consecutive reads of another confirmed name before the client counts as switched to it.
 const SWITCH_READS: u32 = 3;
 /// Reads of another name further apart than this start its count over.
@@ -140,9 +136,6 @@ const LEVEL_READS: usize = 7;
 const LEVEL_AGREE: usize = 3;
 /// Length of the sliding window for EXP/h, so every client is measured over the same real time.
 const RATE_WINDOW: f64 = 900.0;
-/// The short window beside it: EXP/h of the last 5 minutes, which shows a change of the pace (a
-/// new spot, a pause, a buff) long before the 15 minutes do.
-const RATE_SHORT: f64 = 300.0;
 /// The bars of a party pooled this long ago still size a character's lines (`Stats::group_share`,
 /// pooled every 5 s while its partners are known); after that its own bar does.
 const GROUP_SHARE_FRESH: f64 = 20.0;
@@ -546,11 +539,6 @@ pub struct CharView {
     pub hp: Option<Vital>,
     pub sp: Option<Vital>,
     pub base_per_h: Option<f64>,
-    /// The same EXP of the lines over the last 5 minutes (`RATE_SHORT`) only, and whether most of
-    /// it was estimated. Only from the battle log: the bar's pixel steps are far too coarse for 5
-    /// minutes.
-    pub base_per_h_short: Option<f64>,
-    pub short_estimated: bool,
     /// The rate comes from the battle log (exact) rather than the bar.
     pub rate_from_chat: bool,
     /// The battle log misses lines, by the bar (see `grindwatch::expratio`), and EXP/h is the
@@ -699,10 +687,6 @@ pub struct CharView {
     pub card: Option<String>,
     /// Every card found since the tracker started: (time of day, name).
     pub cards: Vec<(String, String)>,
-    /// The equipment window (Alt+Q) while it is open: (x, y, w, h) in client pixels, title bar
-    /// included (see `grindwatch::equip::window_rect`). Only while the character's name is known and
-    /// shown (the calculator opens by name); the scans keep it current.
-    pub equip_win: Option<(i32, i32, i32, i32)>,
     /// Where the minimap is (its top left corner) in a picture of this size (client pixels, the
     /// game's UI scaling undone), as the full scans last found it: the ring of a mini boss's mark
     /// goes over it (see `grindwatch::bossmarks`).
@@ -1219,16 +1203,6 @@ impl Stats {
         self.chat_rate(now).map(|r| r * self.factor)
     }
 
-    /// The same over the last `RATE_SHORT` seconds.
-    fn exp_rate_short(&self, now: f64) -> Option<f64> {
-        self.short_rate(now).map(|r| r * self.factor)
-    }
-
-    /// The same over the last `RATE_SHORT` seconds only (or since reading the battle log started).
-    fn short_rate(&self, now: f64) -> Option<f64> {
-        self.chat_window_of(now, RATE_SHORT).map(|(sum, span)| sum as f64 / span * 3600.0)
-    }
-
     /// What `chat_rate` rests on: the EXP of the lines in its window and the window's seconds.
     fn chat_window(&self, now: f64) -> Option<(u64, f64)> {
         self.chat_window_of(now, RATE_WINDOW)
@@ -1521,20 +1495,6 @@ impl Stats {
             span,
         }
     }
-}
-
-/// What the calculator reads of one client window (see `Engine::calc_scan`).
-#[derive(Default)]
-struct CalcRead {
-    /// The character it was read for: another one starts over.
-    name: String,
-    /// Pixels of the equipment window's text columns at the last scan, and whether they were read:
-    /// once the next scan shows the same pixels (the window stood still, no half-drawn frame).
-    equip_fp: Option<u64>,
-    equip_read: bool,
-    /// The same for the window's second tab (costumes, shadow gear).
-    special_fp: Option<u64>,
-    special_read: bool,
 }
 
 /// Everything known about one client window.
@@ -1910,11 +1870,6 @@ struct Client {
     /// The autohunt icon on the last live picture of the confirmed map (whether it hunted there
     /// when it leaves it).
     hunt_on_map: Option<AutoHunt>,
-    /// The open equipment window (x, y, w, h in client pixels, see `equip::window_rect`), and
-    /// the place (`portrait::equip_panel`) it was last seen at, kept after it closed: the game
-    /// opens it there again (see `equip_probe`).
-    equip_win: Option<(i32, i32, i32, i32)>,
-    equip_at: Option<(u32, u32)>,
     /// The first picture taken for a lobby or loading screen while the character played, when,
     /// and what the tracker knew then (`Engine::diagnose_lobby`).
     diag_blip: Option<(f64, Rgba, Vec<String>)>,
@@ -2003,12 +1958,6 @@ fn step_text(step: &NameStep, c: &Client, now: f64) -> String {
 }
 
 impl Client {
-    /// The header shows this client's character: its name, no other one coming, no lobby and no
-    /// loading screen. The calculator's reads (and the button at the equipment window) need it.
-    fn calc_ready(&self) -> bool {
-        self.name.is_some() && self.switch.is_none() && !self.confirm && !self.loading && self.lobby.is_none()
-    }
-
     fn new(id: isize) -> Self {
         Self {
             first_seen: 0.0,
@@ -2183,8 +2132,6 @@ impl Client {
             confirm: false,
             back_at: f64::NEG_INFINITY,
             hunt_on_map: None,
-            equip_win: None,
-            equip_at: None,
             diag_blip: None,
             diag_game_at: f64::NEG_INFINITY,
             diag_out_sent: false,
@@ -4920,8 +4867,6 @@ struct Engine {
     /// still to be given back to their windows, and the rows waiting as last saved.
     held_saved: Vec<grindwatch::market::HeldSaved>,
     held_written: Vec<(isize, usize)>,
-    /// What the calculator reads per client window (see `calc_scan`).
-    calc_reads: HashMap<isize, CalcRead>,
     /// Store windows per client window (market prices, see `market_scan`), and the tuning
     /// pictures of them saved in this run (with the last time).
     shops: HashMap<isize, grindwatch::market_ocr::ShopWatch>,
@@ -5070,7 +5015,6 @@ impl Engine {
             window_names_saved: f64::NEG_INFINITY,
             held_saved: grindwatch::market::load_held(&data_dir().join(grindwatch::market::HELD_FILE), chrono::Utc::now().timestamp()),
             held_written: Vec::new(),
-            calc_reads: HashMap::new(),
             shops: HashMap::new(),
             shop_saves: (0, -1e9),
             market_test: (false, None),
@@ -5563,7 +5507,7 @@ impl Engine {
         let next = if doubt { STRETCH_AGAIN } else { STRETCH_UNREAD };
         (c.stretch, c.stretch_since, c.stretch_seen, c.stretch_check_at) = (seen, now, None, now + next);
         // Places found in the picture of the other size are gone.
-        (c.basic_at, c.inv_at, c.equip_win, c.win_at, c.header_fp) = (None, None, None, (0, 0), None);
+        (c.basic_at, c.inv_at, c.win_at, c.header_fp) = (None, None, (0, 0), None);
         c.chats = Default::default();
         self.grabber.set_stretch(id, seen);
         self.wins = self.grabber.windows();
@@ -5702,106 +5646,6 @@ impl Engine {
         o.engine.recognize_lines(&g).ok().map(|v| to_native(v, f))
     }
 
-    /// The calculator's data from the game for the character on client `id`; returns the reading
-    /// time. Only while the header shows that character (no switch, no lobby confirmation):
-    /// - its base level, and its job level from the label of the EXP strip (pixels),
-    /// - the equipment window (Alt+Q) whenever it is open: the item names of both columns from
-    ///   their pixels, once the next scan shows the same pixels; on its second tab the costumes
-    ///   and the shadow gear,
-    /// - the status window (Alt+A) whenever it is open: the six stats from its pixels.
-    /// Nothing is sent to the game; it is all read from the picture.
-    fn calc_scan(&mut self, id: isize, frame: &Rgba) -> Duration {
-        use grindwatch::equip;
-        let mut dur = Duration::ZERO;
-        let Some(c) = self.clients.get_mut(&id) else { return dur };
-        let Some(name) = c.name.clone().filter(|_| c.calc_ready()) else {
-            c.equip_win = None;
-            return dur;
-        };
-        if let Some(lv) = c.level {
-            grindwatch::calc::note_level(&name, lv);
-        }
-        if let (_, Some(job)) = equip::strip_levels(frame) {
-            grindwatch::calc::note_job_level(&name, job);
-        }
-        let st = self.calc_reads.entry(id).or_default();
-        if st.name != name {
-            *st = CalcRead { name: name.clone(), ..Default::default() };
-        }
-        // Only the first tab holds the worn gear; another open tab is no read (and no closing).
-        // Another player's equipment (the same window under that player's name) is none either.
-        let panel = portrait::equip_panel(frame).map(|(bx, top)| (bx, top, equip::normal_tab(frame, bx, top) != Some(false) && equip::own_window(frame, bx, top)));
-        // Where it is, on any tab, for the calculator button beside it.
-        if let Some(c) = self.clients.get_mut(&id) {
-            c.equip_win = panel.map(|(bx, top, _)| equip::window_rect(bx, top));
-            c.equip_at = panel.map(|(bx, top, _)| (bx, top)).or(c.equip_at);
-        }
-        match panel {
-            Some((_, _, false)) => {}
-            Some((bx, top, true)) => {
-                let [left, right] = equip::text_areas(bx, top).map(|(x, y, w, h)| frame.crop(x, y, w, h));
-                let fp = left.fingerprint() ^ right.fingerprint().rotate_left(17);
-                if st.equip_fp != Some(fp) {
-                    st.equip_fp = Some(fp);
-                    st.equip_read = false;
-                } else if !st.equip_read {
-                    // Exact or nothing (a cursor over a name): read again once the pixels change.
-                    st.equip_read = true;
-                    let t = Instant::now();
-                    let items = equip::pixel_window(frame, bx, top);
-                    dur += t.elapsed();
-                    if let Some(items) = items {
-                        grindwatch::calc::note_equipment(&name, items);
-                    }
-                }
-            }
-            // Closed: opening it again reads it again (and tells the calculator it is current).
-            None => {
-                st.equip_fp = None;
-                st.equip_read = false;
-            }
-        }
-        // The second tab, costumes and shadow gear: no striped preview there, the window is found
-        // by its title (about 2 ms where no window is open).
-        let special = if panel.is_none_or(|p| !p.2) {
-            let t = Instant::now();
-            let found = equip::find_own_window(frame).filter(|&(bx, top)| equip::open_tab(frame, bx, top) == Some(1));
-            dur += t.elapsed();
-            found
-        } else {
-            None
-        };
-        let Some(st) = self.calc_reads.get_mut(&id) else { return dur };
-        match special {
-            Some((bx, top)) => {
-                let [left, right] = equip::text_areas(bx, top).map(|(x, y, w, h)| frame.crop(x, y, w, h));
-                let fp = left.fingerprint() ^ right.fingerprint().rotate_left(17);
-                if st.special_fp != Some(fp) {
-                    st.special_fp = Some(fp);
-                    st.special_read = false;
-                } else if !st.special_read {
-                    st.special_read = true;
-                    let t = Instant::now();
-                    let items = equip::pixel_special(frame, bx, top);
-                    dur += t.elapsed();
-                    if let Some(items) = items {
-                        grindwatch::calc::note_special(&name, items);
-                    }
-                }
-            }
-            None => {
-                st.special_fp = None;
-                st.special_read = false;
-            }
-        }
-        // The status window whenever it is open: the six stats from its pixels.
-        let t = Instant::now();
-        if let Some(read) = equip::pixel_status(frame) {
-            grindwatch::calc::note_status(&name, read);
-        }
-        dur + t.elapsed()
-    }
-
     /// The arrows of the character, counted on its shortcut bars (the skill bar and the quick
     /// slots, see `hotbar`): every cell with a count is read like an inventory slot, and the
     /// cells whose picture is an arrow icon are the arrow slots. Running out is told like the
@@ -5830,22 +5674,6 @@ impl Engine {
             self.events.push(NotifyEvent { char: name, what: What::Arrows { count, left }, map: c.map_shown(now).cloned(), at: now, cause: None, since: None });
         } else if stage == 0 && left.is_none_or(|l| l > 2.0 * POTS_LOW) {
             c.arrow_stage = 0;
-        }
-    }
-
-    /// The equipment window between two full scans (they come only every few seconds per
-    /// client): looked for every tick at the place it was last seen, where the game opens it
-    /// again, so the calculator button beside it comes and goes within a tick. A window opened or
-    /// moved elsewhere is found by the next full scan. One small grab of the preview.
-    fn equip_probe(&mut self, id: isize) {
-        let Some(c) = self.clients.get(&id) else { return };
-        let Some((bx, top)) = c.equip_at.filter(|_| c.calc_ready()) else { return };
-        let (x, y) = (bx.saturating_sub(EQUIP_PROBE_MARGIN), top.saturating_sub(EQUIP_PROBE_MARGIN));
-        let (w, h) = EQUIP_PROBE_SIZE;
-        let found = self.grab(id, x as i32, y as i32, w, h).and_then(|img| portrait::equip_panel(&img));
-        let here = found == Some((bx - x, top - y));
-        if let Some(c) = self.clients.get_mut(&id) {
-            c.equip_win = here.then(|| grindwatch::equip::window_rect(bx, top));
         }
     }
 
@@ -7053,16 +6881,13 @@ impl Engine {
         }
         // The arrows on the shortcut bars.
         self.arrows_scan(id, &frame, now);
-        // The calculator's data from the game (equipment window, status window).
-        let calc_dur = self.calc_scan(id, &frame);
-        perf::add(Stage::OcrMap, calc_dur);
         // Prices in player stores (market).
         let shop_dur = self.market_scan(id, &frame, now);
         perf::add(Stage::OcrMap, shop_dur);
         // Pixel work of the scan, without the map OCR measured above; on the timeline the whole
         // scan.
         let all = scan_start.elapsed();
-        perf::add_span(Stage::FullScan, all.saturating_sub(ocr_dur + calc_dur + shop_dur), all);
+        perf::add_span(Stage::FullScan, all.saturating_sub(ocr_dur + shop_dur), all);
     }
 
     /// The tracker closes: each store open in a window ends as if it had closed
@@ -8318,7 +8143,6 @@ impl Engine {
         if c.name.is_none() || c.loading || c.confirm {
             return;
         }
-        self.equip_probe(id);
         // Monsters seen dying on this window, and own casts that killed without an HP bar: while
         // the battle log only repeats one EXP pair, they stand for the kills it cannot show
         // (settled inside read_chats).
@@ -9304,8 +9128,6 @@ impl Engine {
             hp: c.hp.filter(|_| lobby.is_none()),
             sp: c.sp.filter(|_| lobby.is_none()),
             base_per_h,
-            base_per_h_short: if lines_live { st.exp_rate_short(now) } else { None },
-            short_estimated: s.estimated_share(RATE_SHORT).is_some_and(|x| x > 0.5),
             rate_from_chat: lines_live,
             sized,
             rate_estimated: !by_bar && ((!lines_live && base_per_h.is_some()) || s.estimated_share(RATE_WINDOW).is_some_and(|x| x > 0.5)),
@@ -9399,7 +9221,6 @@ impl Engine {
             lobby,
             card: watch.and_then(|w| w.recent_card(now)).map(|n| trf!("Karte gefunden: {}", n)),
             cards: watch.map_or(Vec::new(), |w| w.cards().map(|(t, n)| (self.clock(*t), n.clone())).collect()),
-            equip_win: c.equip_win.filter(|_| c.calc_ready()),
             minimap_at: c.minimap_at.filter(|_| c.lobby.is_none() && !c.loading),
         }
     }
@@ -10640,29 +10461,6 @@ mod tests {
     }
 
     #[test]
-    fn equipment_window_probe_sees_the_preview_where_it_was() {
-        grindwatch::skip_without_fixtures!();
-        let path = grindwatch::testdata::path().join("portrait_equip0.png");
-        let img = grindwatch::imageops::load_png_rgba(&path).unwrap();
-        let (bx, top) = portrait::equip_panel(&img).unwrap();
-        let m = EQUIP_PROBE_MARGIN;
-        let (w, h) = EQUIP_PROBE_SIZE;
-        let probe = |dx: i32| portrait::equip_panel(&img.crop((bx - m) as i32 + dx, (top - m) as i32, w, h));
-        assert_eq!(probe(0), Some((m, m)));
-        // The window moved: not at the place any more.
-        assert_ne!(probe(9), Some((m, m)));
-        assert_ne!(probe(-3), Some((m, m)));
-        // The client of the probe, with its name: the window and its rect, title bar included.
-        let mut c = Client::new(1);
-        assert!(!c.calc_ready());
-        c.name = Some("Lisel_Hexe".into());
-        assert!(c.calc_ready());
-        c.confirm = true;
-        assert!(!c.calc_ready());
-        assert_eq!(grindwatch::equip::window_rect(bx, top), (bx as i32 - 113, top as i32 - 37, 280, 194));
-    }
-
-    #[test]
     fn only_a_hunter_with_its_toggles_seen_is_read_less_often() {
         // ThisIsAFK! on 5.11.2026: the party window over its toggles, killing all along. Read
         // every 20 s, its autohunt was known only after 68 min; it keeps the usual turn.
@@ -11335,32 +11133,6 @@ mod tests {
         // A new measurement starts over.
         st.restart();
         assert_eq!(st.hour_rate(), None);
-    }
-
-    #[test]
-    fn five_minute_rate_follows_the_pace_sooner() {
-        let want = 120_000.0;
-        let mut st = Stats::new(66);
-        st.chat_since = Some(0.0);
-        st.rt.session.start(0.0);
-        let mut t = 0.0;
-        // Before 90 seconds of battle log nothing, then the time since the start (like EXP/h).
-        hunt(&mut st, &mut t, 60.0, true, false);
-        assert_eq!(st.short_rate(t), None);
-        hunt(&mut st, &mut t, 240.0, true, false);
-        assert_eq!(st.short_rate(t), st.chat_rate(t));
-        // Half an hour of hunting: both about the same (11 lines of 1000 in the last 300 s).
-        hunt(&mut st, &mut t, 1800.0, true, false);
-        assert_eq!(st.short_rate(t), Some(11_000.0 / 300.0 * 3600.0));
-        // Standing still for 4 minutes: the 5 minutes keep a fifth, the 15 still three quarters.
-        hunt(&mut st, &mut t, 2040.0, false, false);
-        let (short, long) = (st.short_rate(t).unwrap(), st.chat_rate(t).unwrap());
-        assert!(short < 0.35 * want && long > 0.7 * want, "{short} {long}");
-        // Five minutes of hunting again: the 5 minutes are back at the pace, the 15 still low.
-        hunt(&mut st, &mut t, 2340.0, true, false);
-        let (short, long) = (st.short_rate(t).unwrap(), st.chat_rate(t).unwrap());
-        assert!((short - want).abs() < 1.0, "{short}");
-        assert!(long < 0.8 * want, "{long}");
     }
 
     #[test]

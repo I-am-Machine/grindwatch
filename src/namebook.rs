@@ -5,13 +5,12 @@
 //! yet becomes confirmed only after `CONFIRM_READS` identical reads over at least
 //! `CONFIRM_SECS` seconds (counted per client by the engine), and only when it looks like a name
 //! (`names::plausible`), is no variant of a confirmed one and was not removed by the player.
-//! Everything stored per character (kills, weight, loot, potions, messages, calculator data) is
+//! Everything stored per character (kills, weight, loot, potions, messages) is
 //! kept under confirmed names only.
 //!
 //! `tidy` brings the stored files of earlier versions in line once per start: data kept under an
 //! OCR variant of a confirmed name joins that name, data under reads that cannot be names goes.
 
-use crate::calc::CharData;
 use crate::config::{save_json, AppConfig};
 use crate::killshare::KillTotal;
 use crate::lootlog::LootLog;
@@ -381,7 +380,6 @@ pub fn tidy(dir: &Path) -> (NameBook, Vec<Change>) {
     tidy_kills(dir, &book, &mut changes);
     tidy_weight(dir, &book, &mut changes);
     tidy_loot(dir, &book, &mut changes);
-    tidy_calc(dir, &book, &mut changes);
     tidy_config(dir, &book, &mut changes);
     if !changes.is_empty() {
         use std::io::Write;
@@ -474,45 +472,6 @@ fn tidy_loot(dir: &Path, book: &NameBook, changes: &mut Vec<Change>) {
     let _ = log.save(&path);
 }
 
-/// The calculator's data per character: a variant fills what the confirmed name lacks.
-fn tidy_calc(dir: &Path, book: &NameBook, changes: &mut Vec<Change>) {
-    let file = "rechner-chars.json";
-    let path = dir.join(file);
-    let Some(mut chars) = read_json::<BTreeMap<String, CharData>>(&path) else { return };
-    let todo = plan(book, file, chars.keys().cloned().collect::<Vec<_>>(), changes);
-    if todo.is_empty() {
-        return;
-    }
-    for (from, into) in todo {
-        let Some(d) = chars.remove(&from) else { continue };
-        let Some(into) = into else { continue };
-        let t = chars.entry(into).or_default();
-        if t.base_level.is_none() {
-            t.base_level = d.base_level;
-        }
-        if t.job_level.is_none() {
-            t.job_level = d.job_level;
-        }
-        if t.classid.is_none() {
-            t.classid = d.classid;
-        }
-        if t.stats.is_none() {
-            (t.stats, t.stats_at) = (d.stats, d.stats_at);
-        }
-        if t.equip.is_none() {
-            (t.equip, t.equip_at) = (d.equip, d.equip_at);
-        }
-        if t.special.is_none() {
-            (t.special, t.special_at) = (d.special, d.special_at);
-        }
-        if t.seen.is_empty() {
-            t.seen = d.seen;
-        }
-    }
-    backup(&path);
-    let _ = save_json(&path, &chars);
-}
-
 /// The per-character lists of the settings. A muted misread goes: muting the real character
 /// instead would silence it, and the player only muted the misread because it was listed.
 fn tidy_config(dir: &Path, book: &NameBook, changes: &mut Vec<Change>) {
@@ -601,7 +560,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("grindwatch_namen_{}_{}", tag, std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        for f in ["kills-gesamt.json", "gewicht-maps.json", "loot-maps.json", "config.json", "rechner-chars.json"] {
+        for f in ["kills-gesamt.json", "gewicht-maps.json", "loot-maps.json", "config.json"] {
             std::fs::copy(fixture(f), dir.join(f)).unwrap();
         }
         dir
@@ -897,13 +856,8 @@ mod tests {
         // The potions learnt with the old rules are learnt anew once (`migrate_pot_rules`).
         assert!(cfg.telegram.sp_pot_items.is_empty(), "{:?}", cfg.telegram.sp_pot_items);
 
-        // Calculator: the misread's data fills the real name.
-        let calc: BTreeMap<String, CharData> = read_json(&dir.join("rechner-chars.json")).unwrap();
-        assert_eq!(calc.keys().collect::<Vec<_>>(), ["Goldpiggies", "Lisel_Hexe"]);
-        assert_eq!(calc["Goldpiggies"].job_level, Some(50));
-
         // Every changed file is kept once as it was; the report says what happened.
-        for f in ["kills-gesamt.json", "gewicht-maps.json", "loot-maps.json", "config.json", "rechner-chars.json"] {
+        for f in ["kills-gesamt.json", "gewicht-maps.json", "loot-maps.json", "config.json"] {
             let b = dir.join(format!("{f}.{BACKUP_SUFFIX}"));
             assert_eq!(std::fs::read(&b).unwrap(), std::fs::read(fixture(f)).unwrap(), "{f}");
         }

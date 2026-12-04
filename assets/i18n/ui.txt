@@ -3237,3 +3237,418 @@ de: {} Gildenembleme bekannt. {} Spielfenster auf WoE-Maps werden beobachtet, T�
 en: {} guild emblems known. {} game windows on WoE maps are being watched, sounds so far: {}.
 fr: {} emblèmes de guilde connus. {} fenêtres de jeu sur des maps WoE sont surveillées, sons jusqu'ici : {}.
 es: {} emblemas de gremio conocidos. Se vigilan {} ventanas de juego en mapas de WoE, sonidos hasta ahora: {}.
+
+de: Inventar voll in {}
+en: Inventory full in {}
+fr: Inventaire plein dans {}
+es: Inventario lleno en {}
+
+de: Inventar voll durch Pots
+en: Inventory full of pots
+fr: Inventaire plein de potions
+es: Inventario lleno de pociones
+
+de: Inventar zu oder falscher Tab
+en: Inventory closed or wrong tab
+fr: Inventaire fermé ou mauvais onglet
+es: Inventario cerrado o pestaña incorrecta
+
+de: Ansicht
+en: View
+fr: Affichage
+es: Vista
+
+de: Dieser PC ist der Marktserver: neue Versionen installiert hier das Release, nicht der Tracker.
+en: This PC is the market server: here new versions are installed by the release, not by the tracker.
+fr: Ce PC est le serveur du marché : ici, les nouvelles versions sont installées par la release, pas par le tracker.
+es: Este PC es el servidor del mercado: aquí las versiones nuevas las instala el release, no el tracker.
+
+de: Neue Versionen automatisch installieren: sofort, sobald eine Version auf dem PC des Marktservers 1 Minute ohne Hänger und ohne Programmfehler gelaufen ist, und nie, während ein Laden oder die Shop-Suche offen ist.
+en: Install new versions automatically: as soon as a version has run for 1 minute on the market server's PC without hangs or program errors, and never while a shop or the Shop Search is open.
+fr: Installer automatiquement les nouvelles versions : dès qu'une version a tourné 1 minute sur le PC du serveur du marché sans blocage ni erreur de programme, et jamais pendant qu'une boutique ou la fenêtre Shop Search est ouverte.
+es: Instalar versiones nuevas automáticamente: en cuanto una versión haya funcionado 1 minuto en el PC del servidor del mercado sin cuelgues ni errores del programa, y nunca mientras haya una tienda o la ventana Shop Search abierta.
+
+de: Auto-Update
+en: Auto-update
+fr: Mise à jour auto
+es: Actualización auto
+
+de: Kommt von selbst, sobald kein Laden und keine Shop-Suche mehr offen ist.
+en: Installs by itself once no shop and no Shop Search is open anymore.
+fr: S'installe toute seule dès qu'aucune boutique ni fenêtre Shop Search n'est plus ouverte.
+es: Se instala sola en cuanto no quede ninguna tienda ni ventana Shop Search abierta.
+
+de: Kommt gleich von selbst.
+en: Installs by itself in a moment.
+fr: S'installe toute seule dans un instant.
+es: Se instala sola en un momento.
+
+de: Kommt von selbst, sobald sie auf dem Server-PC 1 Minute ohne Hänger und ohne Programmfehler gelaufen ist, oder gleich mit dem Knopf.
+en: Installs by itself once it has run for 1 minute on the server PC without hangs or program errors, or right away with the button.
+fr: S'installe toute seule dès qu'elle a tourné 1 minute sur le PC serveur sans blocage ni erreur de programme, ou tout de suite avec le bouton.
+es: Se instala sola en cuanto haya funcionado 1 minuto en el PC servidor sin cuelgues ni errores del programa, o ahora mismo con el botón.
+
+de: Version {} ist da. Klicken für die Neuerungen.
+en: Version {} is out. Click for what's new.
+fr: La version {} est disponible. Clique pour voir les nouveautés.
+es: La versión {} está disponible. Haz clic para ver las novedades.
+
+de: Version {} ist da
+en: Version {} is out
+fr: La version {} est disponible
+es: La versión {} está disponible
+
+de: Später
+en: Later
+fr: Plus tard
+es: Más tarde
+
+de: Du hast {}. Einstellungen, Preise und Protokolle bleiben erhalten.
+en: You have {}. Settings, prices and logs are kept.
+fr: Tu as la {}. Les réglages, les prix et les journaux sont conservés.
+es: Tienes la {}. Los ajustes, los precios y los registros se conservan.
+
+de: Jetzt aktualisieren
+en: Update now
+fr: Mettre à jour maintenant
+es: Actualizar ahora
+
+de: Der Tracker startet danach neu.
+en: The tracker restarts afterwards.
+fr: Le tracker redémarre ensuite.
+es: El tracker se reinicia después.
+
+de: Prüfe die Datei …
+en: Checking the file …
+fr: Vérification du fichier …
+es: Comprobando el archivo …
+
+de: Lade herunter: {} von {}
+en: Downloading: {} of {}
+fr: Téléchargement : {} sur {}
+es: Descargando: {} de {}
+
+de: Lade herunter …
+en: Downloading …
+fr: Téléchargement …
+es: Descargando …
+
+de: Starte die neue Version …
+en: Starting the new version …
+fr: Lancement de la nouvelle version …
+es: Iniciando la nueva versión …
+
+de: Das Update hat nicht geklappt
+en: The update didn't work
+fr: La mise à jour a échoué
+es: La actualización no funcionó
+
+de: Neuer Versuch gleich …
+en: Trying again in a moment …
+fr: Nouvel essai dans un instant …
+es: Nuevo intento en un momento …
+
+de: Neuer Versuch in {} s, oder gleich mit dem Knopf.
+en: Trying again in {} s, or right away with the button.
+fr: Nouvel essai dans {} s, ou tout de suite avec le bouton.
+es: Nuevo intento en {} s, o ahora mismo con el botón.
+
+de: Kommt von selbst, sobald der Update-Server wieder antwortet, oder gleich mit dem Knopf.
+en: Installs by itself once the update server answers again, or right away with the button.
+fr: S'installe toute seule dès que le serveur de mise à jour répond de nouveau, ou tout de suite avec le bouton.
+es: Se instala sola en cuanto el servidor de actualizaciones vuelva a responder, o ahora mismo con el botón.
+
+de: Noch mal versuchen
+en: Try again
+fr: Réessayer
+es: Reintentar
+
+de: Von Hand herunterladen
+en: Download manually
+fr: Télécharger à la main
+es: Descargar a mano
+
+de: Aktualisiert auf {}
+en: Updated to {}
+fr: Mis à jour vers {}
+es: Actualizado a {}
+
+de: sucht …
+en: checking …
+fr: recherche …
+es: buscando …
+
+de: aktuell
+en: up to date
+fr: à jour
+es: al día
+
+de: Update-Server nicht erreichbar
+en: Update server unreachable
+fr: Serveur de mise à jour injoignable
+es: Servidor de actualizaciones no disponible
+
+de: Klicken: nach Updates suchen (zuletzt {} Uhr)
+en: Click: check for updates (last at {})
+fr: Clic : chercher des mises à jour (dernière fois à {})
+es: Clic: buscar actualizaciones (última vez a las {})
+
+de: Klicken: nach Updates suchen\n{}
+en: Click: check for updates\n{}
+fr: Clic : chercher des mises à jour\n{}
+es: Clic: buscar actualizaciones\n{}
+
+de: Klicken: nach Updates suchen
+en: Click: check for updates
+fr: Clic : chercher des mises à jour
+es: Clic: buscar actualizaciones
+
+de: Keine Verbindung zum Update-Server. Internet prüfen und später noch mal versuchen.
+en: No connection to the update server. Check your internet and try again later.
+fr: Pas de connexion au serveur de mise à jour. Vérifie ta connexion Internet et réessaie plus tard.
+es: Sin conexión con el servidor de actualizaciones. Revisa tu conexión a Internet y vuelve a intentarlo más tarde.
+
+de: Der Update-Server antwortet nicht (Zeitüberschreitung). Später noch mal versuchen.
+en: The update server isn't answering (timeout). Try again later.
+fr: Le serveur de mise à jour ne répond pas (délai dépassé). Réessaie plus tard.
+es: El servidor de actualizaciones no responde (tiempo agotado). Vuelve a intentarlo más tarde.
+
+de: Sichere Verbindung zum Update-Server fehlgeschlagen (Zertifikat). Datum und Uhrzeit des PCs prüfen; manche Virenscanner stören hier.
+en: Secure connection to the update server failed (certificate). Check the PC's date and time; some antivirus programs interfere here.
+fr: La connexion sécurisée au serveur de mise à jour a échoué (certificat). Vérifie la date et l'heure du PC ; certains antivirus gênent ici.
+es: Falló la conexión segura con el servidor de actualizaciones (certificado). Revisa la fecha y la hora del PC; algunos antivirus interfieren aquí.
+
+de: Der Update-Server bremst gerade zu viele Anfragen. Ab {} Uhr geht es wieder.
+en: The update server is limiting requests right now (too many). It works again from {}.
+fr: Le serveur de mise à jour limite les requêtes en ce moment (trop nombreuses). Ça remarche à partir de {}.
+es: El servidor de actualizaciones está limitando las peticiones ahora mismo (demasiadas). Vuelve a funcionar a partir de las {}.
+
+de: Der Update-Server bremst gerade zu viele Anfragen. In einer Stunde geht es wieder.
+en: The update server is limiting requests right now (too many). It works again in an hour.
+fr: Le serveur de mise à jour limite les requêtes en ce moment (trop nombreuses). Ça remarche dans une heure.
+es: El servidor de actualizaciones está limitando las peticiones ahora mismo (demasiadas). Vuelve a funcionar dentro de una hora.
+
+de: Auf dem Update-Server ist gerade keine Version bereitgestellt.
+en: No version is available on the update server right now.
+fr: Aucune version n'est disponible sur le serveur de mise à jour pour le moment.
+es: Ahora mismo no hay ninguna versión disponible en el servidor de actualizaciones.
+
+de: Der Update-Server hat gerade Probleme (Fehler {}). Später noch mal versuchen.
+en: The update server is having problems right now (error {}). Try again later.
+fr: Le serveur de mise à jour a des problèmes en ce moment (erreur {}). Réessaie plus tard.
+es: El servidor de actualizaciones tiene problemas ahora mismo (error {}). Vuelve a intentarlo más tarde.
+
+de: Der Update-Server meldet Fehler {}. Später noch mal versuchen.
+en: The update server reports error {}. Try again later.
+fr: Le serveur de mise à jour signale l'erreur {}. Réessaie plus tard.
+es: El servidor de actualizaciones informa del error {}. Vuelve a intentarlo más tarde.
+
+de: Unerwartete Antwort vom Update-Server. Später noch mal versuchen.
+en: Unexpected answer from the update server. Try again later.
+fr: Réponse inattendue du serveur de mise à jour. Réessaie plus tard.
+es: Respuesta inesperada del servidor de actualizaciones. Vuelve a intentarlo más tarde.
+
+de: Zu dieser Version gibt es noch keine Programmdatei. Später noch mal versuchen.
+en: There's no program file for this version yet. Try again later.
+fr: Il n'y a pas encore de fichier programme pour cette version. Réessaie plus tard.
+es: Todavía no hay archivo del programa para esta versión. Vuelve a intentarlo más tarde.
+
+de: Zu dieser Version fehlt die Prüfsumme. Ungeprüft wird nichts installiert.
+en: The checksum for this version is missing. Nothing is installed unchecked.
+fr: La somme de contrôle de cette version manque. Rien n'est installé sans vérification.
+es: Falta la suma de comprobación de esta versión. No se instala nada sin comprobar.
+
+de: Die Programmdatei liegt nicht auf dem Update-Server. Ungeprüft wird nichts installiert.
+en: The program file isn't on the update server. Nothing is installed unchecked.
+fr: Le fichier programme n'est pas sur le serveur de mise à jour. Rien n'est installé sans vérification.
+es: El archivo del programa no está en el servidor de actualizaciones. No se instala nada sin comprobar.
+
+de: Die Programmdatei ist viel zu groß. Es wurde nichts geändert.
+en: The program file is far too large. Nothing was changed.
+fr: Le fichier programme est beaucoup trop gros. Rien n'a été modifié.
+es: El archivo del programa es demasiado grande. No se ha cambiado nada.
+
+de: Der Download ist unvollständig. Es wurde nichts geändert, bitte noch mal versuchen.
+en: The download is incomplete. Nothing was changed, please try again.
+fr: Le téléchargement est incomplet. Rien n'a été modifié, réessaie s'il te plaît.
+es: La descarga está incompleta. No se ha cambiado nada, vuelve a intentarlo.
+
+de: Die heruntergeladene Datei ist beschädigt (Prüfsumme stimmt nicht). Es wurde nichts geändert, bitte noch mal versuchen.
+en: The downloaded file is damaged (checksum doesn't match). Nothing was changed, please try again.
+fr: Le fichier téléchargé est endommagé (la somme de contrôle ne correspond pas). Rien n'a été modifié, réessaie s'il te plaît.
+es: El archivo descargado está dañado (la suma de comprobación no coincide). No se ha cambiado nada, vuelve a intentarlo.
+
+de: Die heruntergeladene Datei ist kein Windows-Programm. Es wurde nichts geändert.
+en: The downloaded file isn't a Windows program. Nothing was changed.
+fr: Le fichier téléchargé n'est pas un programme Windows. Rien n'a été modifié.
+es: El archivo descargado no es un programa de Windows. No se ha cambiado nada.
+
+de: Die heruntergeladene Datei war vor dem Einsetzen weg oder verändert (oft ein Virenscanner). Es wurde nichts geändert, der Tracker lädt sie gleich noch einmal.
+en: The downloaded file was gone or changed before it could be put in place (often an antivirus). Nothing was changed, the tracker downloads it again in a moment.
+fr: Le fichier téléchargé avait disparu ou changé avant d'être mis en place (souvent un antivirus). Rien n'a été modifié, le tracker le retélécharge dans un instant.
+es: El archivo descargado desapareció o cambió antes de colocarlo (a menudo un antivirus). No se ha cambiado nada, el tracker lo vuelve a descargar en un momento.
+
+de: Die neue Version konnte nicht gespeichert werden ({}). Ist die Festplatte voll? Es wurde nichts geändert.
+en: The new version couldn't be saved ({}). Is the disk full? Nothing was changed.
+fr: La nouvelle version n'a pas pu être enregistrée ({}). Le disque est-il plein ? Rien n'a été modifié.
+es: No se pudo guardar la nueva versión ({}). ¿Está lleno el disco? No se ha cambiado nada.
+
+de: Das Programm konnte nicht ersetzt werden ({}). Die bisherige Version läuft weiter.
+en: The program couldn't be replaced ({}). The current version keeps running.
+fr: Le programme n'a pas pu être remplacé ({}). La version actuelle continue de tourner.
+es: No se pudo reemplazar el programa ({}). La versión actual sigue funcionando.
+
+de: Die neue Version ließ sich nicht starten. Die bisherige Version ist wiederhergestellt und läuft weiter.
+en: The new version wouldn't start. The previous version has been restored and keeps running.
+fr: La nouvelle version n'a pas pu démarrer. La version précédente a été restaurée et continue de tourner.
+es: La nueva versión no arrancó. La versión anterior se ha restaurado y sigue funcionando.
+
+de: Windows (Smart App Control) hat den Start der neuen Version blockiert. Die bisherige Version läuft weiter; mit Auto-Update versucht der Tracker es in einer Stunde wieder.
+en: Windows (Smart App Control) blocked the new version from starting. The previous version keeps running; with auto-update on, the tracker tries again in an hour.
+fr: Windows (Smart App Control) a bloqué le démarrage de la nouvelle version. La version précédente continue de tourner ; avec la mise à jour automatique, le tracker réessaie dans une heure.
+es: Windows (Smart App Control) bloqueó el arranque de la nueva versión. La versión anterior sigue funcionando; con la actualización automática, el tracker lo vuelve a intentar en una hora.
+
+de: Die neue Version ließ sich nicht starten, und die bisherige konnte nicht zurückgeholt werden ({}). Bitte den Tracker neu herunterladen: {}
+en: The new version wouldn't start, and the previous one couldn't be brought back ({}). Please download the tracker again: {}
+fr: La nouvelle version n'a pas pu démarrer et la précédente n'a pas pu être récupérée ({}). Retélécharge le tracker s'il te plaît : {}
+es: La nueva versión no arrancó y no se pudo recuperar la anterior ({}). Vuelve a descargar el tracker: {}
+
+de: Updates gibt es nur für die Windows-Version.
+en: Updates are only available for the Windows version.
+fr: Les mises à jour n'existent que pour la version Windows.
+es: Las actualizaciones solo existen para la versión de Windows.
+
+de: Grindwatch läuft im Hintergrund weiter
+en: Grindwatch keeps running in the background
+fr: Grindwatch continue en arrière-plan
+es: Grindwatch sigue funcionando en segundo plano
+
+de: Messung, Markt und Benachrichtigungen laufen weiter. Ein Klick auf das Symbol unten rechts öffnet das Fenster wieder, Rechtsklick und „Beenden“ schließt den Tracker.
+en: Measuring, market and notifications keep running. A click on the icon at the bottom right opens the window again, right-click and “Quit” closes the tracker.
+fr: La mesure, le marché et les notifications continuent. Un clic sur l'icône en bas à droite rouvre la fenêtre, clic droit et « Quitter » ferme le tracker.
+es: La medición, el mercado y las notificaciones siguen funcionando. Un clic en el icono abajo a la derecha vuelve a abrir la ventana, clic derecho y «Salir» cierra el tracker.
+
+de: Grindwatch: Klicken öffnet das Fenster, Rechtsklick zum Beenden
+en: Grindwatch: click to open the window, right-click to quit
+fr: Grindwatch : clic pour ouvrir la fenêtre, clic droit pour quitter
+es: Grindwatch: clic para abrir la ventana, clic derecho para salir
+
+de: Grindwatch öffnen
+en: Open Grindwatch
+fr: Ouvrir Grindwatch
+es: Abrir Grindwatch
+
+de: Beenden
+en: Quit
+fr: Quitter
+es: Salir
+
+de: EXP pro Stunde für Ragnarok Zero Global
+en: EXP per hour for Ragnarok Zero Global
+fr: EXP par heure pour Ragnarok Zero Global
+es: EXP por hora para Ragnarok Zero Global
+
+de: Autostart entfernen: {}
+en: Remove autostart: {}
+fr: Retirer le démarrage automatique : {}
+es: Quitar el inicio automático: {}
+
+de: Grindwatch konnte sein Fenster nicht öffnen.\n\nGrund: {}\n\nDas Fenster braucht OpenGL 2.0 vom Grafiktreiber. Das fehlt meist, wenn\n- kein passender Grafiktreiber installiert ist: aktuellen Treiber von NVIDIA, AMD oder Intel bzw. über Windows Update installieren,\n- der PC per Remotedesktop bedient wird: den Tracker direkt am PC starten,\n- Windows in einer virtuellen Maschine läuft.\n\nDie Meldung steht auch in:\n{}
+en: Grindwatch couldn't open its window.\n\nReason: {}\n\nThe window needs OpenGL 2.0 from the graphics driver. It's usually missing when\n- no suitable graphics driver is installed: install the current driver from NVIDIA, AMD or Intel, or via Windows Update,\n- the PC is used via Remote Desktop: start the tracker directly on the PC,\n- Windows runs in a virtual machine.\n\nThis message is also in:\n{}
+fr: Grindwatch n'a pas pu ouvrir sa fenêtre.\n\nRaison : {}\n\nLa fenêtre a besoin d'OpenGL 2.0 du pilote graphique. Il manque le plus souvent quand\n- aucun pilote graphique adapté n'est installé : installe le pilote actuel de NVIDIA, AMD ou Intel, ou via Windows Update,\n- le PC est utilisé par Bureau à distance : lance le tracker directement sur le PC,\n- Windows tourne dans une machine virtuelle.\n\nLe message se trouve aussi dans :\n{}
+es: Grindwatch no pudo abrir su ventana.\n\nMotivo: {}\n\nLa ventana necesita OpenGL 2.0 del controlador gráfico. Suele faltar cuando\n- no hay un controlador gráfico adecuado instalado: instala el controlador actual de NVIDIA, AMD o Intel, o mediante Windows Update,\n- el PC se usa por Escritorio remoto: inicia el tracker directamente en el PC,\n- Windows se ejecuta en una máquina virtual.\n\nEl mensaje también está en:\n{}
+
+de: Grindwatch wurde entfernt (Programm, Autostart, Startmenü-Eintrag).\n\nDeine Einstellungen und Protokolle liegen weiter in\n{}\nDiesen Ordner kannst du selbst löschen, wenn du sie nicht mehr brauchst.
+en: Grindwatch was removed (program, autostart, Start menu entry).\n\nYour settings and logs are still in\n{}\nYou can delete this folder yourself if you don't need them anymore.
+fr: Grindwatch a été supprimé (programme, démarrage automatique, entrée du menu Démarrer).\n\nTes réglages et journaux restent dans\n{}\nTu peux supprimer ce dossier toi-même si tu n'en as plus besoin.
+es: Grindwatch se ha eliminado (programa, inicio automático, entrada del menú Inicio).\n\nTus ajustes y registros siguen en\n{}\nPuedes borrar esta carpeta tú mismo si ya no los necesitas.
+
+de: Nicht alles ging: {}
+en: Not everything worked: {}
+fr: Tout n'a pas fonctionné : {}
+es: No todo funcionó: {}
+
+de: Grindwatch ist auf einen Programmfehler gestoßen und wurde beendet.\n\nDie Einzelheiten stehen in:\n{}\nBitte schick diese Datei an den, von dem du den Tracker hast.
+en: Grindwatch ran into a program error and was closed.\n\nThe details are in:\n{}\nPlease send this file to whoever gave you the tracker.
+fr: Grindwatch a rencontré une erreur de programme et s'est fermé.\n\nLes détails se trouvent dans :\n{}\nEnvoie ce fichier à la personne qui t'a donné le tracker.
+es: Grindwatch encontró un error del programa y se cerró.\n\nLos detalles están en:\n{}\nEnvía este archivo a quien te pasó el tracker.
+
+de: Inventar voll
+en: Inventory full
+fr: Inventaire plein
+es: Inventario lleno
+
+de: Spenden
+en: Donate
+fr: Faire un don
+es: Donar
+
+de: Grindwatch unterstützen: Kontoverbindung anzeigen
+en: Support Grindwatch: show the bank details
+fr: Soutenir Grindwatch : afficher les coordonnées bancaires
+es: Apoyar Grindwatch: mostrar los datos bancarios
+
+de: Grindwatch unterstützen
+en: Support Grindwatch
+fr: Soutenir Grindwatch
+es: Apoyar Grindwatch
+
+de: Grindwatch ist kostenlos. Der Marktserver kostet mich aber jeden Monat Geld, und ich stecke viele Stunden in die Entwicklung.
+en: Grindwatch is free. But the market server costs me money every month, and I spend many hours on development.
+fr: Grindwatch est gratuit. Mais le serveur du marché me coûte de l'argent chaque mois, et le développement me prend de nombreuses heures.
+es: Grindwatch es gratis. Pero el servidor del mercado me cuesta dinero cada mes, y el desarrollo me lleva muchas horas.
+
+de: Schon eine kleine Spende zeigt mir, dass du Grindwatch wirklich brauchst und ich es weiterentwickeln soll.
+en: Even a small donation shows me that you really need Grindwatch and that I should keep developing it.
+fr: Même un petit don me montre que tu as vraiment besoin de Grindwatch et que je dois continuer à le développer.
+es: Incluso una pequeña donación me demuestra que de verdad necesitas Grindwatch y que debo seguir desarrollándolo.
+
+de: Per Überweisung:
+en: By bank transfer:
+fr: Par virement :
+es: Por transferencia:
+
+de: Grindwatch unterstützen: per Karte oder Überweisung
+en: Support Grindwatch: by card or bank transfer
+fr: Soutenir Grindwatch : par carte ou par virement
+es: Apoyar Grindwatch: con tarjeta o por transferencia
+
+de: Mit Karte spenden
+en: Donate by card
+fr: Faire un don par carte
+es: Donar con tarjeta
+
+de: Öffnet die Bezahlseite von Stripe im Browser: Betrag frei wählbar, z. B. mit Kreditkarte, Apple Pay oder Google Pay. Grindwatch selbst sieht keine Kartendaten.
+en: Opens Stripe's payment page in the browser: any amount you like, e.g. by credit card, Apple Pay or Google Pay. Grindwatch itself never sees card details.
+fr: Ouvre la page de paiement de Stripe dans le navigateur : montant libre, p. ex. par carte de crédit, Apple Pay ou Google Pay. Grindwatch ne voit jamais les données de carte.
+es: Abre la página de pago de Stripe en el navegador: importe libre, p. ej. con tarjeta de crédito, Apple Pay o Google Pay. Grindwatch nunca ve los datos de la tarjeta.
+
+de: Oder per Überweisung:
+en: Or by bank transfer:
+fr: Ou par virement :
+es: O por transferencia:
+
+de: Kontoinhaber
+en: Account holder
+fr: Titulaire du compte
+es: Titular de la cuenta
+
+de: IBAN
+en: IBAN
+fr: IBAN
+es: IBAN
+
+de: Verwendungszweck
+en: Reference
+fr: Motif
+es: Concepto
+
+de: IBAN kopieren
+en: Copy IBAN
+fr: Copier l'IBAN
+es: Copiar IBAN
+
+de: Kopiert
+en: Copied
+fr: Copié
+es: Copiado

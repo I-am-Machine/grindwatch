@@ -11,11 +11,7 @@
 # from a second font:
 #   powershell -ExecutionPolicy Bypass -File tools/tahoma12.ps1 -Out assets/tahomabold13.txt -Height -13 -Weight 700 -Only "0020-007E,00A0-017F,0192,02C6,02DC,2013-2014,2018-201A,201C-201E,2020-2022,2026,2030,2039-203A,20AC,2122" -NoFallback
 #
-# The status window (Alt+A): its labels in Arial Bold at -11, its numbers in Arial at -11:
-#   powershell -ExecutionPolicy Bypass -File tools/tahoma12.ps1 -Out assets/arialbold11.txt -Face "Arial" -Height -11 -Weight 700 -Only "0020,0041-005A,0061-007A" -NoFallback
-#   powershell -ExecutionPolicy Bypass -File tools/tahoma12.ps1 -Out assets/arial11.txt -Face "Arial" -Height -11 -Only "0020,002B,0030-0039" -NoFallback
-#
-# The rows of the Basic Information window below the job ("Base Lv. 64"), Arial at -11 too:
+# The rows of the Basic Information window below the job ("Base Lv. 64"), Arial at -11:
 #   powershell -ExecutionPolicy Bypass -File tools/tahoma12.ps1 -Out assets/arial11text.txt -Face "Arial" -Height -11 -Only "0020-007E" -NoFallback
 #
 # The numbers inside its HP and SP bars ("823 / 1980"), Arial at -10:
