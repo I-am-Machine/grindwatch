@@ -42,6 +42,7 @@ pub mod minimap;
 pub mod market;
 pub mod mvp;
 pub mod miniboss;
+pub mod leech;
 pub mod bossmarks;
 pub mod market_net;
 pub mod market_ocr;

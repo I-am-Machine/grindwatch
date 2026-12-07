@@ -507,6 +507,14 @@ fn tidy_config(dir: &Path, book: &NameBook, changes: &mut Vec<Change>) {
         }
         changed = true;
     }
+    let leech: Vec<String> = tg.leech.clone();
+    for (from, into) in plan(book, file, leech, changes) {
+        tg.leech.retain(|m| *m != from);
+        if let Some(into) = into.filter(|i| !tg.leech.contains(i)) {
+            tg.leech.push(into);
+        }
+        changed = true;
+    }
     for map in [&mut tg.sp_pot_items, &mut tg.sp_pot_removed, &mut tg.hp_pot_items, &mut tg.hp_pot_removed] {
         let keys: Vec<String> = map.keys().cloned().collect();
         for (from, into) in plan(book, file, keys, changes) {

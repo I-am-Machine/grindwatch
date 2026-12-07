@@ -158,6 +158,8 @@ struct Read {
     slain: Vec<String>,
     /// Its new lines that name an MVP (see `mvp::read`), with what they say.
     mvp: Vec<(String, crate::mvp::Sighting)>,
+    /// Its new lines about hiding (see `leech::hide_line`).
+    hide: Vec<(Option<String>, bool)>,
     /// How it fitted the frame before (see `HitRead`).
     resynced: bool,
     pending: bool,
@@ -372,6 +374,10 @@ pub struct ChatTick {
     /// New lines of any window that name an MVP (an announcement of the server, the game's boss
     /// alarm), each once, with what they say (see `mvp::read`).
     pub mvp: Vec<(String, crate::mvp::Sighting)>,
+    /// New lines of any window about hiding (Cloaking, Hiding: see `leech::hide_line`), in the
+    /// order the windows were read: the name in brackets before one (a party member's), and
+    /// whether hidden from then on.
+    pub hide: Vec<(Option<String>, bool)>,
     /// Some window went through the OCR.
     pub read: bool,
 }
@@ -391,6 +397,10 @@ pub struct ChatWins {
     hit_src: Option<Source>,
     /// The kill thread's count of monsters seen dying on the client's window, as last given.
     mobs: Option<u64>,
+    /// A character in the leech mode (see `leech`): every window is read at least every
+    /// `READ_EVERY` seconds, for the lines about its hiding, which the chat shows among the
+    /// party's buffs (a window read every `QUIET_EVERY` seconds otherwise).
+    watch: bool,
     /// Deaths counted lately whose kills' lines have not shown, oldest first. Each waits
     /// `REPEAT_HOLD` seconds for them.
     deaths: VecDeque<Death>,
@@ -593,6 +603,17 @@ impl ChatWins {
         }
     }
 
+    /// Reads every window at least every `READ_EVERY` seconds while `on` (a leech, see `watch`),
+    /// from now on.
+    pub fn watch(&mut self, on: bool, now: f64) {
+        if on && !self.watch {
+            for w in &mut self.wins {
+                w.next_read = w.next_read.min(now);
+            }
+        }
+        self.watch = on;
+    }
+
     /// Windows due for a read, the counting ones first.
     pub fn due(&self, now: f64) -> Vec<usize> {
         let mut v: Vec<usize> = (0..self.wins.len()).filter(|&i| now >= self.wins[i].next_read).collect();
@@ -613,7 +634,8 @@ impl ChatWins {
     /// What to grab of window `i` now; its next read is set from here.
     pub fn plan(&mut self, i: usize, now: f64) -> ReadPlan {
         let w = &mut self.wins[i];
-        w.next_read = now + w.every(now);
+        let every = w.every(now);
+        w.next_read = now + if self.watch { every.min(READ_EVERY) } else { every };
         // Fewer lines than before read the newest of the same lines: the line memory follows.
         let slots = match w.kind(now) {
             Kind::Exp | Kind::Hits => EXP_SLOTS,
@@ -682,6 +704,7 @@ impl ChatWins {
         let hits: Vec<Hit> = out.fresh.iter().filter_map(|l| parse_hit(l)).collect();
         let slain: Vec<String> = out.fresh.iter().filter_map(|l| parse_slain(l)).collect();
         let mvp: Vec<(String, crate::mvp::Sighting)> = out.fresh.iter().filter_map(|l| crate::mvp::read(l).map(|s| (l.clone(), s))).collect();
+        let hide: Vec<(Option<String>, bool)> = out.fresh.iter().filter_map(|l| crate::leech::hide_line(l)).collect();
         if !hits.is_empty() {
             w.hits_seen = Some(now);
             w.hit_lines.extend(std::iter::repeat_n(now, hits.len()));
@@ -717,7 +740,7 @@ impl ChatWins {
                 v.pop_front();
             }
         }
-        w.read = Some(Read { raw, out, kinds, kills, hits, slain, mvp, resynced, pending });
+        w.read = Some(Read { raw, out, kinds, kills, hits, slain, mvp, hide, resynced, pending });
     }
 
     /// Chooses the windows EXP and pickups count from and hands out what they brought this tick.
@@ -734,7 +757,8 @@ impl ChatWins {
         let mut kills = 0;
         let mut tick = ChatTick::default();
         for w in &mut self.wins {
-            let Some(Read { raw, mut out, kinds, kills: k, hits, slain, mvp, resynced, pending }) = w.read.take() else { continue };
+            let Some(Read { raw, mut out, kinds, kills: k, hits, slain, mvp, hide, resynced, pending }) = w.read.take() else { continue };
+            tick.hide.extend(hide);
             // The chat and the battle log may both show an announcement: each once.
             for (line, s) in mvp {
                 if !tick.mvp.iter().any(|(l, _)| crate::lootmap::key(l) == crate::lootmap::key(&line)) {

@@ -494,6 +494,21 @@ en: {}: Mini boss {}
 fr: {} : Mini-boss {}
 es: {}: Minijefe {}
 
+de: {}: Leech angegriffen (Miss)
+en: {}: leech attacked (Miss)
+fr: {} : leech attaqué (Miss)
+es: {}: leech atacado (Miss)
+
+de: {}: Leech angegriffen ({} Schaden)
+en: {}: leech attacked ({} damage)
+fr: {} : leech attaqué ({} dégâts)
+es: {}: leech atacado ({} de daño)
+
+de: {}: Leech nicht mehr im Cloak
+en: {}: leech no longer cloaked
+fr: {} : le leech n'est plus en Cloak
+es: {}: el leech ya no está en Cloak
+
 de: {}: Verbindung zum Server getrennt
 en: {}: disconnected from the server
 fr: {} : déconnecté du serveur

@@ -4373,6 +4373,12 @@ fn death_note(name: &str, text: &str) {
     debug_line_later("tod-protokoll.txt", format!("{}  {}  {}\r\n", chrono::Local::now().format("%d.%m. %H:%M:%S"), name, text));
 }
 
+/// An alarm of the leech mode in `debug/leech-protokoll.txt`, with what set it off (the "Miss"
+/// found and where, the HP, the lines), so a false or missed alarm can be checked afterwards.
+fn leech_note(name: &str, text: &str) {
+    debug_line_later("leech-protokoll.txt", format!("{}  {}  {}\r\n", chrono::Local::now().format("%d.%m. %H:%M:%S"), name, text));
+}
+
 /// A death in `debug/tod-protokoll.txt`: how it came about as told, and the lines of the
 /// client's chat windows as last read, so which damage lines a client prints (and what the
 /// battle log showed then) can be checked afterwards.
@@ -4831,6 +4837,8 @@ struct Engine {
     watches: HashMap<String, CharWatch>,
     /// The characters' fights with mini bosses, for their sound (see `miniboss`).
     minibosses: grindwatch::miniboss::Fights,
+    /// The characters in the leech mode, for their alarms (see `grindwatch::leech`).
+    leeches: HashMap<String, grindwatch::leech::Watch>,
     events: Vec<NotifyEvent>,
     /// Incidents waiting for the client to show what they were (see `flush_events`), with when they came.
     held: Vec<(NotifyEvent, f64)>,
@@ -5006,6 +5014,7 @@ impl Engine {
             front: Arc::new(Mutex::new(crate::frontfeed::FrontFeed::default())),
             watches: HashMap::new(),
             minibosses: grindwatch::miniboss::Fights::default(),
+            leeches: HashMap::new(),
             held: Vec::new(),
             incident_rows: IncidentRows::new(incident_log_path()),
             events: Vec::new(),
@@ -8170,8 +8179,15 @@ impl Engine {
             let died = c.casts.kills(now, seen.map(|k| k.0), seen.map(|k| k.1), seen.map_or(0, |k| k.2), alone);
             c.chats.mob_kills(now, died);
         }
+        // A leech (the switch "Leech" in its row, see `grindwatch::leech`): every chat window is
+        // read at least every 2 s, for the game's line when its hiding ends.
+        let leech = self.clients.get(&id).and_then(|c| c.name.clone()).filter(|n| self.notifier.as_ref().is_some_and(|nt| nt.state().cfg.is_leech(n)));
+        if let Some(c) = self.clients.get_mut(&id) {
+            c.chats.watch(leech.is_some(), now);
+        }
         let mut chat = self.read_chats(id, now);
         let hits = std::mem::take(&mut chat.hits);
+        let hide = std::mem::take(&mut chat.hide);
         // Its damage per second: the own hits of this read (see `grindwatch::dps`). What they
         // add to it also goes to the "Map gesamt" line (`mapstay`), like its kills: not while the
         // map is in doubt or another character takes over the window.
@@ -8333,6 +8349,47 @@ impl Engine {
             Some((icons, (x, y, aw, ah))) if !town && !frozen => self.grab(id, x, y, aw, ah).map(|img| icons.read(&img)),
             _ => None,
         };
+        // The leech's alarms: a monster attacks it (the game's "Miss" over it, its HP down, a line
+        // of damage taken), and its hiding ends (the game's line in the chat). Not while its
+        // picture stands still or a map loads; no "Miss" looked for in a town.
+        let loading = self.clients.get(&id).is_none_or(|c| c.loading);
+        if let Some(name) = leech.as_ref().filter(|_| !frozen && !loading) {
+            let found = match grindwatch::leech::miss_area(w.w, w.h) {
+                Some((x, y, aw, ah)) if !town => {
+                    let t = Instant::now();
+                    let found = self.grab(id, x, y, aw, ah).map(|img| grindwatch::leech::find_miss(&img, w.h)).unwrap_or_default();
+                    perf::add(Stage::Grabs, t.elapsed());
+                    found
+                }
+                _ => Vec::new(),
+            };
+            let misses = found.iter().map(|m| (m.x, m.y)).collect();
+            let look = grindwatch::leech::Look {
+                hp: hp.map(|v| (v.cur, v.max)),
+                misses,
+                hit_lines: hits.iter().filter(|h| h.taken).map(|h| h.dmg).collect(),
+                // Its own lines have no name in front; a party member's name its own.
+                hide: hide.iter().filter(|(who, _)| who.as_deref().is_none_or(|who| grindwatch::names::same_name(who, name))).map(|(_, on)| *on).collect(),
+            };
+            let alarms = self.leeches.entry(name.clone()).or_default().look(now, &look);
+            if let Some(first) = alarms.first() {
+                grindwatch::leech::play(first);
+            }
+            for a in &alarms {
+                use grindwatch::leech::Alarm;
+                let line = match a {
+                    Alarm::Missed => trf!("{}: Leech angegriffen (Miss)", name),
+                    Alarm::Hit(d) => trf!("{}: Leech angegriffen ({} Schaden)", name, grindwatch::util::fmt_int(*d as u64)),
+                    Alarm::Uncloaked => trf!("{}: Leech nicht mehr im Cloak", name),
+                };
+                let seen = match a {
+                    Alarm::Missed => format!("{:?} in {}x{}", found, w.w, w.h),
+                    _ => format!("HP {:?}, Schadenszeilen {:?}, Cloak-Zeilen {:?}", hp.map(|v| (v.cur, v.max)), look.hit_lines, look.hide),
+                };
+                leech_note(name, &format!("{a:?}: {seen}"));
+                self.alerts.push(line);
+            }
+        }
         let table = &self.table;
         let Some(c) = self.clients.get_mut(&id) else { return };
         if let Some(b) = &bars {
