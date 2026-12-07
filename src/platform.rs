@@ -279,16 +279,15 @@ pub fn make_ocr(_lang: &str) -> Result<OcrHandle, String> {
     Ok(OcrHandle { engine: Box::new(Tess), info: "Tesseract (Testmodus)".into(), max_dim: 2600 })
 }
 
-pub fn alert(_flash: bool, _sound: bool) {
+/// Flashes the tracker's button in the taskbar. (Until 1.3.335 also a Windows beep, which no
+/// caller turned on any more: every sound is `grindwatch::sound`'s.)
+pub fn alert(_flash: bool) {
     #[cfg(windows)]
     {
         if _flash {
             if let Some(w) = grindwatch::win::shell::own_window() {
                 grindwatch::win::shell::flash(w);
             }
-        }
-        if _sound {
-            grindwatch::win::shell::beep();
         }
     }
 }

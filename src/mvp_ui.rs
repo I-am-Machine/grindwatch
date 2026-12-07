@@ -171,7 +171,7 @@ impl App {
                 let _ = grindwatch::config::save_miniboss_sound(&grindwatch::config::config_path(), !on);
                 // Turned on: how it sounds.
                 if !on {
-                    miniboss::play();
+                    grindwatch::sound::preview(grindwatch::sound::Sound::Miniboss);
                 }
             }
             ui.add_space(4.0);
@@ -203,7 +203,7 @@ impl App {
             );
             ui.add_space(6.0);
             if ui.button(RichText::new(tr!("Ton anhören")).font(semi(12.0)).color(TEXT)).clicked() {
-                miniboss::play();
+                grindwatch::sound::preview(grindwatch::sound::Sound::Miniboss);
             }
             ui.add_space(6.0);
             note(ui, &trf!("Minibosse: {}", miniboss::MINIBOSSES.join(", ")), 11.0, MUTED);

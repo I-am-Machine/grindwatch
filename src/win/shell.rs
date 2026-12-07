@@ -11,13 +11,12 @@ use windows::Win32::System::Registry::{
     RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_SZ,
 };
 use windows::Win32::System::Threading::CreateMutexW;
-use windows::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, FlashWindowEx, GetWindowRect, IsIconic, MessageBoxW, PostMessageW, SetForegroundWindow, WM_CLOSE, ShowWindowAsync, FLASHWINFO,
-    FLASHW_ALL, FLASHW_TIMERNOFG, MB_ICONERROR, MB_ICONEXCLAMATION, MB_ICONINFORMATION, MB_OK, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL,
+    FLASHW_ALL, FLASHW_TIMERNOFG, MB_ICONERROR, MB_ICONINFORMATION, MB_OK, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL,
 };
 
 pub const APP_NAME: &str = "Grindwatch";
@@ -420,12 +419,6 @@ pub fn flash(w: Window) {
             dwTimeout: 0,
         };
         let _ = FlashWindowEx(&fi);
-    }
-}
-
-pub fn beep() {
-    unsafe {
-        let _ = MessageBeep(MB_ICONEXCLAMATION);
     }
 }
 

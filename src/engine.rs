@@ -8181,7 +8181,12 @@ impl Engine {
         }
         // A leech (the switch "Leech" in its row, see `grindwatch::leech`): every chat window is
         // read at least every 2 s, for the game's line when its hiding ends.
-        let leech = self.clients.get(&id).and_then(|c| c.name.clone()).filter(|n| self.notifier.as_ref().is_some_and(|nt| nt.state().cfg.is_leech(n)));
+        let name_now = self.clients.get(&id).and_then(|c| c.name.clone());
+        let leech = name_now.clone().filter(|n| self.notifier.as_ref().is_some_and(|nt| nt.state().cfg.is_leech(n)));
+        if let Some(n) = &name_now {
+            // For the sound's own check (`grindwatch::sound`).
+            grindwatch::leech::mark(n, leech.is_some());
+        }
         if let Some(c) = self.clients.get_mut(&id) {
             c.chats.watch(leech.is_some(), now);
         }
@@ -8227,7 +8232,7 @@ impl Engine {
                     }
                 }
                 if sound && !met.is_empty() && self.minibosses.ring(now) {
-                    grindwatch::miniboss::play();
+                    grindwatch::sound::play(grindwatch::sound::Sound::Miniboss, &name, &met.join(", "));
                 }
             }
         }
@@ -8372,20 +8377,23 @@ impl Engine {
                 hide: hide.iter().filter(|(who, _)| who.as_deref().is_none_or(|who| grindwatch::names::same_name(who, name))).map(|(_, on)| *on).collect(),
             };
             let alarms = self.leeches.entry(name.clone()).or_default().look(now, &look);
-            if let Some(first) = alarms.first() {
-                grindwatch::leech::play(first);
-            }
-            for a in &alarms {
+            for (k, a) in alarms.iter().enumerate() {
                 use grindwatch::leech::Alarm;
                 let line = match a {
                     Alarm::Missed => trf!("{}: Leech angegriffen (Miss)", name),
                     Alarm::Hit(d) => trf!("{}: Leech angegriffen ({} Schaden)", name, grindwatch::util::fmt_int(*d as u64)),
                     Alarm::Uncloaked => trf!("{}: Leech nicht mehr im Cloak", name),
                 };
+                // What set it off, and the HP with it (a "Miss" with the HP never falling may be
+                // one over a character on the same spot).
                 let seen = match a {
-                    Alarm::Missed => format!("{:?} in {}x{}", found, w.w, w.h),
+                    Alarm::Missed => format!("{:?} in {}x{}, HP {:?}", found, w.w, w.h, hp.map(|v| (v.cur, v.max))),
                     _ => format!("HP {:?}, Schadenszeilen {:?}, Cloak-Zeilen {:?}", hp.map(|v| (v.cur, v.max)), look.hit_lines, look.hide),
                 };
+                // The first alarm sounds (the cloak's wins, see `leech::Watch::look`).
+                if k == 0 {
+                    grindwatch::leech::play(a, name, &seen);
+                }
                 leech_note(name, &format!("{a:?}: {seen}"));
                 self.alerts.push(line);
             }

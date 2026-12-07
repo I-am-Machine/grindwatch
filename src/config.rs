@@ -1719,6 +1719,42 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("loot-maps.json.defekt")).unwrap(), b"{\"a\": 1, kaputt");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// Every sound and message switch is off in a fresh or an old config (one written before the
+    /// switch existed): no sound, no message nobody turned on. The leech mode only for the
+    /// characters switched on, kept over a restart, one entry per character.
+    #[test]
+    fn sounds_and_leeches_only_when_switched_on() {
+        let fresh = AppConfig::default();
+        assert!(!fresh.miniboss_sound && !fresh.woe_sound && !fresh.hunt_sound);
+        assert!(!fresh.telegram.miniboss_msg && !fresh.telegram.miniboss_card_msg && fresh.telegram.leech.is_empty());
+        let dir = std::env::temp_dir().join(format!("grindwatch_leech_cfg_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("config.json");
+        std::fs::write(&p, r#"{"poll_ms": 700, "telegram": {"no_loot": ["Mafioso"]}}"#).unwrap();
+        let old = AppConfig::load(&p);
+        assert!(!old.miniboss_sound && !old.woe_sound && old.telegram.leech.is_empty());
+        for name in ["Mafioso", "HolyMorningStar", ""] {
+            assert!(!old.telegram.is_leech(name), "{name}");
+        }
+        let mut tg = old.telegram.clone();
+        tg.set_leech("Mafioso", true);
+        tg.set_leech("mafioso", true);
+        assert_eq!(tg.leech.len(), 1);
+        assert!(tg.is_leech("Mafioso") && !tg.is_leech("HolyMorningStar"));
+        save_telegram(&p, &tg).unwrap();
+        let back = AppConfig::load(&p);
+        assert!(back.telegram.is_leech("Mafioso") && !back.telegram.is_leech("Knechtus_Maximus"));
+        assert!(!back.miniboss_sound, "the leech switch turns no other sound on");
+        tg.set_leech("Mafioso", false);
+        save_telegram(&p, &tg).unwrap();
+        let off = AppConfig::load(&p);
+        assert!(off.telegram.leech.is_empty() && !off.telegram.is_leech("Mafioso"));
+        // Nothing written for an empty list (old trackers read the file as before).
+        assert!(!std::fs::read_to_string(&p).unwrap().contains("\"leech\""));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 fn default_weight_red() -> f64 {
