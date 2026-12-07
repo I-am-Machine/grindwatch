@@ -711,6 +711,15 @@ fn loot_tip(on: bool) -> &'static str {
     }
 }
 
+/// The leech switch in a row of the overview, on and off.
+fn leech_tip(on: bool) -> &'static str {
+    if on {
+        tr!("Leech an: ein Alarm, sobald ein Monster den Char angreift, auch wenn es verfehlt (das „Miss“ über ihm), und ein anderer Alarm, sobald er nicht mehr im Cloak ist.\nAusschalten, wenn der Char nicht mehr leecht.")
+    } else {
+        tr!("Leech aus. Einschalten für einen Char, der im Cloak mitläuft: dann ein Alarm bei jedem Angriff eines Monsters auf ihn, auch wenn es verfehlt (das „Miss“ über ihm), und ein anderer Alarm, sobald er nicht mehr im Cloak ist.")
+    }
+}
+
 /// The pots switch beside it: the pots mode of the character's view, on and off, and whether it
 /// is still automatic.
 fn pots_tip(on: bool, auto: bool) -> String {
@@ -4315,6 +4324,12 @@ impl App {
                         let loots = !self.notifier.state().cfg.loots_nothing(&c.name);
                         if Self::row_switch(ui, "Loot", loots).on_hover_text(loot_tip(loots)).clicked() {
                             self.notifier.state().cfg.set_loots_nothing(&c.name, loots);
+                            self.notifier.send(Cmd::Save);
+                        }
+                        ui.add_space(4.0);
+                        let leech = self.notifier.state().cfg.is_leech(&c.name);
+                        if Self::row_switch(ui, "Leech", leech).on_hover_text(leech_tip(leech)).clicked() {
+                            self.notifier.state().cfg.set_leech(&c.name, !leech);
                             self.notifier.send(Cmd::Save);
                         }
                     }

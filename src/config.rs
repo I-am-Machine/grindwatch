@@ -284,6 +284,10 @@ pub struct TelegramConfig {
     /// missing item messages or a closed inventory, no inventory forecast, no storage run.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub no_loot: Vec<String>,
+    /// Characters in the leech mode (switch "Leech" in the overview, see `leech`): an alarm
+    /// when a monster attacks one, also when it misses, and when one is no longer hidden.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub leech: Vec<String>,
     /// Earlier versions counted SP potions only for the characters listed here; now every
     /// character's potions are counted. Kept so old files load.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -371,6 +375,7 @@ impl Default for TelegramConfig {
             away_days: 0b001_1111,
             gym_pass: Vec::new(),
             no_loot: Vec::new(),
+            leech: Vec::new(),
             sp_pots: Vec::new(),
             pots_msg: true,
             inv_msg: true,
@@ -930,6 +935,19 @@ impl TelegramConfig {
         if on {
             self.no_loot.push(name.to_string());
             self.no_loot.sort_by_key(|m| m.to_lowercase());
+        }
+    }
+
+    /// Whether the character is in the leech mode (see `leech`).
+    pub fn is_leech(&self, name: &str) -> bool {
+        self.leech.iter().any(|m| crate::names::same_name(m, name))
+    }
+
+    pub fn set_leech(&mut self, name: &str, on: bool) {
+        self.leech.retain(|m| !crate::names::same_name(m, name));
+        if on {
+            self.leech.push(name.to_string());
+            self.leech.sort_by_key(|m| m.to_lowercase());
         }
     }
 }
