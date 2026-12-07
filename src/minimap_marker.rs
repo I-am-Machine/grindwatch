@@ -7,14 +7,16 @@
 //! never in the way: every click goes through to the game, it never takes the focus, and it
 //! shows only while the game window can be seen there. It exists only while a mark lies on the
 //! client's map, so it costs nothing the rest of the time. Its own switch (`bossmarks::overlay_on`,
-//! on unless turned off on the MVP page).
+//! on unless turned off on the MVP page), apart from the panels' overlay: the user keeps those
+//! off (5.11.2026) and asked for this one.
 //!
 //! Where the minimap is comes from the engine's full scans (`CharView::minimap_at`, client pixels
 //! with the game's UI scaling undone); the window goes there in screen pixels of the client area.
 //! The minimap shows the whole map, so the ring stands still on it while the character walks.
 //! GameGuard: the game window is only looked at (its place, what lies in front of it).
 
-use super::{keeper, App};
+use super::client::{keeper, own_window};
+use super::App;
 use crate::engine::CharView;
 use crate::platform::{self, ClientArea};
 use eframe::egui::{self, Color32, Pos2, Stroke, Vec2};
@@ -22,8 +24,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// Window title of a ring window, followed by the game window's id (found by it, see `win`).
-const TITLE_PREFIX: &str = "Grindwatch Minimap · ";
+/// Window title of a ring window, followed by the game window's id (found by it, see `super::win`).
+const TITLE_PREFIX: &str = "Grindwatch Overlay · Minimap · ";
 /// The minimap square, client pixels.
 const SIDE: f32 = 128.0;
 /// How often the game windows' places are asked while rings show (the main window's frames come
@@ -70,23 +72,6 @@ fn title(id: isize) -> String {
     format!("{TITLE_PREFIX}{id:x}")
 }
 
-/// A ring window over a game window that never takes the focus: borderless, transparent, always
-/// on top, not in the taskbar, every click going through to the game below.
-fn ring_window(title: String, pos: Pos2, size: Vec2, visible: bool) -> egui::ViewportBuilder {
-    egui::ViewportBuilder::default()
-        .with_title(title)
-        .with_decorations(false)
-        .with_transparent(true)
-        .with_always_on_top()
-        .with_taskbar(false)
-        .with_resizable(false)
-        .with_active(false)
-        .with_mouse_passthrough(true)
-        .with_position(pos)
-        .with_inner_size(size)
-        .with_visible(visible)
-}
-
 /// Where the minimap of a game window is on the screen: its top left corner and its side (screen
 /// pixels), from the client area `area`, the size of the engine's pictures of it (`picture`, the
 /// game's UI scaling undone) and the minimap's corner in them (`at`).
@@ -131,7 +116,7 @@ impl App {
         } else {
             Vec::new()
         };
-        let markers = &mut self.markers;
+        let markers = &mut self.overlay.markers;
         // A window not asked for in a frame closes.
         markers.shown.retain(|id, _| wanted.iter().any(|w| w.0 == *id));
         if wanted.is_empty() {
@@ -159,7 +144,7 @@ impl App {
             let Some((pos, size)) = st.rect else { continue };
             let rings = Arc::new(rings);
             let draw = rings.clone();
-            ctx.show_viewport_deferred(vid, ring_window(title(id), pos, size, st.visible), move |ui, _| paint(ui, &draw));
+            ctx.show_viewport_deferred(vid, own_window(title(id), pos, size, st.visible, true), move |ui, _| paint(ui, &draw));
             if st.painted.as_ref() != Some(&rings) {
                 ctx.request_repaint_of(vid);
                 st.painted = Some(rings);
@@ -172,15 +157,15 @@ impl App {
         ctx.request_repaint_after(LOOK_EVERY);
     }
 
-    /// Readies the ring windows (Windows): layered for the clicks to go through, no focus, not in
-    /// Alt+Tab (see `win::ready`). Their windows are found by title, then only checked. True while
-    /// one is not ready yet.
+    /// Readies the ring windows (Windows): the panels' styles, layered for the clicks to go through
+    /// (see `super::win::ready_panel`). Their windows are found by title, then only checked. True
+    /// while one is not ready yet.
     #[cfg(windows)]
     fn markers_ready(markers: &mut Markers) -> bool {
-        let lost = |m: &Marker| m.rect.is_some() && m.hwnd.is_none_or(|h| !win::is_own(h));
+        let lost = |m: &Marker| m.rect.is_some() && m.hwnd.is_none_or(|h| !super::win::is_own(h));
         if markers.shown.values().any(lost) && markers.searched.is_none_or(|t| t.elapsed() >= Duration::from_millis(250)) {
             markers.searched = Some(Instant::now());
-            let found = win::own_windows(TITLE_PREFIX);
+            let found = super::win::own_windows(TITLE_PREFIX);
             for (id, m) in markers.shown.iter_mut() {
                 let hwnd = found.iter().find(|(t, _)| *t == title(*id)).map(|(_, h)| *h);
                 if hwnd != m.hwnd {
@@ -190,92 +175,11 @@ impl App {
         }
         let mut again = false;
         for m in markers.shown.values_mut().filter(|m| m.rect.is_some()) {
-            let ready = m.hwnd.is_some_and(|h| win::ready(h, &mut m.layered));
+            let ready = m.hwnd.is_some_and(|h| super::win::ready_panel(h, &mut m.layered));
             m.tries = if ready { 0 } else { m.tries + 1 };
             again |= !ready && m.tries <= 50;
         }
         again
-    }
-}
-
-#[cfg(windows)]
-mod win {
-    use windows::core::BOOL;
-    use windows::Win32::Foundation::{COLORREF, HWND, LPARAM};
-    use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetLayeredWindowAttributes, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, IsWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE,
-        LAYERED_WINDOW_ATTRIBUTES_FLAGS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    };
-
-    /// Every window of the calling thread (the window thread, which owns all our windows) whose
-    /// title starts with `prefix`: (title, handle). Windows of other threads are skipped, since
-    /// reading their title would wait for that thread.
-    pub fn own_windows(prefix: &str) -> Vec<(String, isize)> {
-        struct All {
-            pid: u32,
-            tid: u32,
-            prefix: String,
-            found: Vec<(String, isize)>,
-        }
-        unsafe extern "system" fn cb(h: HWND, lp: LPARAM) -> BOOL {
-            let f = &mut *(lp.0 as *mut All);
-            let mut pid = 0u32;
-            let tid = GetWindowThreadProcessId(h, Some(&mut pid));
-            if pid != f.pid || tid != f.tid {
-                return BOOL(1);
-            }
-            let mut buf = [0u16; 96];
-            let n = GetWindowTextW(h, &mut buf);
-            let title = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
-            if title.starts_with(&f.prefix) {
-                f.found.push((title, h.0 as isize));
-            }
-            BOOL(1)
-        }
-        let mut f = All { pid: std::process::id(), tid: unsafe { windows::Win32::System::Threading::GetCurrentThreadId() }, prefix: prefix.to_string(), found: Vec::new() };
-        unsafe {
-            let _ = EnumWindows(Some(cb), LPARAM(&mut f as *mut All as isize));
-        }
-        f.found
-    }
-
-    /// Whether the handle still is a window of this process.
-    pub fn is_own(h: isize) -> bool {
-        let h = HWND(h as *mut _);
-        let mut pid = 0u32;
-        unsafe { IsWindow(Some(h)).as_bool() && GetWindowThreadProcessId(h, Some(&mut pid)) != 0 && pid == std::process::id() }
-    }
-
-    /// Readies a ring window (our own window, `own_windows`): the layered attributes winit leaves
-    /// unset (once: they stay while the window is layered, and a ring window always is), and the
-    /// tool-window style, which keeps it out of Alt+Tab, with "no activate": a stray click never
-    /// takes the focus from a game client. winit writes its own styles anew whenever such a
-    /// window is shown or hidden, so the styles are checked every frame (one cheap read). True
-    /// when nothing was missing.
-    pub fn ready(h: isize, layered: &mut bool) -> bool {
-        if !is_own(h) {
-            return true;
-        }
-        let hw = HWND(h as *mut _);
-        let mut ready = true;
-        unsafe {
-            let ex = GetWindowLongPtrW(hw, GWL_EXSTYLE) as u32;
-            if !*layered {
-                ready = false;
-                if ex & WS_EX_LAYERED.0 != 0 {
-                    let (mut key, mut alpha, mut flags) = (COLORREF(0), 0u8, LAYERED_WINDOW_ATTRIBUTES_FLAGS(0));
-                    let _ = GetLayeredWindowAttributes(hw, Some(&mut key), Some(&mut alpha), Some(&mut flags));
-                    *layered = SetLayeredWindowAttributes(hw, key, alpha, flags).is_ok();
-                }
-            }
-            let want = WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0;
-            if ex & want != want {
-                ready = false;
-                SetWindowLongPtrW(hw, GWL_EXSTYLE, (ex | want) as isize);
-                let _ = SetWindowPos(hw, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-            }
-        }
-        ready
     }
 }
 
@@ -303,7 +207,7 @@ mod tests {
     #[test]
     fn the_ring_is_drawn_at_its_place() {
         let mut origin = Pos2::ZERO;
-        let img = super::super::market_ui::draw_offscreen(160.0, 2, |ui| {
+        let img = super::super::super::market_ui::draw_offscreen(160.0, 2, |ui| {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(SIDE), egui::Sense::hover());
             origin = r.min;
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));

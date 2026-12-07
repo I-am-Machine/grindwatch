@@ -3948,8 +3948,7 @@ DPS: 3.702.000 Schaden in 5 min Kampf = 12,3k pro Sekunde."), "{tip}");
             wa_seen: Default::default(),
             wa_show: false,
             capture: None,
-            shot: None,
-            markers: Default::default(),
+            overlay: Default::default(),
             show_plan: false,
             zeny_reset_ask: None,
             show_market: false,
@@ -4031,7 +4030,7 @@ DPS: 3.702.000 Schaden in 5 min Kampf = 12,3k pro Sekunde."), "{tip}");
             let (shapes, size) = app.overview_shapes(ui.ctx(), &views, "Status um 14:32");
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
             ui.painter().rect_filled(rect, 0, BG);
-            super::super::shot::replay(ui.ctx(), ui.layer_id(), &shapes, rect.min.to_vec2());
+            super::super::overlay::shot::replay(ui.ctx(), ui.layer_id(), &shapes, rect.min.to_vec2());
         });
         shot("statusbild", &img);
         // The circular arrow among the header buttons with its question open.

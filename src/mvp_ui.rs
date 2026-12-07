@@ -236,7 +236,7 @@ impl App {
         let now = chrono::Local::now().timestamp();
         ui.label(RichText::new(tr!("Markiert (zurückgelassen)")).font(semi(12.5)).color(TEXT));
         ui.add_space(2.0);
-        // The ring on the game's minimap (see `super::marker`), on unless turned off.
+        // The ring on the game's minimap (see `super::overlay`), on unless turned off.
         let on = bossmarks::overlay_on();
         if Self::switch_row(ui, on, tr!("Markierung auch auf der Minikarte im Spiel zeigen (ein kleines Fenster über der Minikarte, jeder Klick geht durch zum Spiel)")) {
             bossmarks::set_overlay(!on);

@@ -13,9 +13,9 @@
 //! es: Todos los personajes
 //! ```
 //!
-//! Where one German word needs another translation in one place (a short label where room is
-//! scarce), `tr!("Heal-Pots", "Kurz")` names a context, and its block has the line `ctx: Kurz`
-//! after `de:`. German shows the text as it is.
+//! Where one German word needs another translation in one place (a short label in the narrow
+//! overlay), `tr!("Heal-Pots", "Overlay")` names a context, and its block has the line
+//! `ctx: Overlay` after `de:`. German shows the text as it is.
 //!
 //! A line break inside a text is written `\n`, a backslash `\\`. Lines starting with `#` are
 //! comments. The test `every_text_has_its_translations` fails as long as a `tr!`/`trf!` text has
@@ -26,7 +26,7 @@
 //! Item, monster and map names are the game's (English) in every language.
 //!
 //! Words the translations keep the same everywhere: Grindwatch, Tracker, Autohunt, Autopot,
-//! EXP, Base, Job, Zeny, Kills, Storage Plan, Telegram, WhatsApp, WoE.
+//! EXP, Base, Job, Zeny, Kills, Storage Plan, Overlay, Telegram, WhatsApp, WoE.
 //! Char = EN "char", FR "perso", ES "pj"; Pots = EN "pots", FR "potions", ES "pociones";
 //! Inventar = inventory / inventaire / inventario; Gewicht = weight / poids / peso;
 //! Kampfmeldung/Kampflog = battle log / journal de combat / registro de combate;
@@ -249,6 +249,7 @@ const FILES: &[(&str, &str)] = &[
     ("market", include_str!("../assets/i18n/market.txt")),
     ("engine", include_str!("../assets/i18n/engine.txt")),
     ("notify", include_str!("../assets/i18n/notify.txt")),
+    ("overlay", include_str!("../assets/i18n/overlay.txt")),
 ];
 
 /// One block of a translation file: the German text and its translations, with the line of
@@ -407,9 +408,9 @@ mod tests {
         assert_eq!(entries[1].tr[2].as_deref(), Some("Vacío"));
         let (_, errors) = parse("en: One\n");
         assert_eq!(errors.len(), 1);
-        let (entries, errors) = parse("de: Heal-Pots\nctx: Kurz\nen: Heal pots\nfr: Pots soin\nes: Poc. cura\n");
+        let (entries, errors) = parse("de: Heal-Pots\nctx: Overlay\nen: Heal pots\nfr: Pots soin\nes: Poc. cura\n");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(entries[0].ctx, "Kurz");
+        assert_eq!(entries[0].ctx, "Overlay");
     }
 
     #[test]

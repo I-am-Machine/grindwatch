@@ -241,6 +241,9 @@ pub struct TelegramConfig {
     /// The key is like a password (never in logs). Both set: messages go there too.
     pub wa_phone: String,
     pub wa_key: String,
+    /// The game overlay (header button). Kept here with the other window settings, since this
+    /// part of the file is what the window saves.
+    pub overlay: OverlayConfig,
     /// The two weight warnings: on/off (the names stay from the first version) and their shares
     /// in %.
     pub weight_55: bool,
@@ -347,6 +350,7 @@ impl Default for TelegramConfig {
             status_cmd: true,
             wa_phone: String::new(),
             wa_key: String::new(),
+            overlay: OverlayConfig::default(),
             weight_55: true,
             weight_66: true,
             weight_low_pct: crate::notify::WEIGHT_STEPS[0],
@@ -433,6 +437,140 @@ impl MapTotalShow {
         } else {
             self.items.push(item.to_string());
         }
+    }
+}
+
+/// The game overlay: small windows of the tracker's own above the game clients.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct OverlayConfig {
+    pub on: bool,
+    /// A small panel on every game window, following it. Files of earlier versions, which only
+    /// knew the overview, load with it on: the player asked for the overlay on every client.
+    pub per_client: bool,
+    /// The overview of all characters in one window of its own (the first kind of overlay).
+    pub overview: bool,
+    /// Where the panel sits inside each game window.
+    pub anchor: OverlayAnchor,
+    /// Clicks go through the overview into the game below it; off to move it. The panels on the
+    /// game windows always let clicks through.
+    pub click_through: bool,
+    /// Opacity in % (40 to 100).
+    pub opacity_pct: u8,
+    /// Only characters that have a problem right now.
+    pub only_warnings: bool,
+    /// Top left corner of the overview on the desktop in points, once moved.
+    pub pos: Option<[f32; 2]>,
+    /// Folded away with the small button beside it: the panels and the overview are hidden, only
+    /// their small buttons stay, to show them again.
+    pub hidden: bool,
+    /// Where the panels were dragged to, the same in every game window: their top left corner in
+    /// screen pixels from the top left of the window's client area (the game's HUD has a fixed
+    /// size in pixels). None: the place of `anchor`.
+    pub offset: Option<[i32; 2]>,
+    /// The panels on the game windows as one line (EXP/h, weight, potions, the first warning)
+    /// instead of the detailed card.
+    pub compact: bool,
+    /// What the panels on the game windows show.
+    pub fields: OverlayFields,
+}
+
+/// What the panels on the game windows show, each switched on and off by itself. Files of
+/// earlier versions load with everything on.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(default)]
+pub struct OverlayFields {
+    pub exp: bool,
+    /// EXP/h of the last 5 minutes, beside the 15 minutes of `exp`.
+    pub exp_short: bool,
+    pub level_up: bool,
+    /// The time to the next job level. Off at first: it widens the card, and files of earlier
+    /// versions keep their panels as they were.
+    pub job_up: bool,
+    pub zeny: bool,
+    pub kills: bool,
+    /// Damage per second of the last 5 minutes (see `dps`). Off at first, like `job_up`: it
+    /// widens the card.
+    pub dps: bool,
+    /// The character's next storage run.
+    pub run: bool,
+    /// SP and heal potions and the converters the autohunt uses.
+    pub pots: bool,
+    pub warnings: bool,
+}
+
+impl Default for OverlayFields {
+    fn default() -> Self {
+        Self { exp: true, exp_short: true, level_up: true, job_up: false, zeny: true, kills: true, dps: false, run: true, pots: true, warnings: true }
+    }
+}
+
+impl Default for OverlayConfig {
+    fn default() -> Self {
+        Self {
+            on: false,
+            per_client: true,
+            overview: false,
+            anchor: OverlayAnchor::default(),
+            click_through: true,
+            opacity_pct: 90,
+            only_warnings: false,
+            pos: None,
+            hidden: false,
+            offset: None,
+            compact: false,
+            fields: OverlayFields::default(),
+        }
+    }
+}
+
+/// Where the per-window panel sits in a game window. Saved as a word; a word this version does
+/// not know (written by a later one) loads as the default instead of failing the whole file.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(from = "String", into = "String")]
+pub enum OverlayAnchor {
+    /// Top centre: the game draws no HUD there.
+    #[default]
+    TopCenter,
+    /// Bottom centre, just above the EXP bars.
+    BottomCenter,
+    /// Top right, below the minimap and the map name.
+    TopRight,
+}
+
+impl OverlayAnchor {
+    pub const ALL: [OverlayAnchor; 3] = [OverlayAnchor::TopCenter, OverlayAnchor::BottomCenter, OverlayAnchor::TopRight];
+
+    /// The place as shown in the window, in the player's language (saved is the word of
+    /// `From<OverlayAnchor> for String`).
+    pub fn label(self) -> &'static str {
+        use crate::tr;
+        match self {
+            OverlayAnchor::TopCenter => tr!("oben Mitte"),
+            OverlayAnchor::BottomCenter => tr!("unten Mitte"),
+            OverlayAnchor::TopRight => tr!("oben rechts unter der Minimap"),
+        }
+    }
+}
+
+impl From<String> for OverlayAnchor {
+    fn from(s: String) -> Self {
+        match s.as_str() {
+            "bottom_center" => OverlayAnchor::BottomCenter,
+            "top_right" => OverlayAnchor::TopRight,
+            _ => OverlayAnchor::TopCenter,
+        }
+    }
+}
+
+impl From<OverlayAnchor> for String {
+    fn from(a: OverlayAnchor) -> Self {
+        match a {
+            OverlayAnchor::TopCenter => "top_center",
+            OverlayAnchor::BottomCenter => "bottom_center",
+            OverlayAnchor::TopRight => "top_right",
+        }
+        .to_string()
     }
 }
 
