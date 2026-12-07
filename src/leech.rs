@@ -428,6 +428,35 @@ pub enum Alarm {
 /// three looks of the tracker), and its HP falls with the hit's damage number.
 pub const ATTACK_GAP: f64 = 1.2;
 
+/// A "Miss" rises over the character for up to this many seconds after it showed. One seen again
+/// in that time in its column (within [`FLOAT_DX`] pixels) and not lower than before is the same
+/// word risen, not another attack: Mafioso's first evening (07.12.2026) logged 20 alarms in 66 s,
+/// some of them sighted only high up, where the same word had been half a second earlier.
+pub const FLOAT_SECS: f64 = 2.0;
+pub const FLOAT_DX: i32 = 8;
+/// A risen word stands at most this many pixels lower than before (the reads jitter).
+pub const FLOAT_DOWN: i32 = 4;
+
+/// The characters in the leech mode as the engine last saw their switches (see `sound`: a leech
+/// alarm plays only for one of them).
+static WATCHED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// The engine tells whether character `name` is in the leech mode now.
+pub fn mark(name: &str, on: bool) {
+    let mut w = WATCHED.lock().unwrap_or_else(|e| e.into_inner());
+    let has = w.iter().any(|n| n == name);
+    if on && !has {
+        w.push(name.to_string());
+    } else if !on && has {
+        w.retain(|n| n != name);
+    }
+}
+
+/// The characters in the leech mode.
+pub fn watched() -> Vec<String> {
+    WATCHED.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 /// What one look at a leech brought.
 #[derive(Clone, Debug, Default)]
 pub struct Look {
@@ -448,8 +477,9 @@ pub struct Watch {
     pub hidden: Option<bool>,
     /// The last HP read (current, highest).
     hp: Option<(u32, u32)>,
-    /// The "Miss" words of the last look: one still standing where it stood is the same one.
-    misses: Vec<(i32, i32)>,
+    /// The "Miss" words of the last [`FLOAT_SECS`]: when and where (x, y) each was seen last. One
+    /// seen again in its column, risen or standing, is the same one.
+    misses: Vec<(f64, i32, i32)>,
     /// When the attack alarm last sounded, and when it was last attacked.
     rang: Option<f64>,
     pub attacked: Option<f64>,
@@ -483,10 +513,16 @@ impl Watch {
         if let Some(&dmg) = look.hit_lines.iter().max() {
             attack = Some(Alarm::Hit(dmg));
         }
-        // A "Miss" not seen in the last look (another one, or the first sight of one).
-        let near = |a: &(i32, i32), b: &(i32, i32)| (a.0 - b.0).abs() <= 3 && (a.1 - b.1).abs() <= 3;
-        let new_miss = look.misses.iter().any(|m| !self.misses.iter().any(|s| near(m, s)));
-        self.misses = look.misses.clone();
+        // A "Miss" that is not one of the last seconds risen further (another one, or the first
+        // sight of one).
+        self.misses.retain(|&(t, _, _)| now - t <= FLOAT_SECS);
+        let same = |&(x, y): &(i32, i32), &(_, sx, sy): &(f64, i32, i32)| (x - sx).abs() <= FLOAT_DX && y <= sy + FLOAT_DOWN;
+        let new_miss = look.misses.iter().any(|m| !self.misses.iter().any(|s| same(m, s)));
+        for &(x, y) in &look.misses {
+            // The sighting replaces the one it continues.
+            self.misses.retain(|s| !same(&(x, y), s));
+            self.misses.push((now, x, y));
+        }
         if attack.is_none() && new_miss {
             attack = Some(Alarm::Missed);
         }
@@ -527,8 +563,9 @@ fn wav(samples: &[f32]) -> Vec<u8> {
 }
 
 /// Tones one after the other: (frequency, seconds, pause after), each with a soft start and end
-/// and a little of its octave, so it cuts through the game's sounds.
-fn tones(seq: &[(f32, f32, f32)], loud: f32) -> Vec<u8> {
+/// and a little of its octave, so it cuts through the game's sounds; `harsh`: the odd overtones of
+/// a square wave instead, a buzz.
+fn tones(seq: &[(f32, f32, f32)], loud: f32, harsh: bool) -> Vec<u8> {
     let total: f32 = seq.iter().map(|(_, d, p)| d + p).sum();
     let mut s = vec![0.0f32; (total * RATE as f32) as usize + 1];
     let tau = std::f32::consts::TAU;
@@ -540,7 +577,12 @@ fn tones(seq: &[(f32, f32, f32)], loud: f32) -> Vec<u8> {
             let t = j as f32 / RATE as f32;
             let env = (t / 0.008).min(1.0) * ((d - t) / 0.02).clamp(0.0, 1.0);
             if let Some(v) = s.get_mut(start + j) {
-                *v += loud * env * ((tau * f * t).sin() + 0.3 * (tau * 2.0 * f * t).sin());
+                let wave = if harsh {
+                    [1.0f32, 3.0, 5.0, 7.0].iter().map(|k| (tau * k * f * t).sin() / k).sum::<f32>()
+                } else {
+                    (tau * f * t).sin() + 0.3 * (tau * 2.0 * f * t).sin()
+                };
+                *v += loud * env * wave;
             }
         }
         at += d + p;
@@ -548,10 +590,11 @@ fn tones(seq: &[(f32, f32, f32)], loud: f32) -> Vec<u8> {
     wav(&s)
 }
 
-/// The attack alarm: three short high beeps, about 0.6 s.
+/// The attack alarm: four quick low buzzes (D#5 as a square wave), about half a second. Until
+/// 1.3.334 three short high beeps, which the user took for the mini boss chime (07.12.2026).
 pub fn attack_sound() -> &'static [u8] {
     static W: OnceLock<Vec<u8>> = OnceLock::new();
-    W.get_or_init(|| tones(&[(1975.5, 0.11, 0.06), (1975.5, 0.11, 0.06), (1975.5, 0.11, 0.05)], 0.55))
+    W.get_or_init(|| tones(&[(622.3, 0.08, 0.04), (622.3, 0.08, 0.04), (622.3, 0.08, 0.04), (622.3, 0.08, 0.04)], 0.5, true))
 }
 
 /// The cloak alarm: a falling three-tone call, twice, about 1.6 s: something else than the
@@ -561,20 +604,19 @@ pub fn uncloak_sound() -> &'static [u8] {
     W.get_or_init(|| {
         let call = [(1318.5, 0.18, 0.03), (987.8, 0.18, 0.03), (659.3, 0.3, 0.12)];
         let twice: Vec<(f32, f32, f32)> = call.iter().chain(call.iter()).copied().collect();
-        tones(&twice, 0.6)
+        tones(&twice, 0.6, false)
     })
 }
 
-/// Plays the sound of an alarm without waiting for it (on Windows; elsewhere nothing). The cloak
-/// alarm wins over an attack's beeps of the same moment.
-pub fn play(alarm: &Alarm) {
-    #[cfg(windows)]
-    crate::win::shell::play_wav(match alarm {
-        Alarm::Uncloaked => uncloak_sound(),
-        _ => attack_sound(),
-    });
-    #[cfg(not(windows))]
-    let _ = alarm;
+/// Plays the sound of an alarm of character `who` without waiting for it (through `sound`, which
+/// checks the switch and writes the line of `debug/ton-protokoll.txt`). The cloak alarm wins over
+/// an attack's buzz of the same moment. True when it played.
+pub fn play(alarm: &Alarm, who: &str, why: &str) -> bool {
+    let s = match alarm {
+        Alarm::Uncloaked => crate::sound::Sound::LeechUncloak,
+        _ => crate::sound::Sound::LeechAttack,
+    };
+    crate::sound::play(s, who, why)
 }
 
 #[cfg(test)]
@@ -744,7 +786,39 @@ mod tests {
         assert_eq!(w.look(0.0, &look(None, &[(10, 10)], &[])), [Alarm::Missed]);
         assert!(w.look(0.5, &look(None, &[(200, 10)], &[])).is_empty(), "within the gap");
         assert_eq!(w.attacked, Some(0.5));
-        assert_eq!(w.look(0.5 + ATTACK_GAP, &look(None, &[(10, 10)], &[])), [Alarm::Missed]);
+        // The next one at the head (lower than the risen word): its own alarm.
+        assert_eq!(w.look(0.5 + ATTACK_GAP, &look(None, &[(10, 40)], &[])), [Alarm::Missed]);
+    }
+
+    /// One "Miss" rising over the character through four looks (as in Mafioso's log of
+    /// 07.12.2026 17:29, 1920 x 1440: x 367 to 370, y 380 up to 221) is one attack, also when it
+    /// is first seen high up; the next one at the head is the next attack.
+    #[test]
+    fn a_rising_miss_alarms_once() {
+        let mut w = Watch::default();
+        assert_eq!(w.look(0.0, &look(None, &[(368, 380)], &[])), [Alarm::Missed]);
+        for (t, x, y) in [(0.5, 369, 330), (1.0, 368, 280), (1.5, 370, 230)] {
+            assert!(w.look(t, &look(None, &[(x, y)], &[])).is_empty(), "{t}");
+        }
+        assert_eq!(w.look(2.5, &look(None, &[(368, 381)], &[])), [Alarm::Missed]);
+        assert!(w.look(3.0, &look(None, &[], &[])).is_empty());
+        // First seen high, then higher: one.
+        assert_eq!(w.look(5.0, &look(None, &[(367, 240)], &[])), [Alarm::Missed]);
+        assert!(w.look(5.5, &look(None, &[(369, 200)], &[])).is_empty());
+        // Standing still a moment (the reads jitter a few pixels down): the same.
+        assert!(w.look(6.0, &look(None, &[(368, 203)], &[])).is_empty());
+        // Another column at the same time: another attack (after the gap).
+        assert_eq!(w.look(6.5, &look(None, &[(368, 160), (420, 380)], &[])), [Alarm::Missed]);
+        assert_eq!(w.attacked, Some(6.5));
+    }
+
+    #[test]
+    fn the_engine_tells_who_is_a_leech() {
+        mark("ZzLeechTest", true);
+        mark("ZzLeechTest", true);
+        assert_eq!(watched().iter().filter(|n| *n == "ZzLeechTest").count(), 1);
+        mark("ZzLeechTest", false);
+        assert!(!watched().iter().any(|n| n == "ZzLeechTest"));
     }
 
     #[test]
@@ -759,5 +833,19 @@ mod tests {
             assert!((10_000..32_767).contains(&peak), "{peak}");
             assert!(samples[0].unsigned_abs() < 500 && samples.last().unwrap().unsigned_abs() < 500);
         }
+    }
+
+    /// The attack alarm is a buzz in the low middle (its zero crossings), far below the mini
+    /// boss chime's notes (880 to 1319 Hz) and the WoE pings: the user took the old high beeps
+    /// for the chime (07.12.2026).
+    #[test]
+    fn the_attack_alarm_is_no_chime() {
+        let w = attack_sound();
+        let samples: Vec<i16> = w[44..].chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+        // The first buzz only (0.08 s), where it is loud.
+        let first = &samples[(0.01 * RATE as f32) as usize..(0.07 * RATE as f32) as usize];
+        let crossings = first.windows(2).filter(|p| (p[0] < 0) != (p[1] < 0)).count();
+        let hz = crossings as f32 / 2.0 / (first.len() as f32 / RATE as f32);
+        assert!((550.0..700.0).contains(&hz), "{hz} Hz");
     }
 }

@@ -211,11 +211,6 @@ fn make_chime() -> Vec<u8> {
     wav
 }
 
-/// Plays the chime without waiting for it (on Windows; elsewhere nothing).
-pub fn play() {
-    #[cfg(windows)]
-    crate::win::shell::play_wav(chime());
-}
 
 #[cfg(test)]
 mod tests {

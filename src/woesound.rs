@@ -249,7 +249,7 @@ pub fn ring(window: isize, came: usize, in_picture: usize) -> bool {
     };
     if played {
         RINGS.fetch_add(1, Ordering::Relaxed);
-        play();
+        crate::sound::play(crate::sound::Sound::Woe, "", &format!("Fenster {}: {} neu im Bild", window, came));
     }
     log(&format!(
         "{} Fenster {}: {} neu im Bild, {} Embleme im Bild{}\r\n",
@@ -319,11 +319,6 @@ fn make_sound() -> Vec<u8> {
     wav
 }
 
-/// Plays the sound without waiting for it (on Windows; elsewhere nothing).
-pub fn play() {
-    #[cfg(windows)]
-    crate::win::shell::play_wav(sound());
-}
 
 #[cfg(test)]
 mod tests {

@@ -714,9 +714,9 @@ fn loot_tip(on: bool) -> &'static str {
 /// The leech switch in a row of the overview, on and off.
 fn leech_tip(on: bool) -> &'static str {
     if on {
-        tr!("Leech an: ein Alarm, sobald ein Monster den Char angreift, auch wenn es verfehlt (das „Miss“ über ihm), und ein anderer Alarm, sobald er nicht mehr im Cloak ist.\nAusschalten, wenn der Char nicht mehr leecht.")
+        tr!("Leech an: ein tiefes, schnelles Summen, sobald ein Monster den Char angreift, auch wenn es verfehlt (das „Miss“ über ihm), und drei fallende Töne (zweimal), sobald er nicht mehr im Cloak ist. Welcher Ton wann und warum kam, steht in debug/ton-protokoll.txt.\nAusschalten, wenn der Char nicht mehr leecht.")
     } else {
-        tr!("Leech aus. Einschalten für einen Char, der im Cloak mitläuft: dann ein Alarm bei jedem Angriff eines Monsters auf ihn, auch wenn es verfehlt (das „Miss“ über ihm), und ein anderer Alarm, sobald er nicht mehr im Cloak ist.")
+        tr!("Leech aus. Einschalten für einen Char, der im Cloak mitläuft: dann ein tiefes, schnelles Summen bei jedem Angriff eines Monsters auf ihn, auch wenn es verfehlt (das „Miss“ über ihm), und drei fallende Töne (zweimal), sobald er nicht mehr im Cloak ist.")
     }
 }
 
@@ -4656,7 +4656,7 @@ impl eframe::App for App {
         };
         if !alerts.is_empty() {
             let flash = self.notifier.state().cfg.flash_taskbar;
-            platform::alert(flash, false);
+            platform::alert(flash);
             self.background_alert(flash, &alerts);
             self.banner = Some((alerts.join("   "), Instant::now()));
         }

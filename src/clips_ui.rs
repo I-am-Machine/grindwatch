@@ -524,7 +524,7 @@ impl App {
                 let _ = grindwatch::config::save_woe_sound(&path, !on, others);
                 // Turned on: how it sounds.
                 if !on {
-                    woesound::play();
+                    grindwatch::sound::preview(grindwatch::sound::Sound::Woe);
                 }
             }
             if on {
