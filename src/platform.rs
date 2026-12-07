@@ -193,7 +193,7 @@ pub fn area_covered(id: isize, area: (i32, i32, u32, u32)) -> bool {
 
 /// The test windows (ids 1..=n, one per folder in `GRINDWATCH_FAKE_WINDOWS`) tiled on a grid over
 /// a desktop of `GRINDWATCH_FAKE_DESKTOP` ("1600x1000" by default), each below a 24 px title bar.
-/// `GRINDWATCH_FAKE_DRIFT` (pixels) moves them to and fro, to see the rings on the minimaps follow.
+/// `GRINDWATCH_FAKE_DRIFT` (pixels) moves them to and fro, to see the overlays follow.
 #[cfg(not(windows))]
 fn fake_area(id: isize) -> Option<ClientArea> {
     static SETUP: OnceLock<Option<(usize, (u32, u32), f64, Instant)>> = OnceLock::new();
