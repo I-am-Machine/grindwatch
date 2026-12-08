@@ -191,6 +191,21 @@ en: Battle log: turn on item messages (Zeny/h)
 fr: Journal de combat : active les messages d'objets (Zeny/h)
 es: Registro de combate: activa los mensajes de objetos (Zeny/h)
 
+de: Schadensmeldungen fehlen im Kampflog
+en: Damage messages missing from the battle log
+fr: Messages de dégâts absents du journal de combat
+es: Faltan los mensajes de daño en el registro de combate
+
+de: Der Char verliert immer wieder HP, aber im Kampflog steht keine einzige Schadenszeile („Sie haben von [Monster] … Schaden erhalten.“): im Spiel sind die Kampfmeldungen über Schaden aus. Ohne sie gibt es keinen Miniboss-Alarm und keine Miniboss-Markierung auf der Minimap, keine DPS, keine Schadenszeilen im Todesbericht und keine WoE-Clips. Im Spiel im Chatfenster beim ersten Tab links (deutscher Client: „Kampfmeldung“) die Einstellungen öffnen und „Kampfmeldung“ anhaken. Alle Spielfenster teilen sich diese Einstellung, und das zuletzt geschlossene gibt sie beim nächsten Start allen anderen mit: darum in jedem Spielfenster anhaken.
+en: The character keeps losing HP, but the battle log shows not a single damage line (“[Monster] inflicted … damage.”): the damage messages are switched off in the game. Without them there is no mini boss alarm and no mini boss mark on the minimap, no DPS, no damage lines in the death report and no WoE clips. In the game, open the settings of the first tab on the left in the chat window (German client: „Kampfmeldung“) and tick “Battle message” (German client: „Kampfmeldung“). All game windows share this setting, and the one closed last hands it to all the others at the next start: so tick it in every game window.
+fr: Le personnage perd sans cesse des PV, mais le journal de combat ne montre aucune ligne de dégâts (« [Monstre] vous a infligé … dégâts. ») : dans le jeu, les messages de dégâts sont désactivés. Sans eux, pas d'alerte de mini-boss ni de marque de mini-boss sur la minicarte, pas de DPS, pas de lignes de dégâts dans le rapport de mort et pas de clips WoE. Dans le jeu, ouvre les paramètres du premier onglet à gauche dans la fenêtre de chat (client allemand : « Kampfmeldung ») et coche « Message de combat » (client allemand : « Kampfmeldung »). Toutes les fenêtres de jeu partagent ce réglage, et la dernière fermée le transmet à toutes les autres au prochain lancement : coche-le donc dans chaque fenêtre de jeu.
+es: El personaje pierde PV una y otra vez, pero el registro de combate no muestra ni una línea de daño («Has recibido … de daño de [Monstruo].»): en el juego, los mensajes de daño están desactivados. Sin ellos no hay alarma de minijefe ni marca de minijefe en el minimapa, ni DPS, ni líneas de daño en el informe de muerte, ni clips de WoE. En el juego, abre los ajustes de la primera pestaña de la izquierda en la ventana de chat (cliente alemán: «Kampfmeldung») y marca «Mensajes de combate» (cliente alemán: «Kampfmeldung»). Todas las ventanas del juego comparten este ajuste, y la última que se cierra se lo pasa a todas las demás en el siguiente inicio: por eso márcalo en cada ventana del juego.
+
+de: Kampfmeldungen: Schadensmeldungen einschalten (Minibosse, DPS)
+en: Battle log: turn on damage messages (mini bosses, DPS)
+fr: Journal de combat : active les messages de dégâts (mini-boss, DPS)
+es: Registro de combate: activa los mensajes de daño (minijefes, DPS)
+
 # --- Hinweise zu Name und Map ---
 
 de: Name nicht lesbar: Charakterfenster offen lassen (Alt+V)

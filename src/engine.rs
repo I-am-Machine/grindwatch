@@ -159,6 +159,12 @@ const MAX_DROP_STACK: u32 = 2;
 /// messages on, a single line read in all that time is enough to keep it away.
 const NO_ITEMS_SECS: f64 = 600.0;
 const NO_ITEMS_RISE: u32 = 100;
+/// Falls of a character's HP, while its battle log shows EXP lines, with not one damage line read
+/// before the hint "Schadensmeldungen fehlen" comes (see `DamageLines`). With the damage messages
+/// on, a single line read in all that time keeps it away.
+const NO_HITS_FALLS: u32 = 30;
+/// An EXP line this recent: the battle log is read and shows what the game prints there.
+const DAMAGE_EXP_LATELY: f64 = 300.0;
 /// For a character whose item messages were never read: the weight that has to come in while
 /// the battle log is read before it counts as looting without item messages. A card weighs 1:
 /// one or two cards whose lines the OCR missed are no reason for the hint, ten of the lightest
@@ -825,6 +831,9 @@ pub enum ChatHint {
     NoExp,
     /// The battle log is there, but another game window lies over it (`ChatWins::covered`).
     Covered,
+    /// The battle log shows EXP lines and the HP keeps falling, but not one damage line: the
+    /// game's damage messages are off (`DamageLines`).
+    NoHits,
 }
 
 impl ChatHint {
@@ -846,6 +855,10 @@ impl ChatHint {
                 tr!("Kampflog nicht erkannt"),
                 tr!("Der Tracker findet den Kampflog nicht: das Chatfenster ist zu, von einem anderen Spielfenster verdeckt oder aus dem Bild geschoben. Im Spiel das Chatfenster offen und frei lassen, mit dem ersten Tab (deutscher Client: „Kampfmeldung“) vorn; eine Zeile Höhe reicht. Bis dahin misst der Tracker nur über den EXP-Balken."),
             ),
+            ChatHint::NoHits => (
+                tr!("Schadensmeldungen fehlen im Kampflog"),
+                tr!("Der Char verliert immer wieder HP, aber im Kampflog steht keine einzige Schadenszeile („Sie haben von [Monster] … Schaden erhalten.“): im Spiel sind die Kampfmeldungen über Schaden aus. Ohne sie gibt es keinen Miniboss-Alarm und keine Miniboss-Markierung auf der Minimap, keine DPS, keine Schadenszeilen im Todesbericht und keine WoE-Clips. Im Spiel im Chatfenster beim ersten Tab links (deutscher Client: „Kampfmeldung“) die Einstellungen öffnen und „Kampfmeldung“ anhaken. Alle Spielfenster teilen sich diese Einstellung, und das zuletzt geschlossene gibt sie beim nächsten Start allen anderen mit: darum in jedem Spielfenster anhaken."),
+            ),
             ChatHint::Covered => (
                 tr!("Kampflog verdeckt: ein anderes Fenster liegt darüber"),
                 tr!("Im Spiel liegt ein anderes Fenster (etwa Skill Tree oder Inventar) über dem Kampflog. Der Tracker sieht nur dessen Rand und den Anfang der EXP-Zeilen und kann sie nicht lesen. Das Fenster schließen oder zur Seite schieben, bis der Kampflog ganz frei ist. Bis dahin misst der Tracker nur über den EXP-Balken."),
@@ -862,6 +875,7 @@ impl ChatHint {
             ChatHint::NoTab => tr!("Kampflog nicht erkannt"),
             ChatHint::NoItems => tr!("Kampfmeldungen: Item-Meldungen einschalten (Zeny/h)"),
             ChatHint::Covered => tr!("Kampflog verdeckt: Fenster darüber wegschieben"),
+            ChatHint::NoHits => tr!("Kampfmeldungen: Schadensmeldungen einschalten (Minibosse, DPS)"),
         }
     }
 }
@@ -1618,6 +1632,8 @@ struct Client {
     loot_reported: bool,
     /// What it did since EXP last came in while it farms (`exp_report_due`).
     exp_quiet: ExpQuiet,
+    /// Whether the game prints its damage messages for it (`DamageLines`).
+    damage_lines: DamageLines,
     /// Where the name box under the minimap was last found, for this size of the picture: in a
     /// crowded market the merchants' signs cover its frame, but the box stays in its place.
     label_at: Option<((u32, u32), (i32, i32, u32, u32))>,
@@ -2018,6 +2034,7 @@ impl Client {
             map_reported: false,
             loot_reported: false,
             exp_quiet: ExpQuiet::default(),
+            damage_lines: DamageLines::default(),
             label_at: None,
             minimap_at: None,
             toggles_at: None,
@@ -3529,6 +3546,48 @@ fn chat_window_lines(c: &Client, now: f64) -> Vec<String> {
         log.extend(w.last_lines().iter().map(|l| format!("  „{}“", clean(l))));
     }
     log
+}
+
+/// Whether the game prints its damage messages for a client ("Sie haben von [Sieglouse] '534'
+/// Schaden erhalten.", "Sie haben [Sieglouse] '1627' Schaden zugefügt."): the mini boss alarm and
+/// marks, the DPS, the leech's alarm on a hit, the battle log of the death report and the WoE
+/// clips all come from them. They are a switch of their own in the battle log's settings
+/// ("Kampfmeldung"), and the game windows share their chat settings (`savedata\ChatWndInfo_U.lua`,
+/// written by the window closed last): one window with them off turns them off for all at the
+/// next start. So it went on 03.12.2026 with the user's seven windows (only Mafioso had them off
+/// before); no mini boss was marked for days and nothing told why. A character whose HP keeps
+/// falling while its battle log shows EXP lines, with not one damage line read, has them off.
+#[derive(Clone, Copy, Debug, Default)]
+struct DamageLines {
+    /// A damage line was read since the tracker started: the messages are on.
+    seen: bool,
+    /// Falls of the HP counted while the battle log showed EXP lines, and the HP last read.
+    falls: u32,
+    hp: Option<Vital>,
+}
+
+impl DamageLines {
+    /// One look at the character: its HP read now (`None`: not read, or nothing to go by), the
+    /// damage lines of this read of its chat windows, and whether its battle log showed an EXP
+    /// line lately (with the battle log away, no line could be read: no fall counts then).
+    fn look(&mut self, hp: Option<Vital>, hits: usize, exp_lately: bool) {
+        if hits > 0 {
+            self.seen = true;
+        }
+        let Some(v) = hp.filter(|v| v.max > 0) else { return };
+        // A fall of at least 1 % of the same maximum, still alive: a hit taken.
+        if let Some(before) = self.hp.filter(|b| b.max == v.max) {
+            if exp_lately && v.cur > 0 && v.cur < before.cur && (before.cur - v.cur) as u64 * 100 >= v.max as u64 {
+                self.falls = self.falls.saturating_add(1);
+            }
+        }
+        self.hp = Some(v);
+    }
+
+    /// The hint "Schadensmeldungen fehlen" is due: `NO_HITS_FALLS` falls and no line.
+    fn off(&self) -> bool {
+        !self.seen && self.falls >= NO_HITS_FALLS
+    }
 }
 
 /// What a farming character did since EXP last came in (read from its battle log or estimated),
@@ -8410,6 +8469,11 @@ impl Engine {
         });
         // Without the EXP strip (the classic look): the bars of the big character window.
         let bars = bars.or(c.basic_at.and(c.basic_bars));
+        // The game's damage messages: a line read, or a fall of the HP while the battle log shows
+        // EXP lines (`DamageLines`). Not from a picture that stands still or a loading screen.
+        let exp_lately = c.chats.exp_seen().is_some_and(|t| now - t < DAMAGE_EXP_LATELY);
+        let hp_seen = if frozen || c.loading { None } else { hp };
+        c.damage_lines.look(hp_seen, hits.len(), exp_lately);
         c.hp = hp.or(c.hp);
         c.sp = sp.or(c.sp);
         if !frozen && sp.is_some_and(|v| v.max > 0 && v.share() < SP_DRY) {
@@ -9044,7 +9108,9 @@ impl Engine {
         let items_known = c.name.as_ref().and_then(|n| self.loot_log.chars.get(n)).map_or(false, |m| m.values().any(|l| !l.items.is_empty()));
         // Its weight shows it picks up nothing, or only now and then: no item message to miss.
         let no_items = !no_loot && st.no_items(state == ClientState::Live, loot_off, picked_up, items_known, now);
-        let hints: Vec<ChatHint> = hint.into_iter().chain(no_items.then_some(ChatHint::NoItems)).collect();
+        // Its HP keeps falling while the battle log shows EXP lines, and not one damage line.
+        let no_hits = state == ClientState::Live && exp_box && c.damage_lines.off();
+        let hints: Vec<ChatHint> = hint.into_iter().chain(no_items.then_some(ChatHint::NoItems)).chain(no_hits.then_some(ChatHint::NoHits)).collect();
         let mut setting_hints: Vec<(String, String, String)> = hints.iter().map(|h| (h.short().to_string(), h.texts().0, h.texts().1)).collect();
         let visible = state == ClientState::Live && c.display.is_none() && self.ocr.is_some();
         if visible && c.name.is_none() && now - c.first_seen >= NAME_HINT_AFTER {
@@ -10139,7 +10205,7 @@ impl Engine {
                     (st.line_share, st.rt.bar.levelups, st.rt.bar.false_levelups),
                     st.bars,
                     format!(
-                        "{} weight={:?} hp={:?} sp={:?} window={} kills={} base_lines={} source={:?} bar_kills={} exp_kills={} partners={:?} cover={:.2} kills_secs={:.0} hoechststufe={} scan_vor={:.0}s scan_abstand={:.0}s hud={} schwert={:?} map_reads={} dim={} getrennt={:?} anzeige={:?} laden={}",
+                        "{} weight={:?} hp={:?} sp={:?} window={} kills={} base_lines={} source={:?} bar_kills={} exp_kills={} partners={:?} cover={:.2} kills_secs={:.0} hoechststufe={} scan_vor={:.0}s scan_abstand={:.0}s hud={} schwert={:?} map_reads={} dim={} getrennt={:?} anzeige={:?} laden={} schadenszeilen={}",
                         if c.avatar_world.is_some() { "world" } else if c.avatar.is_some() { "front" } else { "-" },
                         c.weight,
                         c.hp,
@@ -10171,7 +10237,9 @@ impl Engine {
                         c.dim_since.is_some(),
                         c.disconnected,
                         c.display,
-                        c.vending.is_some()
+                        c.vending.is_some(),
+                        // Whether the game prints its damage messages here (`DamageLines`).
+                        if c.damage_lines.seen { "gesehen".to_string() } else { format!("keine/{}-hp-einbrueche", c.damage_lines.falls) }
                     ),
                 ));
                 // What happened to its map, the mini boss marks and fights included (a missed
@@ -10640,6 +10708,53 @@ mod tests {
         assert_eq!(chat_hint(ChatState { box_found: false, scans_failed: 3, ..covered }), Some(ChatHint::Covered), "kein anderes Chatfenster");
         assert_eq!(chat_hint(ChatState { silent_secs: 61.0, expects_exp: false, ..covered }), None, "kein Hunt, keine Aussage");
         assert_eq!(chat_hint(ChatState { silent_secs: 600.0, exp_box: true, ..covered }), None, "ein Fenster liefert EXP");
+    }
+
+    #[test]
+    fn damage_messages_off_show_once_the_hp_fell_often_without_a_line() {
+        // HolyMorningStar from 03.12.2026 on: the HP falls under the hits of the Clock Tower's
+        // monsters, the battle log shows EXP and loot lines, not one damage line.
+        let hp = |cur: u32| Some(Vital { cur, max: 4622 });
+        let fall = |d: &mut DamageLines, exp_lately: bool| {
+            d.look(hp(4622), 0, exp_lately);
+            d.look(hp(4000), 0, exp_lately);
+        };
+        let mut d = DamageLines::default();
+        for _ in 0..NO_HITS_FALLS - 1 {
+            fall(&mut d, true);
+        }
+        assert!(!d.off(), "noch zu wenige Treffer");
+        fall(&mut d, true);
+        assert!(d.off());
+        // One damage line read: the messages are on, whatever came before.
+        d.look(hp(3900), 1, true);
+        assert!(!d.off());
+        fall(&mut d, true);
+        assert!(!d.off());
+
+        let mut d = DamageLines::default();
+        for _ in 0..NO_HITS_FALLS * 2 {
+            fall(&mut d, false);
+        }
+        assert!(!d.off(), "ohne EXP-Zeilen ist der Kampflog nicht gelesen");
+        // Less than 1 %, the death itself, another maximum (a level up, a buff), nothing read:
+        // no fall.
+        let mut d = DamageLines::default();
+        for _ in 0..NO_HITS_FALLS * 2 {
+            d.look(hp(4622), 0, true);
+            d.look(hp(4590), 0, true);
+            d.look(hp(0), 0, true);
+            d.look(Some(Vital { cur: 4000, max: 5000 }), 0, true);
+            d.look(None, 0, true);
+        }
+        assert_eq!(d.falls, 0);
+        // A gain is no fall either; the HP read before a gap counts on after it.
+        let mut d = DamageLines::default();
+        d.look(hp(3000), 0, true);
+        d.look(hp(4622), 0, true);
+        d.look(None, 0, true);
+        d.look(hp(4500), 0, true);
+        assert_eq!(d.falls, 1);
     }
 
     #[test]
