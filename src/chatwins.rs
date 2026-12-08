@@ -562,6 +562,12 @@ impl ChatWins {
         self.wins.iter().filter_map(|w| w.exp_seen).max_by(f64::total_cmp)
     }
 
+    /// The last read in any window that showed an EXP line or an item line: the battle log is
+    /// read. A character at the highest level gets no EXP lines; its item lines still show.
+    pub fn log_seen(&self) -> Option<f64> {
+        self.wins.iter().flat_map(|w| [w.exp_seen, w.items_seen]).flatten().max_by(f64::total_cmp)
+    }
+
     /// The window repeated kills are looked for in: the one EXP counts from; while none does
     /// (or it is gone), the first one with EXP lines that shows nothing but repeats of one kill
     /// (a window that only ever showed such repeats never had a line to count).
@@ -1530,6 +1536,18 @@ mod tests {
         let seen = cw.exp_seen();
         assert_eq!(g.play(&mut cw, LOG, &[], 1800.0, &p), (0, 0, 0));
         assert_eq!(cw.exp_seen(), seen, "keine EXP mehr gesehen");
+    }
+
+    #[test]
+    fn a_battle_log_with_item_lines_only_is_read() {
+        // Holycashcow at the highest level on 08.12.2026: no EXP lines, its pickups still show.
+        let p = parser();
+        let mut cw = ChatWins::default();
+        cw.scan(0.0, &[LOG], |_| None);
+        assert_eq!(cw.log_seen(), None);
+        cw.take(0, 5.0, vec!["You got WitchStar (1).".to_string()], &p);
+        assert_eq!(cw.exp_seen(), None);
+        assert_eq!(cw.log_seen(), Some(5.0));
     }
 
     #[test]
