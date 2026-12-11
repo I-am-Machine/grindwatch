@@ -195,6 +195,9 @@ Assassin Guild Katar
 Assorted Seafood
 Assorted Shish Kebob
 Aster Card
+Astrology Scroll
+Astrology Scroll 10 Box
+Astrology Scroll Box
 Atlantis Package
 Authoritative Badge
 Authoritative Badge (Bound)
@@ -394,6 +397,7 @@ Boost: Sonic Blow Lv.1
 Boost: Storm Gust Lv.1
 Boost: Waterball Lv.1
 Boots
+Boss Card Exchange
 Bottle Grenade
 Bottle Grenade Creation Guide
 Boulder Dwarf Captain Card
@@ -713,6 +717,7 @@ Drops Jello Fragment
 Dryad Card
 Dumpling Footprint
 Dumpling Footprint (Garment)
+Duplicate Card Exchange
 Dusk Jellostone
 Dusky Herb
 Dustiness Card
@@ -1660,6 +1665,7 @@ Mystery Scroll
 Mystery Scroll 10ea Box
 Mystery Scroll Box
 Mystic Frozen
+Mystical Card Album
 Name Change Box
 Name Change Card Box
 Naqsi
@@ -1685,6 +1691,7 @@ Nordfeld Soldier's Armor
 Nordium Fragment
 Nordium Golem Card
 Nordium Plate
+Normal Card Exchange
 Nose Ring
 Novice Adventurer's Suit
 Novice Armlet
@@ -1872,6 +1879,7 @@ Pot
 Potion Creation Guide
 Powder of Butterfly
 Power of Amon Ra
+Premium Astrology Costume Box
 Premium Buff Box
 Premium Buff Package
 Premium Butterfly Wing
@@ -2096,6 +2104,7 @@ Sakkat
 Salty Rice Cake
 Sandals
 Sandman Card
+Santa Poring Card
 Sapphire
 Sapphire of the Blue Sea
 Sardonyx
@@ -2274,6 +2283,7 @@ Soul Haunted Bread
 Soul Staff
 Spawn
 Spear
+Special Astrology Costume Box
 Special Buff Package
 Special Buff Selection Box
 Special Christmas Costume Box
@@ -2778,6 +2788,8 @@ Zweihander
 [Costume] Archangel's Wing Headband (Bound)
 [Costume] Assassin Mask
 [Costume] Assassin Mask (Bound)
+[Costume] Astrologer's Tricorne
+[Costume] Astrologer's Tricorne (Bound)
 [Costume] Aura of Obsession
 [Costume] Aura of Obsession (Bound)
 [Costume] Aurora in the Clouds
@@ -2983,6 +2995,8 @@ Zweihander
 [Costume] Counting Sheep - Red (Bound)
 [Costume] Countless Stars
 [Costume] Countless Stars (Bound)
+[Costume] Cozy Cat Scarf
+[Costume] Cozy Cat Scarf (Bound)
 [Costume] Crimson Explosion Wave
 [Costume] Crimson Explosion Wave (Bound)
 [Costume] Cross Hat
@@ -3003,6 +3017,8 @@ Zweihander
 [Costume] Dango Twin Tails - Black
 [Costume] Dango Twin Tails - Red
 [Costume] Dango Twin Tails - Red (Bound)
+[Costume] Dark Knight Cloak
+[Costume] Dark Knight Cloak (Bound)
 [Costume] Dark Knight Mask
 [Costume] Dark Knight Mask (Bound)
 [Costume] Dark Night Veil
@@ -3021,6 +3037,8 @@ Zweihander
 [Costume] Deviruchi Headphones (Bound)
 [Costume] Deviruchi Party
 [Costume] Deviruchi Party (Bound)
+[Costume] Diabolic Friend
+[Costume] Diabolic Friend (Bound)
 [Costume] Diabolic Headphones
 [Costume] Diabolic Headphones (Bound)
 [Costume] Diabolic Rock Guitar
@@ -3081,6 +3099,8 @@ Zweihander
 [Costume] Elder Devil Horn (Bound)
 [Costume] Electro Two-Side Up Hair
 [Costume] Electro Two-Side Up Hair (Bound)
+[Costume] Elephangel
+[Costume] Elephangel (Bound)
 [Costume] Elven Ears
 [Costume] Elven Ears (Bound)
 [Costume] Enhanced Whisper Mask
@@ -3443,6 +3463,8 @@ Zweihander
 [Costume] Master of Water (Bound)
 [Costume] Master of Wind
 [Costume] Master of Wind (Bound)
+[Costume] Mechanical Fairy Wings
+[Costume] Mechanical Fairy Wings (Bound)
 [Costume] Melody Wings
 [Costume] Melody Wings (Bound)
 [Costume] Meow Jelly Backpack
@@ -3469,6 +3491,8 @@ Zweihander
 [Costume] Monochrome Ribbon Hat (Bound)
 [Costume] Monocle
 [Costume] Monocle (Bound)
+[Costume] Moon Eyepatch
+[Costume] Moon Eyepatch (Bound)
 [Costume] Moon Herald's Winged Robe
 [Costume] Moon Herald's Winged Robe (Bound)
 [Costume] Moon and Stars
@@ -3773,6 +3797,8 @@ Zweihander
 [Costume] Starfish Headband (Bound)
 [Costume] Starry Long Wave
 [Costume] Starry Long Wave (Bound)
+[Costume] Starry Sky Pen
+[Costume] Starry Sky Pen (Bound)
 [Costume] Sting Hat
 [Costume] Sting Hat (Bound)
 [Costume] Sting's Silk Ribbon
@@ -4040,6 +4066,7 @@ Zweihander
 [Event] Boarding Halter Box - 30 Days
 [Event] Boarding Halter Box - 7 Days
 [Event] Bubble Gum
+[Event] Bubble Gum 5ea Box
 [Event] Butterfly Wing
 [Event] CM Reward Box I
 [Event] CM Reward Box II
@@ -4047,6 +4074,7 @@ Zweihander
 [Event] CM Reward Box IV
 [Event] Calm Guild Ticket
 [Event] Challenge Drink
+[Event] Challenge Drink 10ea Box
 [Event] Clean Standard-Issue Bandage
 [Event] Community 100,000 Reward Box
 [Event] Community 30,000 Reward Box
@@ -4071,6 +4099,7 @@ Zweihander
 [Event] Footprint Selection Reward
 [Event] Growth Boost Box
 [Event] Growth Elixir
+[Event] Growth Elixir 5ea Box
 [Event] Guild Level 10 Achievement Reward
 [Event] Guild Level 15 Achievement Reward
 [Event] Guild Level 5 Achievement Reward
@@ -4102,6 +4131,7 @@ Zweihander
 [Event] Kafra Storage Bell Box
 [Event] Kafra Storage Bell Box - 7 Days
 [Event] Life Insurance
+[Event] Life Insurance 10ea Box
 [Event] Lime Soda
 [Event] Live Star Reward Box
 [Event] Live Super Star Reward Box
@@ -4130,6 +4160,7 @@ Zweihander
 [Event] Megaphone
 [Event] Mental Recovery Box
 [Event] Mimir's Well
+[Event] Mimir's Well 10ea Box
 [Event] Mixed Dish Lv.10 Box of 10
 [Event] Muscle Activation Potion
 [Event] OneOne Reward Box I
@@ -4142,6 +4173,7 @@ Zweihander
 [Event] Pre-Registration Cumulative Reward
 [Event] Pre-Registration Gift Box
 [Event] Premium Course Meal
+[Event] Premium Course Meal 10ea Box
 [Event] Purchase Reward (Buff)
 [Event] Purchase Reward Box (Potion)
 [Event] Purchase Reward Box (Revival)
@@ -4181,6 +4213,7 @@ Zweihander
 [Event] Treasure Hunt Card Box
 [Event] Uhyo~ Lucky Cookie
 [Event] Unlimited Drink
+[Event] Unlimited Drink 10ea Box
 [Event] Unlimited Fly Wing 1 Day Box
 [Event] Unlimited Fly Wing 3-Day Box
 [Event] Unlimited Fly Wing 5-Day Box

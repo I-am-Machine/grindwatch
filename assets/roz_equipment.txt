@@ -696,6 +696,8 @@ Zweihander	Two-Handed Sword
 [Costume] Archangel's Wing Headband (Bound)	Costume
 [Costume] Assassin Mask	Costume
 [Costume] Assassin Mask (Bound)	Costume
+[Costume] Astrologer's Tricorne	Costume
+[Costume] Astrologer's Tricorne (Bound)	Costume
 [Costume] Aura of Obsession	Costume
 [Costume] Aura of Obsession (Bound)	Costume
 [Costume] Aurora in the Clouds	Costume
@@ -900,6 +902,8 @@ Zweihander	Two-Handed Sword
 [Costume] Counting Sheep - Red (Bound)	Costume
 [Costume] Countless Stars	Costume
 [Costume] Countless Stars (Bound)	Costume
+[Costume] Cozy Cat Scarf	Costume
+[Costume] Cozy Cat Scarf (Bound)	Costume
 [Costume] Crimson Explosion Wave	Costume
 [Costume] Crimson Explosion Wave (Bound)	Costume
 [Costume] Cross Hat	Costume
@@ -920,6 +924,8 @@ Zweihander	Two-Handed Sword
 [Costume] Dango Twin Tails - Black	Costume
 [Costume] Dango Twin Tails - Red	Costume
 [Costume] Dango Twin Tails - Red (Bound)	Costume
+[Costume] Dark Knight Cloak	Costume
+[Costume] Dark Knight Cloak (Bound)	Costume
 [Costume] Dark Knight Mask	Costume
 [Costume] Dark Knight Mask (Bound)	Costume
 [Costume] Dark Night Veil	Costume
@@ -938,6 +944,8 @@ Zweihander	Two-Handed Sword
 [Costume] Deviruchi Headphones (Bound)	Costume
 [Costume] Deviruchi Party	Costume
 [Costume] Deviruchi Party (Bound)	Costume
+[Costume] Diabolic Friend	Costume
+[Costume] Diabolic Friend (Bound)	Costume
 [Costume] Diabolic Headphones	Costume
 [Costume] Diabolic Headphones (Bound)	Costume
 [Costume] Diabolic Rock Guitar	Costume
@@ -998,6 +1006,8 @@ Zweihander	Two-Handed Sword
 [Costume] Elder Devil Horn (Bound)	Costume
 [Costume] Electro Two-Side Up Hair	Costume
 [Costume] Electro Two-Side Up Hair (Bound)	Costume
+[Costume] Elephangel	Costume
+[Costume] Elephangel (Bound)	Costume
 [Costume] Elven Ears	Costume
 [Costume] Elven Ears (Bound)	Costume
 [Costume] Enhanced Whisper Mask	Costume
@@ -1360,6 +1370,8 @@ Zweihander	Two-Handed Sword
 [Costume] Master of Water (Bound)	Costume
 [Costume] Master of Wind	Costume
 [Costume] Master of Wind (Bound)	Costume
+[Costume] Mechanical Fairy Wings	Costume
+[Costume] Mechanical Fairy Wings (Bound)	Costume
 [Costume] Melody Wings	Costume
 [Costume] Melody Wings (Bound)	Costume
 [Costume] Meow Jelly Backpack	Costume
@@ -1386,6 +1398,8 @@ Zweihander	Two-Handed Sword
 [Costume] Monochrome Ribbon Hat (Bound)	Costume
 [Costume] Monocle	Costume
 [Costume] Monocle (Bound)	Costume
+[Costume] Moon Eyepatch	Costume
+[Costume] Moon Eyepatch (Bound)	Costume
 [Costume] Moon Herald's Winged Robe	Costume
 [Costume] Moon Herald's Winged Robe (Bound)	Costume
 [Costume] Moon and Stars	Costume
@@ -1688,6 +1702,8 @@ Zweihander	Two-Handed Sword
 [Costume] Starfish Headband (Bound)	Costume
 [Costume] Starry Long Wave	Costume
 [Costume] Starry Long Wave (Bound)	Costume
+[Costume] Starry Sky Pen	Costume
+[Costume] Starry Sky Pen (Bound)	Costume
 [Costume] Sting Hat	Costume
 [Costume] Sting Hat (Bound)	Costume
 [Costume] Sting's Silk Ribbon	Costume

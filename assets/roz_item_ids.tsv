@@ -196,6 +196,9 @@ Assassin Guild Katar	28028
 Assorted Seafood	12052
 Assorted Shish Kebob	12097
 Aster Card	4247
+Astrology Scroll	108822
+Astrology Scroll 10 Box	201304
+Astrology Scroll Box	201303
 Atlantis Package	106056
 Authoritative Badge	662
 Authoritative Badge (Bound)	104723
@@ -395,6 +398,7 @@ Boost: Sonic Blow Lv.1	1000041
 Boost: Storm Gust Lv.1	1000031
 Boost: Waterball Lv.1	1000040
 Boots	470230,470233
+Boss Card Exchange	106501
 Bottle Grenade	7135
 Bottle Grenade Creation Guide	7128
 Boulder Dwarf Captain Card	300944
@@ -450,7 +454,7 @@ Cannon Boulder Dwarf Card	300941
 Cap	2226,2227
 Caramel Card	4063
 Carat Card	4288
-Card Coin	1002504
+Card Coin	6379,1002504
 Carnium	6223
 Carrot	515
 Carrot Juice	534
@@ -714,6 +718,7 @@ Drops Jello Fragment	25467
 Dryad Card	4177
 Dumpling Footprint	313558
 Dumpling Footprint (Garment)	1001907
+Duplicate Card Exchange	106478
 Dusk Jellostone	25472
 Dusky Herb	1000660
 Dustiness Card	4056
@@ -1661,6 +1666,7 @@ Mystery Scroll	107755
 Mystery Scroll 10ea Box	200996
 Mystery Scroll Box	200995
 Mystic Frozen	995
+Mystical Card Album	12246
 Name Change Box	17159
 Name Change Card Box	200902,201189
 Naqsi	2904
@@ -1686,6 +1692,7 @@ Nordfeld Soldier's Armor	450588
 Nordium Fragment	1002996
 Nordium Golem Card	300939
 Nordium Plate	450586
+Normal Card Exchange	106477
 Nose Ring	941
 Novice Adventurer's Suit	2393
 Novice Armlet	2628
@@ -1873,6 +1880,7 @@ Pot	7482
 Potion Creation Guide	7144
 Powder of Butterfly	924
 Power of Amon Ra	108155
+Premium Astrology Costume Box	201306
 Premium Buff Box	201079
 Premium Buff Package	201007
 Premium Butterfly Wing	105052
@@ -2097,6 +2105,7 @@ Sakkat	2280
 Salty Rice Cake	12197
 Sandals	470231,470257
 Sandman Card	4101
+Santa Poring Card	4005
 Sapphire	726
 Sapphire of the Blue Sea	25459
 Sardonyx	725
@@ -2275,6 +2284,7 @@ Soul Haunted Bread	12092
 Soul Staff	1472
 Spawn	908
 Spear	1404,530052
+Special Astrology Costume Box	201305
 Special Buff Package	201087,201286
 Special Buff Selection Box	108083
 Special Christmas Costume Box	201300
@@ -2779,6 +2789,8 @@ Zweihander	1168
 [Costume] Archangel's Wing Headband (Bound)	400950
 [Costume] Assassin Mask	19553
 [Costume] Assassin Mask (Bound)	420588
+[Costume] Astrologer's Tricorne	400157
+[Costume] Astrologer's Tricorne (Bound)	401578
 [Costume] Aura of Obsession	20132
 [Costume] Aura of Obsession (Bound)	420938
 [Costume] Aurora in the Clouds	420512
@@ -2984,6 +2996,8 @@ Zweihander	1168
 [Costume] Counting Sheep - Red (Bound)	420631
 [Costume] Countless Stars	31479
 [Costume] Countless Stars (Bound)	420612
+[Costume] Cozy Cat Scarf	31300
+[Costume] Cozy Cat Scarf (Bound)	421084
 [Costume] Crimson Explosion Wave	31056
 [Costume] Crimson Explosion Wave (Bound)	410552
 [Costume] Cross Hat	20261
@@ -3004,6 +3018,8 @@ Zweihander	1168
 [Costume] Dango Twin Tails - Black	400209,400893
 [Costume] Dango Twin Tails - Red	400206
 [Costume] Dango Twin Tails - Red (Bound)	400892
+[Costume] Dark Knight Cloak	480783
+[Costume] Dark Knight Cloak (Bound)	421083
 [Costume] Dark Knight Mask	20006
 [Costume] Dark Knight Mask (Bound)	440031
 [Costume] Dark Night Veil	20220
@@ -3022,6 +3038,8 @@ Zweihander	1168
 [Costume] Deviruchi Headphones (Bound)	401006
 [Costume] Deviruchi Party	410198
 [Costume] Deviruchi Party (Bound)	410679
+[Costume] Diabolic Friend	480235
+[Costume] Diabolic Friend (Bound)	480934
 [Costume] Diabolic Headphones	20175
 [Costume] Diabolic Headphones (Bound)	401008
 [Costume] Diabolic Rock Guitar	480169
@@ -3082,6 +3100,8 @@ Zweihander	1168
 [Costume] Elder Devil Horn (Bound)	400897
 [Costume] Electro Two-Side Up Hair	31575
 [Costume] Electro Two-Side Up Hair (Bound)	420561
+[Costume] Elephangel	31498
+[Costume] Elephangel (Bound)	421082
 [Costume] Elven Ears	19551
 [Costume] Elven Ears (Bound)	410484
 [Costume] Enhanced Whisper Mask	31669
@@ -3444,6 +3464,8 @@ Zweihander	1168
 [Costume] Master of Water (Bound)	420466
 [Costume] Master of Wind	31803
 [Costume] Master of Wind (Bound)	420469
+[Costume] Mechanical Fairy Wings	480630
+[Costume] Mechanical Fairy Wings (Bound)	481040
 [Costume] Melody Wings	480168
 [Costume] Melody Wings (Bound)	480684
 [Costume] Meow Jelly Backpack	480487
@@ -3470,6 +3492,8 @@ Zweihander	1168
 [Costume] Monochrome Ribbon Hat (Bound)	401068
 [Costume] Monocle	19887
 [Costume] Monocle (Bound)	410481
+[Costume] Moon Eyepatch	19289
+[Costume] Moon Eyepatch (Bound)	410558
 [Costume] Moon Herald's Winged Robe	31816
 [Costume] Moon Herald's Winged Robe (Bound)	420606
 [Costume] Moon and Stars	18742
@@ -3774,6 +3798,8 @@ Zweihander	1168
 [Costume] Starfish Headband (Bound)	400923
 [Costume] Starry Long Wave	420161
 [Costume] Starry Long Wave (Bound)	420607
+[Costume] Starry Sky Pen	480603
+[Costume] Starry Sky Pen (Bound)	480960
 [Costume] Sting Hat	31054
 [Costume] Sting Hat (Bound)	401083
 [Costume] Sting's Silk Ribbon	31448
@@ -4041,6 +4067,7 @@ Zweihander	1168
 [Event] Boarding Halter Box - 30 Days	107822
 [Event] Boarding Halter Box - 7 Days	108118
 [Event] Bubble Gum	12497
+[Event] Bubble Gum 5ea Box	108829
 [Event] Butterfly Wing	107077
 [Event] CM Reward Box I	108294
 [Event] CM Reward Box II	108389
@@ -4048,6 +4075,7 @@ Zweihander	1168
 [Event] CM Reward Box IV	108552
 [Event] Calm Guild Ticket	108175
 [Event] Challenge Drink	23726
+[Event] Challenge Drink 10ea Box	108824
 [Event] Clean Standard-Issue Bandage	108291
 [Event] Community 100,000 Reward Box	107862
 [Event] Community 30,000 Reward Box	107864
@@ -4072,6 +4100,7 @@ Zweihander	1168
 [Event] Footprint Selection Reward	107966
 [Event] Growth Boost Box	107908
 [Event] Growth Elixir	105671
+[Event] Growth Elixir 5ea Box	108828
 [Event] Guild Level 10 Achievement Reward	107895
 [Event] Guild Level 15 Achievement Reward	107896
 [Event] Guild Level 5 Achievement Reward	107894
@@ -4103,6 +4132,7 @@ Zweihander	1168
 [Event] Kafra Storage Bell Box	102011
 [Event] Kafra Storage Bell Box - 7 Days	102518
 [Event] Life Insurance	23657
+[Event] Life Insurance 10ea Box	108827
 [Event] Lime Soda	11636
 [Event] Live Star Reward Box	107835
 [Event] Live Super Star Reward Box	107837
@@ -4131,6 +4161,7 @@ Zweihander	1168
 [Event] Megaphone	107897
 [Event] Mental Recovery Box	107907
 [Event] Mimir's Well	23732
+[Event] Mimir's Well 10ea Box	108826
 [Event] Mixed Dish Lv.10 Box of 10	108681
 [Event] Muscle Activation Potion	108295
 [Event] OneOne Reward Box I	108535
@@ -4143,6 +4174,7 @@ Zweihander	1168
 [Event] Pre-Registration Cumulative Reward	107595,107646,107647,107648,107649
 [Event] Pre-Registration Gift Box	107069
 [Event] Premium Course Meal	23725
+[Event] Premium Course Meal 10ea Box	108823
 [Event] Purchase Reward (Buff)	107986
 [Event] Purchase Reward Box (Potion)	107985
 [Event] Purchase Reward Box (Revival)	107984
@@ -4182,6 +4214,7 @@ Zweihander	1168
 [Event] Treasure Hunt Card Box	108018
 [Event] Uhyo~ Lucky Cookie	108292
 [Event] Unlimited Drink	23727
+[Event] Unlimited Drink 10ea Box	108825
 [Event] Unlimited Fly Wing 1 Day Box	107320
 [Event] Unlimited Fly Wing 3-Day Box	23582
 [Event] Unlimited Fly Wing 5-Day Box	107832
