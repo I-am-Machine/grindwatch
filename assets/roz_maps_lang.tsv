@@ -4652,6 +4652,21 @@ xma_d01_b	es	Depósito de la fábrica de juguetes
 xma_d01_b	fr	Entrepôt de l'usine de jouets
 xma_d01_b	th	Toy Factory Warehouse
 xma_d01_b	tr	Oyuncak Fabrikası Deposu
+xma_d01_c	de	Spielzeugfabrik-Lager
+xma_d01_c	es	Depósito de la fábrica de juguetes
+xma_d01_c	fr	Entrepôt de l'usine de jouets
+xma_d01_c	th	Toy Factory Warehouse
+xma_d01_c	tr	Oyuncak Fabrikası Deposu
+xma_d01_d	de	Spielzeugfabrik-Lager
+xma_d01_d	es	Depósito de la fábrica de juguetes
+xma_d01_d	fr	Entrepôt de l'usine de jouets
+xma_d01_d	th	Toy Factory Warehouse
+xma_d01_d	tr	Oyuncak Fabrikası Deposu
+xma_d01_y	de	Spielzeugfabrik-Lager
+xma_d01_y	es	Depósito de la fábrica de juguetes
+xma_d01_y	fr	Entrepôt de l'usine de jouets
+xma_d01_y	th	Toy Factory Warehouse
+xma_d01_y	tr	Oyuncak Fabrikası Deposu
 xma_d01_z	de	Spielzeugfabrik-Lager
 xma_d01_z	es	Depósito de la fábrica de juguetes
 xma_d01_z	fr	Entrepôt de l'usine de jouets
@@ -4667,6 +4682,21 @@ xma_d02_b	es	Sala de control de juguetes
 xma_d02_b	fr	Centre de tri de jouets
 xma_d02_b	th	Toy Monitoring Room
 xma_d02_b	tr	Oyuncak Fabrikası Tasnif Odası
+xma_d02_c	de	Spielzeugfabrik-Sortierzentrum
+xma_d02_c	es	Sala de control de juguetes
+xma_d02_c	fr	Centre de tri de jouets
+xma_d02_c	th	Toy Monitoring Room
+xma_d02_c	tr	Oyuncak Fabrikası Tasnif Odası
+xma_d02_d	de	Spielzeugfabrik-Sortierzentrum
+xma_d02_d	es	Sala de control de juguetes
+xma_d02_d	fr	Centre de tri de jouets
+xma_d02_d	th	Toy Monitoring Room
+xma_d02_d	tr	Oyuncak Fabrikası Tasnif Odası
+xma_d02_y	de	Spielzeugfabrik-Sortierzentrum
+xma_d02_y	es	Sala de control de juguetes
+xma_d02_y	fr	Centre de tri de jouets
+xma_d02_y	th	Toy Monitoring Room
+xma_d02_y	tr	Oyuncak Fabrikası Tasnif Odası
 xma_d02_z	de	Spielzeugfabrik-Sortierzentrum
 xma_d02_z	es	Sala de control de juguetes
 xma_d02_z	fr	Centre de tri de jouets
@@ -4680,6 +4710,18 @@ xma_f01_b	de	Lutie-Feld
 xma_f01_b	es	Llanura de Lutie
 xma_f01_b	fr	Plaine de Lutie
 xma_f01_b	tr	Lutie Düzlüğü
+xma_f01_c	de	Lutie-Feld
+xma_f01_c	es	Llanura de Lutie
+xma_f01_c	fr	Plaine de Lutie
+xma_f01_c	tr	Lutie Düzlüğü
+xma_f01_d	de	Lutie-Feld
+xma_f01_d	es	Llanura de Lutie
+xma_f01_d	fr	Plaine de Lutie
+xma_f01_d	tr	Lutie Düzlüğü
+xma_f01_y	de	Lutie-Feld
+xma_f01_y	es	Llanura de Lutie
+xma_f01_y	fr	Plaine de Lutie
+xma_f01_y	tr	Lutie Düzlüğü
 xma_f01_z	de	Lutie-Feld
 xma_f01_z	es	Llanura de Lutie
 xma_f01_z	fr	Plaine de Lutie

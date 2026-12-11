@@ -87,6 +87,7 @@ Greedy	Cramp Card	pre
 Green	Matyr Card	pre
 Guard	Frilldora Card	pre
 Guardian	Clock Card	pre
+Hallowed	Santa Poring Card	pre
 Hard	Pupa Card	pre
 Hard Cover	Parasite Card	pre
 Hardened	Dark Frame Card	pre
@@ -133,65 +134,6 @@ Mute	Brilight Card	pre
 Neutral	Orc Hero Card	pre
 Nimble	Zerom Card	pre
 Novice	Novice Poring Card	pre
-Order	Giearth Card	pre
-Peerless	Marduk Card	pre
-Perfect	Phreeoni Card	pre
-Piercing	Goblin Archer Card	pre
-Plant Soul	Caterpillar Card	pre
-Plasterer's	Medusa Card	pre
-Poison	Poison Spore Card	pre
-Poisoning	Argiope Card	pre
-Pouching	Cruiser Card	pre
-Pressure	Wander Man Card	pre
-Quick	Condor Card	pre
-Resist Magic	Eclipse Card	pre
-Rigid	Thief Bug Egg Card	pre
-Robust	Muka Card	pre
-Saharic	Drainliar Card	pre
-Sapient	Rideword Card	pre
-Satanic	Anubis Card	pre
-Scythelike	Baphomet Card	pre
-Sea Force Soul	Beetle King Card	pre
-Shark Family	Shark Family Card	pre
-Shell	Shell Fish Card	pre
-Shining Cross	Ancient Mummy Card	pre
-Shooting	Stone Shooter Card	pre
-Shrewd	Female Thief Bug Card	pre
-Silent	Metaller Card	pre
-Skillful	Rocker Card	pre
-Sly	Sieglouse Card	pre
-Smash	Orc Lady Card	pre
-Solid	Golem Card	pre
-Soul Drain	Dark Priest Card	pre
-Soul Gain	Phendark Card	pre
-Soul-Enchanted	Sohee Card	pre
-Speedy	Thief Bug Card	pre
-Spirit	Fur Seal Card	pre
-Spiritual	Dracula Card	pre
-Sprightly	Galapago Card	pre
-Stalwart	Raggler Card	pre
-Starfish	Aster Card	pre
-Stun-Resistant	Stalactic Golem Card	pre
-Stunning	Savage Babe Card	pre
-Tai-Zi	Shibasays × Mountain City Card	pre
-Take Flight!!	Gatchaman Card	pre
-Teleport	Creamy Card	pre
-Titan	Minorous Card	pre
-Undead Slayer	Zombie Prisoner Card	pre
-Undead Soul	Zombie Master Card	pre
-Under-Cast	Phen Card	post
-Unfrozen	Marc Card	pre
-Unlucky	Wraith Dead Card	pre
-Untouchable	Snake Card	pre
-Venomous	Zenorc Card	pre
-Viper	Ghoul Card	pre
-Vital	Fabre Card	pre
-Weighty	Horn Card	pre
-Werewolf	Vagabond Wolf Card	pre
-Windy	Mandragora Card	pre
-Winged	Wild Rose Card	pre
-Wise	Willow Card	pre
-Wolverine	Wolf Card	pre
 of Ares	Peco Peco Card	post
 of Aristotle	Stainer Card	post
 of Athena	Ambernite Card	post
@@ -265,3 +207,62 @@ of Warmth	Dustiness Card	post
 of Witch	Eggyra Card	post
 of Yellow Stone	Giant Hornet Card	post
 of Zephyrus	Dokebi Card	post
+Order	Giearth Card	pre
+Peerless	Marduk Card	pre
+Perfect	Phreeoni Card	pre
+Piercing	Goblin Archer Card	pre
+Plant Soul	Caterpillar Card	pre
+Plasterer's	Medusa Card	pre
+Poison	Poison Spore Card	pre
+Poisoning	Argiope Card	pre
+Pouching	Cruiser Card	pre
+Pressure	Wander Man Card	pre
+Quick	Condor Card	pre
+Resist Magic	Eclipse Card	pre
+Rigid	Thief Bug Egg Card	pre
+Robust	Muka Card	pre
+Saharic	Drainliar Card	pre
+Sapient	Rideword Card	pre
+Satanic	Anubis Card	pre
+Scythelike	Baphomet Card	pre
+Sea Force Soul	Beetle King Card	pre
+Shark Family	Shark Family Card	pre
+Shell	Shell Fish Card	pre
+Shining Cross	Ancient Mummy Card	pre
+Shooting	Stone Shooter Card	pre
+Shrewd	Female Thief Bug Card	pre
+Silent	Metaller Card	pre
+Skillful	Rocker Card	pre
+Sly	Sieglouse Card	pre
+Smash	Orc Lady Card	pre
+Solid	Golem Card	pre
+Soul Drain	Dark Priest Card	pre
+Soul Gain	Phendark Card	pre
+Soul-Enchanted	Sohee Card	pre
+Speedy	Thief Bug Card	pre
+Spirit	Fur Seal Card	pre
+Spiritual	Dracula Card	pre
+Sprightly	Galapago Card	pre
+Stalwart	Raggler Card	pre
+Starfish	Aster Card	pre
+Stun-Resistant	Stalactic Golem Card	pre
+Stunning	Savage Babe Card	pre
+Tai-Zi	Shibasays × Mountain City Card	pre
+Take Flight!!	Gatchaman Card	pre
+Teleport	Creamy Card	pre
+Titan	Minorous Card	pre
+Undead Slayer	Zombie Prisoner Card	pre
+Undead Soul	Zombie Master Card	pre
+Under-Cast	Phen Card	post
+Unfrozen	Marc Card	pre
+Unlucky	Wraith Dead Card	pre
+Untouchable	Snake Card	pre
+Venomous	Zenorc Card	pre
+Viper	Ghoul Card	pre
+Vital	Fabre Card	pre
+Weighty	Horn Card	pre
+Werewolf	Vagabond Wolf Card	pre
+Windy	Mandragora Card	pre
+Winged	Wild Rose Card	pre
+Wise	Willow Card	pre
+Wolverine	Wolf Card	pre
