@@ -587,18 +587,7 @@ impl App {
             ui.add_space(4.0);
             Self::length_row(ui, Page::Woe);
             ui.add_space(4.0);
-            note(
-                ui,
-                &trf!(
-                    "Macht einer deiner Chars auf einer WoE-Map einem Spieler Schaden, zählt das als Kampf. Trifft er ihn {} Sekunden lang nicht mehr, ist der Kampf vorbei und der Tracker speichert einen Clip aus dem Fenster genau dieses Chars: die eingestellten Sekunden vor dem letzten Treffer und {} danach. Fällt der Spieler durch deinen Treffer oder kurz danach durch jemand anderen, siehst du es im Clip.",
-                    deathclip::FIGHT_GAP as u32,
-                    deathclip::FIGHT_AFTER as u32
-                ),
-                12.5,
-                MUTED,
-            );
-            ui.add_space(4.0);
-            note(ui, tr!("Ob der Spieler wirklich umgefallen ist, schreibt das Spiel nicht zuverlässig in den Chat. Darum entsteht für jeden Kampf ein Clip, auch wenn er entkommt. Damit die Treffer zählen, müssen im Spiel die Kampfmeldungen über zugefügten Schaden an sein. Treffer auf Emperium und Wächter zählen nicht."), 12.0, WARN);
+            note(ui, tr!("Im WoE zeigt das Spiel kein Kampflog, keine Schadenszahlen und keine HP. Zu sehen ist dort nur, wie ein Spieler fällt (die Todesanimation). Eine Erkennung dafür ist in Arbeit; bis sie fertig ist, entsteht im WoE noch kein Clip."), 12.0, WARN);
             ui.add_space(4.0);
             let (text, color) = Self::recording_line(deathclip::woe_enabled());
             note(ui, &text, 12.5, color);
