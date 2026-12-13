@@ -2690,20 +2690,10 @@ en: Record fights against players in WoE automatically
 fr: Enregistrer automatiquement les combats contre des joueurs en WoE
 es: Grabar automáticamente los combates contra jugadores en la WoE
 
-de: Ob der Spieler wirklich umgefallen ist, schreibt das Spiel nicht zuverlässig in den Chat. Darum entsteht für jeden Kampf ein Clip, auch wenn er entkommt. Damit die Treffer zählen, müssen im Spiel die Kampfmeldungen über zugefügten Schaden an sein. Treffer auf Emperium und Wächter zählen nicht.
-en: Whether the player really fell is not written reliably to the chat by the game. That's why every fight makes a clip, even if he gets away. For the hits to count, the battle messages about damage dealt must be on in the game. Hits on the Emperium and guardians don't count.
-fr: Le jeu n'écrit pas de façon fiable dans le chat si le joueur est vraiment tombé. C'est pourquoi chaque combat donne un clip, même s'il s'échappe. Pour que les coups comptent, les messages de combat sur les dégâts infligés doivent être activés dans le jeu. Les coups sur l'Emperium et les gardiens ne comptent pas.
-es: El juego no escribe de forma fiable en el chat si el jugador cayó de verdad. Por eso cada combate da un clip, aunque escape. Para que cuenten los golpes, los mensajes de combate sobre el daño infligido deben estar activados en el juego. Los golpes al Emperium y a los guardianes no cuentan.
-
 de: {}: Kampf gegen {}
 en: {}: fight against {}
 fr: {} : combat contre {}
 es: {}: combate contra {}
-
-de: Macht einer deiner Chars auf einer WoE-Map einem Spieler Schaden, zählt das als Kampf. Trifft er ihn {} Sekunden lang nicht mehr, ist der Kampf vorbei und der Tracker speichert einen Clip aus dem Fenster genau dieses Chars: die eingestellten Sekunden vor dem letzten Treffer und {} danach. Fällt der Spieler durch deinen Treffer oder kurz danach durch jemand anderen, siehst du es im Clip.
-en: When one of your chars damages a player on a WoE map, that counts as a fight. Once it hasn't hit him for {} seconds, the fight is over and the tracker keeps a clip from exactly that char's window: the set seconds before the last hit and {} after. If the player falls to your hit or shortly after to someone else, you see it in the clip.
-fr: Quand un de tes persos inflige des dégâts à un joueur sur une carte de WoE, cela compte comme un combat. S'il ne le touche plus pendant {} secondes, le combat est terminé et le tracker garde un clip depuis la fenêtre de ce perso précisément : les secondes réglées avant le dernier coup et {} après. Si le joueur tombe sous ton coup ou peu après sous celui de quelqu'un d'autre, tu le vois dans le clip.
-es: Cuando uno de tus pjs hace daño a un jugador en un mapa de WoE, eso cuenta como combate. Si deja de golpearle durante {} segundos, el combate termina y el tracker guarda un clip de la ventana de ese pj exactamente: los segundos ajustados antes del último golpe y {} después. Si el jugador cae por tu golpe o poco después por otro, lo ves en el clip.
 
 de: {} gegen {}
 en: {} against {}
@@ -3247,3 +3237,8 @@ de: {} Gildenembleme bekannt. {} Spielfenster auf WoE-Maps werden beobachtet, T�
 en: {} guild emblems known. {} game windows on WoE maps are being watched, sounds so far: {}.
 fr: {} emblèmes de guilde connus. {} fenêtres de jeu sur des maps WoE sont surveillées, sons jusqu'ici : {}.
 es: {} emblemas de gremio conocidos. Se vigilan {} ventanas de juego en mapas de WoE, sonidos hasta ahora: {}.
+
+de: Im WoE zeigt das Spiel kein Kampflog, keine Schadenszahlen und keine HP. Zu sehen ist dort nur, wie ein Spieler fällt (die Todesanimation). Eine Erkennung dafür ist in Arbeit; bis sie fertig ist, entsteht im WoE noch kein Clip.
+en: In the WoE the game shows no battle log, no damage numbers and no HP. All you can see there is a player falling (the death animation). Recognising it is in the works; until it's done, no clip is made in the WoE.
+fr: En WoE, le jeu n'affiche ni journal de combat, ni chiffres de dégâts, ni PV. On n'y voit que la chute d'un joueur (l'animation de mort). Sa reconnaissance est en cours ; d'ici là, aucun clip n'est créé en WoE.
+es: En la WoE el juego no muestra registro de combate, ni números de daño, ni PV. Allí solo se ve cómo cae un jugador (la animación de muerte). Su reconocimiento está en marcha; hasta que esté listo, en la WoE no se crea ningún clip.
