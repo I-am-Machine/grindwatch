@@ -1712,6 +1712,10 @@ struct Client {
     /// The coordinates changed since the last tick: it walked (a sign of progress on the
     /// highest level, see `update_client`).
     walked: bool,
+    /// HP and SP falls: a fight seen on the HUD, without any log (see `FightSigns`).
+    fight: grindwatch::hunt::FightSigns,
+    /// The HUD showed a fight this tick.
+    fought: bool,
     stuck_since: Option<f64>,
     /// How often each EXP bar half length was measured (see `typical_bar_len`).
     bar_lens: HashMap<u32, u32>,
@@ -2076,6 +2080,8 @@ impl Client {
             sp: None,
             position: None,
             walked: false,
+            fight: Default::default(),
+            fought: false,
             stuck_since: None,
             bar_lens: HashMap::new(),
             map_scan: 0,
@@ -2285,6 +2291,8 @@ impl Client {
         self.sp = None;
         self.position = None;
         self.walked = false;
+        self.fight.forget();
+        self.fought = false;
         self.sp_dry_at = f64::NEG_INFINITY;
         // Kill bars, weight and hunting time continue from fresh reads after the return.
         self.bar_seen = None;
@@ -8481,6 +8489,8 @@ impl Engine {
         c.damage_lines.look(hp_seen, hits.len(), log_lately);
         c.hp = hp.or(c.hp);
         c.sp = sp.or(c.sp);
+        // A fight on the HUD: HP or SP falling again and again, no log needed.
+        c.fought = !frozen && !c.loading && c.fight.look(now, hp, sp);
         if !frozen && sp.is_some_and(|v| v.max > 0 && v.share() < SP_DRY) {
             c.sp_dry_at = now;
         }
@@ -8517,6 +8527,9 @@ impl Engine {
         }
         let max_level = c.max_level;
         let st = &mut c.stats;
+        if c.fought {
+            st.rt.hunt.fight(now);
+        }
         // The header's level, once readings agree, is what the EXP table uses.
         if let Some(l) = header_level {
             st.level = l;
@@ -8784,10 +8797,12 @@ impl Engine {
         // ten minutes on one spot).
         let gained = st.rt.hunt.last_gain.is_some() && st.rt.hunt.last_gain != gain_before;
         let walked = std::mem::take(&mut c.walked) && c.max_level;
+        // A long fight without a kill (a boss) is no stop: the HUD shows it.
+        let fought = c.fought;
         if c.name.is_some() && c.switch.is_none() {
             let w = self.watches.entry(name.clone()).or_insert_with(|| CharWatch::new(&name));
             w.set_max_level(c.max_level);
-            self.events.extend(w.progress(now, gained || looted || walked, !c.minimized));
+            self.events.extend(w.progress(now, gained || looted || walked || fought, !c.minimized));
         }
         let before = (c.kill_total, c.kill_total_secs);
         c.count_kills(now, KillInput { solo, exp_works, exp: &exp_vals, job: job_kills, est: est_kills, bar_total, cover });

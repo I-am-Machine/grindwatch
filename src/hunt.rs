@@ -8,6 +8,47 @@ pub const LOOT_QUIET_MIN: f64 = 300.0;
 /// pickup. A stalled autohunt picks up its last drops within seconds of its last kill.
 pub const LOOT_AFTER_EXP: f64 = 20.0;
 
+/// A fight is seen from the HUD alone, without any log: the HP (hits taken) or the SP (skills
+/// cast) fell at least `FIGHT_FALLS` times within `FIGHT_WINDOW` seconds. A character standing
+/// idle only regenerates (its bars rise), and an autohunt that recasts a buff every few minutes
+/// falls once, not three times a minute. HolyMorningStar on 14.12.2026: long fights without a kill
+/// were told "keine Beute und keine Bewegung mehr".
+pub const FIGHT_FALLS: usize = 3;
+pub const FIGHT_WINDOW: f64 = 60.0;
+
+/// The HP and SP falls of one character (see `FIGHT_FALLS`).
+#[derive(Default, Debug)]
+pub struct FightSigns {
+    last: Option<(u32, u32, u32, u32)>,
+    falls: VecDeque<f64>,
+}
+
+impl FightSigns {
+    /// This tick's HUD reading (none: unread, nothing changes). Whether the character fights now.
+    pub fn look(&mut self, now: f64, hp: Option<crate::vitals::Vital>, sp: Option<crate::vitals::Vital>) -> bool {
+        if let (Some(h), Some(s)) = (hp, sp) {
+            let cur = (h.cur, h.max, s.cur, s.max);
+            if let Some((hc, hm, sc, sm)) = self.last {
+                // The same maximum (a level up or buff changes it): a lower value is a fall.
+                if (hm == cur.1 && cur.0 < hc) || (sm == cur.3 && cur.2 < sc) {
+                    self.falls.push_back(now);
+                }
+            }
+            self.last = Some(cur);
+        }
+        while self.falls.front().is_some_and(|t| now - t > FIGHT_WINDOW) {
+            self.falls.pop_front();
+        }
+        self.falls.len() >= FIGHT_FALLS
+    }
+
+    /// After a loading screen or the lobby the bars start anew.
+    pub fn forget(&mut self) {
+        self.last = None;
+        self.falls.clear();
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IncidentKind {
     NoExp,
@@ -110,6 +151,8 @@ pub struct HuntMonitor {
     /// Loot picked up while autohunt runs (see `loot`).
     pickups: VecDeque<f64>,
     pub last_loot: Option<f64>,
+    /// Last tick the HUD showed a fight (see `FightSigns`).
+    pub last_fight: Option<f64>,
     /// The first pickup since the last EXP.
     loot_since: Option<f64>,
     pub incidents: Vec<Incident>,
@@ -149,19 +192,25 @@ impl HuntMonitor {
         }
     }
 
-    /// The last sign of hunting: EXP, or loot picked up.
+    /// The last sign of hunting: EXP, loot picked up, or a fight seen on the HUD.
     pub fn last_sign(&self) -> Option<f64> {
-        match (self.last_gain, self.last_loot) {
-            (Some(g), Some(l)) => Some(g.max(l)),
-            (g, l) => g.or(l),
-        }
+        [self.last_gain, self.last_loot, self.last_fight].into_iter().flatten().reduce(f64::max)
     }
 
     /// Back from the lobby: EXP and loot count from the return.
     pub fn forget_signs(&mut self) {
         self.last_gain = None;
         self.last_loot = None;
+        self.last_fight = None;
         self.loot_since = None;
+    }
+
+    /// The HUD shows a fight at `now` (see `FightSigns`): a long fight without a kill is no stop.
+    /// "No EXP" and "no loot" count from its end.
+    pub fn fight(&mut self, now: f64) {
+        self.last_fight = Some(now);
+        self.close(IncidentKind::NoExp, now);
+        self.close(IncidentKind::NoLoot, now);
     }
 
     /// Loot picked up at `now` while autohunt runs. On a map that gives no EXP (Fiese_Hexe on
@@ -222,6 +271,7 @@ impl HuntMonitor {
                 self.last_gain = None;
                 self.gains.clear();
                 self.last_loot = None;
+                self.last_fight = None;
                 self.loot_since = None;
                 self.pickups.clear();
             }
@@ -253,13 +303,14 @@ impl HuntMonitor {
         let looting = self.looting(cfg);
         if looting {
             // Hunting without EXP: as long as the loot keeps coming.
-            if let Some(ll) = self.last_loot.filter(|ll| inp.readable && inp.now - ll > self.loot_threshold(cfg)) {
+            if let Some(ll) = self.last_loot.filter(|ll| inp.readable && inp.now - ll.max(self.last_fight.unwrap_or(0.0)) > self.loot_threshold(cfg)) {
                 self.start(IncidentKind::NoLoot, ll);
             }
         } else if let Some(lg) = self.last_gain.filter(|_| !inp.max_level) {
             // Loot well after the last EXP: the hunt goes on, its EXP only not to be seen (a
             // battle log that shows one kill again and again), and the pause counts from there.
-            let from = self.last_loot.filter(|l| *l - lg >= LOOT_AFTER_EXP).unwrap_or(lg);
+            // A fight seen on the HUD too.
+            let from = self.last_loot.filter(|l| *l - lg >= LOOT_AFTER_EXP).unwrap_or(lg).max(self.last_fight.unwrap_or(lg));
             if inp.readable && inp.now - from > self.threshold(cfg) {
                 self.start(IncidentKind::NoExp, lg);
             }
@@ -337,6 +388,50 @@ mod tests {
 
     fn inp(now: f64, gained: bool) -> HuntInput {
         HuntInput { now, gained, readable: true, active: true, ..Default::default() }
+    }
+
+    fn v(cur: u32, max: u32) -> Option<crate::vitals::Vital> {
+        Some(crate::vitals::Vital { cur, max })
+    }
+
+    /// Hits taken or skills cast, three times a minute: a fight. Regeneration, a buff recast now
+    /// and then, or a level up (new maximum) are none.
+    #[test]
+    fn fight_from_hp_and_sp_falls() {
+        let mut f = FightSigns::default();
+        assert!(!f.look(0.0, v(1000, 1000), v(300, 300)));
+        // Standing idle: the bars rise or stay.
+        assert!(!f.look(1.0, v(1000, 1000), v(300, 300)));
+        // One buff recast: one fall.
+        assert!(!f.look(2.0, v(1000, 1000), v(280, 300)));
+        assert!(!f.look(3.0, v(1000, 1000), v(290, 300)));
+        // A level up: higher maximum, lower share, no fall.
+        assert!(!f.look(4.0, v(1000, 1100), v(290, 320)));
+        // Fighting: hits and skills.
+        assert!(!f.look(10.0, v(900, 1100), v(290, 320)));
+        assert!(f.look(11.0, v(900, 1100), v(250, 320)));
+        // Unread ticks keep it.
+        assert!(f.look(12.0, None, None));
+        // A minute after the last falls it is over.
+        assert!(!f.look(72.0, v(1100, 1100), v(320, 320)));
+    }
+
+    /// A long fight without a kill (a boss) keeps "no EXP" away; once the fight ends it counts
+    /// from there.
+    #[test]
+    fn a_long_fight_is_no_stop() {
+        let cfg = HuntConfig::default();
+        let mut m = HuntMonitor::default();
+        m.update(inp(0.0, true), &cfg);
+        for t in (10..600).step_by(10) {
+            m.fight(t as f64);
+            m.update(inp(t as f64, false), &cfg);
+            assert!(!matches!(m.status(&cfg), HuntStatus::Problem(..)), "at {t}");
+        }
+        assert_eq!(m.last_sign(), Some(590.0));
+        // Over 2 minutes (the alarm at the least) after the fight: "no EXP".
+        m.update(inp(800.0, false), &cfg);
+        assert!(matches!(m.status(&cfg), HuntStatus::Problem(IncidentKind::NoExp, _)));
     }
 
     /// At the highest level no EXP comes (Khabib_Normagomedov and -Sandra- at 70 on 2026-10-20):
