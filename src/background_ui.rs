@@ -50,6 +50,8 @@ impl App {
             self.background.started = true;
             let c = ctx.clone();
             platform::tray_start(move || c.request_repaint());
+            let c = ctx.clone();
+            grindwatch::pricealarm::start(&grindwatch::config::data_dir(), move || c.request_repaint_of(egui::ViewportId::ROOT));
         }
         if platform::tray_take_quit() {
             self.background.quitting = true;

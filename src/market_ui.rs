@@ -291,7 +291,12 @@ pub(super) struct MarketUi {
     map_detail_asked: Option<(Instant, String)>,
     /// The /navi command last copied from an offer, and when (see [`navi_button`]).
     navi_copied: Option<(String, Instant)>,
+    /// The price alarms' fields (`pricealarm_ui`).
+    alarm: pricealarm_ui::Form,
 }
+
+#[path = "pricealarm_ui.rs"]
+pub(super) mod pricealarm_ui;
 
 /// What the ranking is made of.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1139,6 +1144,8 @@ impl App {
         });
         ui.add(egui::Label::new(RichText::new(tr!("Preise aus Verkaufsständen und Kauf-Shops, gesammelt von allen Grindwatch-Nutzern.")).font(reg(12.0)).color(MUTED)).wrap());
         short_names_box(ui);
+        ui.add_space(8.0);
+        self.market.alarm_box(ui, &st);
         ui.add_space(10.0);
         self.market_search(ui, &st);
         if let Some(pick) = self.market.selected.clone() {
@@ -2136,6 +2143,8 @@ impl MarketUi {
             if let Some((_, npc)) = NPC.get_or_init(grindwatch::loot::Prices::embedded).exact(item).filter(|p| p.1 > 0) {
                 ui.label(RichText::new(trf!("NPC-Preis {} z", fmt_int(npc as u64))).font(reg(12.5)).color(MUTED));
             }
+            ui.add_space(4.0);
+            self.alarm_of_item(ui, item);
             // The item's text from the game, also when nobody offers it; with a piece open its card
             // shows it.
             if self.item_desc_open && !piece_shown {
@@ -3327,6 +3336,29 @@ mod tests {
         // Recorded: as recorded.
         let e = vec!["MHP +352".to_string()];
         assert_eq!(options_apart("+8 Gladius", &affixes, Some(&e)), Some((vec!["ATK +39", "ASPD +14% (After Attack Delay Reduction)"], vec!["MHP +352"])));
+    }
+
+    #[test]
+    fn price_alarm_picture() {
+        let Some(path) = std::env::var_os("GRINDWATCH_UI_SHOT") else { return };
+        use grindwatch::pricealarm::{Alarm, Hit};
+        let alarm = |item: &str, max_price: u64, on: bool| Alarm { item: item.into(), max_price, on };
+        // Not started: nothing saved, nothing asked.
+        grindwatch::pricealarm::change(vec![alarm("Elunium", 5_000, true), alarm("Subjugation Team's Ring", 1_500_000, true), alarm("+7 Blade", 300_000, false)]);
+        let now = chrono::Utc::now().timestamp();
+        let offer = |item: &str, price: u64, merchant: &str, shop: &str, map: &str, pos: Option<(u16, u16)>, source: &str| Offer {
+            item: item.into(), shop: shop.into(), merchant: merchant.into(), affixes: Vec::new(), enchants: None, slots: None, cards: Vec::new(), source: source.into(),
+            kind: StoreKind::Vending, price, amount: Some(37), map: map.into(), pos, seen_at: now - 20, reader: String::new(), install: String::new(),
+        };
+        let hits = vec![
+            Hit { id: 1, offer: offer("Elunium", 4_500, "MoneyInTheBank", "Elus und mehr", "prontera market street", Some((152, 87)), "") },
+            Hit { id: 2, offer: Offer { affixes: vec!["AGI +1".into(), "Crit Lv.1".into()], amount: Some(1), ..offer("Subjugation Team's Ring", 1_200_000, "", "ALDI NORD", "", None, market::SEARCH) } },
+        ];
+        let st = MarketState::default();
+        let mut m = MarketUi::default();
+        let img = draw_offscreen(520.0, 3, |ui| pricealarm_ui::for_picture(ui, &mut m, &st, "elu", &hits));
+        grindwatch::imageops::save_png_rgba(&std::path::PathBuf::from(path).with_extension("alarm.png"), &img).unwrap();
+        grindwatch::pricealarm::change(Vec::new());
     }
 
     #[test]

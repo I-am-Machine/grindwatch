@@ -22,10 +22,12 @@ pub enum Sound {
     LeechAttack,
     /// A leech is no longer cloaked.
     LeechUncloak,
+    /// A price alarm found a store (`pricealarm`, the switch "Ton" of the alarms).
+    PriceAlarm,
 }
 
 impl Sound {
-    pub const ALL: [Sound; 4] = [Sound::Miniboss, Sound::Woe, Sound::LeechAttack, Sound::LeechUncloak];
+    pub const ALL: [Sound; 5] = [Sound::Miniboss, Sound::Woe, Sound::LeechAttack, Sound::LeechUncloak, Sound::PriceAlarm];
 
     /// Its name in the log.
     pub fn name(self) -> &'static str {
@@ -34,6 +36,7 @@ impl Sound {
             Sound::Woe => "WoE-Ton",
             Sound::LeechAttack => "Leech-Alarm Angriff",
             Sound::LeechUncloak => "Leech-Alarm Cloak weg",
+            Sound::PriceAlarm => "Preisalarm",
         }
     }
 
@@ -43,6 +46,7 @@ impl Sound {
             Sound::Miniboss => "Signalton Minibosse (MVP-Seite)",
             Sound::Woe => "WoE-Ton (Clips-Seite)",
             Sound::LeechAttack | Sound::LeechUncloak => "Leech (Zeile des Chars)",
+            Sound::PriceAlarm => "Ton beim Preisalarm (Marktseite)",
         }
     }
 
@@ -53,6 +57,7 @@ impl Sound {
             Sound::Woe => crate::woesound::sound(),
             Sound::LeechAttack => crate::leech::attack_sound(),
             Sound::LeechUncloak => crate::leech::uncloak_sound(),
+            Sound::PriceAlarm => crate::pricealarm::chime(),
         }
     }
 }
@@ -64,12 +69,13 @@ pub struct Switches {
     pub miniboss: bool,
     pub woe: bool,
     pub leeches: Vec<String>,
+    pub price: bool,
 }
 
 impl Switches {
     /// The switches of this run.
     pub fn now() -> Switches {
-        Switches { miniboss: crate::miniboss::sound_on(), woe: crate::woesound::active(), leeches: crate::leech::watched() }
+        Switches { miniboss: crate::miniboss::sound_on(), woe: crate::woesound::active(), leeches: crate::leech::watched(), price: crate::pricealarm::sound_on() }
     }
 
     /// Whether they allow sound `s` for character `who` (a leech's alarm is for its own
@@ -78,6 +84,7 @@ impl Switches {
         match s {
             Sound::Miniboss => self.miniboss,
             Sound::Woe => self.woe,
+            Sound::PriceAlarm => self.price,
             Sound::LeechAttack | Sound::LeechUncloak => !who.is_empty() && self.leeches.iter().any(|l| crate::names::same_name(l, who)),
         }
     }
@@ -199,11 +206,11 @@ mod tests {
     #[test]
     fn a_call_without_its_switch_plays_nothing() {
         assert!(!crate::miniboss::sound_on() && crate::leech::watched().is_empty());
-        for s in [Sound::Miniboss, Sound::LeechAttack, Sound::LeechUncloak] {
+        for s in [Sound::Miniboss, Sound::LeechAttack, Sound::LeechUncloak, Sound::PriceAlarm] {
             assert!(!play(s, "Mafioso", "Test"), "{s:?}");
         }
         let mine: Vec<Heard> = recent().into_iter().filter(|h| h.why == "Test").collect();
-        assert_eq!(mine.len(), 3);
+        assert_eq!(mine.len(), 4);
         assert!(mine.iter().all(|h| !h.played));
         preview(Sound::Miniboss);
         assert!(recent().iter().any(|h| h.sound == Sound::Miniboss && h.played && h.why.starts_with("Vorhören")));

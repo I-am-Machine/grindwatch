@@ -4673,6 +4673,8 @@ impl eframe::App for App {
             self.show_woe = false;
             self.show_mvp = false;
         }
+        // The price alarm's own window, also while this one is hidden.
+        market_ui::pricealarm_ui::alarm_window(&ctx, views.iter().map(|v| v.name.clone()).collect());
         // Hidden behind the tray icon (closed with "×"), the page is not laid out: Windows never
         // tells a hidden window that it is unseen, so eframe went on laying out and painting the
         // whole page every half second and at every tick of the reading, the market page with its

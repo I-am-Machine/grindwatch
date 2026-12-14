@@ -2617,6 +2617,45 @@ impl Db {
         Ok(Some(out))
     }
 
+    /// The vending stores a price alarm of `alarms` waits for, newest first: seen within the
+    /// last hour and stored after the row `since` (none: among the latest rows). `next`: the
+    /// mark for the next look.
+    pub fn alarm_offers(&self, alarms: &[crate::pricealarm::Alarm], since: Option<i64>, now: i64) -> Result<crate::pricealarm::Answer, String> {
+        let next: i64 = self.conn.query_row("SELECT ifnull(max(id), 0) FROM obs", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+        let from = since.unwrap_or(next - ALARM_LOOK_BACK);
+        let mut st = self
+            .conn
+            .prepare(
+                "SELECT item, shop, merchant, price, amount, map, seen_at, affixes, cards, source, pos_x, pos_y, enchants, slots FROM obs
+                 WHERE id > ?1 AND kind = ?2 AND seen_at >= ?3 ORDER BY id DESC LIMIT ?4",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = st
+            .query_map(params![from, kind_code(StoreKind::Vending), now - crate::pricealarm::RECENT_SECS, ALARM_LOOK_BACK], |r| {
+                Ok(market::Offer {
+                    item: r.get(0)?,
+                    shop: r.get(1)?,
+                    merchant: r.get(2)?,
+                    kind: StoreKind::Vending,
+                    price: r.get::<_, i64>(3)?.max(0) as u64,
+                    amount: r.get::<_, Option<i64>>(4)?.map(|a| a.clamp(0, u32::MAX as i64) as u32),
+                    map: r.get(5)?,
+                    seen_at: r.get(6)?,
+                    affixes: split_list(&r.get::<_, String>(7)?),
+                    cards: split_list(&r.get::<_, String>(8)?),
+                    source: r.get(9)?,
+                    pos: cell(r.get::<_, Option<i64>>(10)?, r.get::<_, Option<i64>>(11)?),
+                    enchants: r.get::<_, Option<String>>(12)?.map(|e| split_list(&e)),
+                    slots: r.get::<_, Option<String>>(13)?.map(|e| split_list(&e)),
+                    reader: String::new(),
+                    install: String::new(),
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let hits = rows.filter_map(Result::ok).filter(|o| alarms.iter().any(|a| crate::pricealarm::matches(a, &o.item, o.price))).take(crate::pricealarm::MAX_HITS).collect();
+        Ok(crate::pricealarm::Answer { next, hits })
+    }
+
     /// Pieces of any item whose options or cards meet every condition of `q` (see
     /// [`crate::affixquery`]: "matk", "hydra", "atk 30 crit 5"), newest first: one row per item,
     /// merchant, store, kind, price and map.
@@ -2874,6 +2913,8 @@ struct Shared {
     conns: AtomicUsize,
     /// Update lines held (`Line`).
     lines: AtomicUsize,
+    /// Raised with every upload that stored or completed rows.
+    stored: AtomicUsize,
     stop: AtomicBool,
     /// The version players update to (see `release_files`): `release` next to the database.
     release_dir: Option<PathBuf>,
@@ -2946,6 +2987,7 @@ impl Server {
             rate: Mutex::new(RateLimiter::default()),
             conns: AtomicUsize::new(0),
             lines: AtomicUsize::new(0),
+            stored: AtomicUsize::new(0),
             stop: AtomicBool::new(false),
             release_dir: opts.db.parent().map(|d| d.join("release")),
             offer: OfferCache::default(),
@@ -3298,6 +3340,9 @@ impl Shared {
 /// for a release never take the places of uploads and questions.
 const MAX_LINES: usize = 1000;
 
+/// The latest rows a price alarm's first request looks through.
+const ALARM_LOOK_BACK: i64 = 20_000;
+
 /// An open update line: while it is held, its connection counts here instead of in `conns`.
 struct Line<'a>(&'a Shared);
 
@@ -3377,6 +3422,40 @@ fn wait_for_release(req: &Request, shared: &Shared) -> Response {
         std::thread::sleep(Duration::from_millis(500));
     }
     Response::line(share(), wanted())
+}
+
+/// `POST /api/v1/alarm/wait`, a tracker's price alarms (`pricealarm`): without `since` answered
+/// at once with the matching stores of the last hour, else as soon as a matching price is
+/// stored, or after `update::LINE_HOLD` with none. Held like an update line (`Line`).
+fn wait_for_price(req: &Request, shared: &Shared, unix: i64) -> Response {
+    let Ok(ask) = serde_json::from_slice::<crate::pricealarm::Ask>(&req.body) else { return Response::error(400, "bad json") };
+    if !valid_install(&ask.install) {
+        return Response::error(400, "bad install id");
+    }
+    if ask.alarms.len() > crate::pricealarm::MAX_ALARMS || ask.alarms.iter().any(|a| a.item.len() > 100) {
+        return Response::error(413, "too many alarms");
+    }
+    let Some(_line) = Line::open(shared) else { return Response::error(503, "busy") };
+    let started = Instant::now();
+    let mut since = ask.since;
+    loop {
+        let seen = shared.stored.load(Ordering::SeqCst);
+        let now = unix + started.elapsed().as_secs() as i64;
+        let answer = match shared.db.lock().map_err(|e| e.to_string()).and_then(|db| db.alarm_offers(&ask.alarms, since, now)) {
+            Ok(a) => a,
+            Err(_) => return Response::error(500, "storage failed"),
+        };
+        if since.is_none() || !answer.hits.is_empty() {
+            return Response::json(200, &answer);
+        }
+        since = Some(answer.next);
+        while shared.stored.load(Ordering::SeqCst) == seen {
+            if started.elapsed() >= crate::update::LINE_HOLD || shared.stop.load(Ordering::SeqCst) {
+                return Response::json(200, &answer);
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
 }
 
 /// How long an asked tracker counts for the split of `debugreq::BUDGET` after its update line
@@ -4014,6 +4093,8 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                     }
                     if !rep.items.is_empty() {
                         shared.feed.poke();
+                        // The price alarms held look at the new rows (`wait_for_price`).
+                        shared.stored.fetch_add(1, Ordering::SeqCst);
                     }
                     Response::json(200, &rep)
                 }
@@ -4320,6 +4401,7 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
             }
         }
         ("GET", "/api/v1/update/wait") => wait_for_release(req, shared),
+        ("POST", crate::pricealarm::PATH) => wait_for_price(req, shared, unix),
         // Where the common market server is (`market::DEFAULT_SERVER_FILE`): `markt.json` next
         // to the database, `{"server_url": "https://…"}`, so the trackers follow a move without a
         // new version; nothing there means the built-in address.
@@ -4369,7 +4451,7 @@ fn route(req: &Request, ip: IpAddr, shared: &Shared, now: Instant, unix: i64) ->
                     "since_start": { "accepted": c.accepted, "duplicates": c.duplicates, "rejected": c.rejected } }),
             )
         }
-        (_, "/api/v1/observations" | "/api/v1/name-report" | "/api/v1/market-report" | RECORDING_PATH | crate::logreport::PATH | crate::diagreport::PATH | "/api/v1/prices" | "/api/v1/prices/batch" | "/api/v1/history" | "/api/v1/offers" | "/api/v1/affixes" | "/api/v1/items" | "/api/v1/maps" | "/api/v1/maps/detail" | "/api/v1/health") => {
+        (_, "/api/v1/observations" | "/api/v1/name-report" | "/api/v1/market-report" | RECORDING_PATH | crate::logreport::PATH | crate::diagreport::PATH | "/api/v1/prices" | "/api/v1/prices/batch" | "/api/v1/history" | "/api/v1/offers" | "/api/v1/affixes" | "/api/v1/items" | "/api/v1/maps" | "/api/v1/maps/detail" | "/api/v1/health" | crate::pricealarm::PATH) => {
             Response::error(405, "method not allowed")
         }
         _ => Response::error(404, "not found"),
@@ -5298,6 +5380,43 @@ mod tests {
         let db = Db::open(&path).unwrap();
         assert_eq!(merchants(&db), want, "opening again changes nothing: the rows without a merchant stay");
         assert_eq!(std::fs::read_to_string(dir.join(NAMES_REPORT)).unwrap(), report, "and writes no new report");
+    }
+
+    /// A price alarm: the first request names the matching stores of the last hour at once, the
+    /// next one is held until a matching price is stored, then answered with it.
+    #[test]
+    fn a_price_alarm_is_told_when_the_price_is_stored() {
+        let srv = Server::start(opts("alarm", "", Limits::default())).unwrap();
+        let url = format!("http://{}", srv.addr());
+        let old = vec![
+            o("Elunium", 9_000, StoreKind::Vending, 600),
+            o("Elunium", 4_000, StoreKind::Vending, 2 * 3600),
+            o("Elunium", 4_500, StoreKind::Buying, 600),
+            o("+7 Blade", 90_000, StoreKind::Vending, 600),
+        ];
+        assert_eq!(upload(&url, None, INSTALL, old).status, 200);
+        let alarms = vec![crate::pricealarm::Alarm { item: "Elunium".into(), max_price: 9_500, on: true }, crate::pricealarm::Alarm { item: "Blade".into(), max_price: 100_000, on: true }];
+        let mut ask = crate::pricealarm::Ask { install: INSTALL.into(), alarms, since: None };
+        let first = crate::pricealarm::ask(&url, &ask).unwrap();
+        let got: Vec<(&str, u64)> = first.hits.iter().map(|h| (h.item.as_str(), h.price)).collect();
+        assert_eq!(got, [("+7 Blade", 90_000), ("Elunium", 9_000)], "newest first, not older than an hour, no buying store");
+        assert!(first.hits.iter().all(|h| h.install.is_empty() && h.reader.is_empty()));
+        ask.since = Some(first.next);
+        let started = Instant::now();
+        let (u, held) = (url.clone(), ask.clone());
+        let line = std::thread::spawn(move || crate::pricealarm::ask(&u, &held).unwrap());
+        std::thread::sleep(Duration::from_millis(700));
+        // Too dear, and another item: the line stays held.
+        assert_eq!(upload(&url, None, INSTALL, vec![o("Elunium", 9_600, StoreKind::Vending, 5), o("Oridecon", 100, StoreKind::Vending, 5)]).status, 200);
+        std::thread::sleep(Duration::from_millis(700));
+        assert!(!line.is_finished(), "held until a matching price");
+        assert_eq!(upload(&url, None, INSTALL, vec![o("Elunium", 8_000, StoreKind::Vending, 5)]).status, 200);
+        let next = line.join().unwrap();
+        assert_eq!(next.hits.iter().map(|h| h.price).collect::<Vec<_>>(), [8_000]);
+        assert!(!next.hits[0].merchant.is_empty() && !next.hits[0].map.is_empty(), "{:?}", next.hits[0]);
+        assert!(next.next > first.next && started.elapsed() < Duration::from_secs(20));
+        ask.install = "x".into();
+        assert_eq!(crate::pricealarm::ask(&url, &ask).unwrap_err(), Some(400));
     }
 
     #[test]
