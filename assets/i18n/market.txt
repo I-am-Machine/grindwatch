@@ -1830,3 +1830,95 @@ de: Kurzname im Spiel: {}
 en: Short name in the game: {}
 fr: Nom court dans le jeu : {}
 es: Nombre corto en el juego: {}
+
+# --- Preisalarm ---
+
+de: Preisalarm
+en: Price alarm
+fr: Alerte de prix
+es: Alarma de precio
+
+de: max. Zeny
+en: max. zeny
+fr: zeny max.
+es: zeny máx.
+
+de: keiner aktiv
+en: none active
+fr: aucune active
+es: ninguna activa
+
+de: Sobald irgendein Grindwatch-Nutzer das Item in einem Verkaufsstand zu deinem Preis oder billiger sieht, kommt ein Ton und ein Fenster mit Händler und /navi.
+en: As soon as any Grindwatch user sees the item in a vending shop at your price or lower, a sound plays and a window shows the merchant and /navi.
+fr: Dès qu'un utilisateur de Grindwatch voit l'objet dans une échoppe à ton prix ou moins cher, un son retentit et une fenêtre indique le marchand et /navi.
+es: En cuanto un usuario de Grindwatch vea el objeto en un puesto a tu precio o más barato, suena un aviso y una ventana muestra el vendedor y /navi.
+
+de: Alarm an oder aus
+en: Alarm on or off
+fr: Alerte activée ou non
+es: Alarma activada o no
+
+de: Alarm löschen
+en: Delete alarm
+fr: Supprimer l'alerte
+es: Borrar alarma
+
+de: Item, z. B. Elunium
+en: Item, e.g. Elunium
+fr: Objet, p. ex. Elunium
+es: Objeto, p. ej. Elunium
+
+de: Anlegen
+en: Add
+fr: Créer
+es: Crear
+
+de: Dieses Item kennt Grindwatch nicht: nimm einen der Vorschläge.
+en: Grindwatch does not know this item: pick one of the suggestions.
+fr: Grindwatch ne connaît pas cet objet : choisis une des propositions.
+es: Grindwatch no conoce este objeto: elige una de las sugerencias.
+
+de: Preis nicht verstanden, z. B. 5000, 300k oder 1,5m.
+en: Price not understood, e.g. 5000, 300k or 1.5m.
+fr: Prix non compris, p. ex. 5000, 300k ou 1,5m.
+es: Precio no entendido, p. ej. 5000, 300k o 1,5m.
+
+de: Ton
+en: Sound
+fr: Son
+es: Sonido
+
+de: Preisalarm setzen
+en: Set price alarm
+fr: Créer une alerte de prix
+es: Crear alarma de precio
+
+de: Grindwatch Preisalarm
+en: Grindwatch price alarm
+fr: Alerte de prix Grindwatch
+es: Alarma de precio Grindwatch
+
+de: {} aktiv
+en: {} active
+fr: {} actives
+es: {} activas
+
+de: bis {} z
+en: up to {} z
+fr: jusqu'à {} z
+es: hasta {} z
+
+de: Höchstens {} Alarme.
+en: At most {} alarms.
+fr: {} alertes au maximum.
+es: Como máximo {} alarmas.
+
+de: Preisalarm bis {} z
+en: Price alarm up to {} z
+fr: Alerte de prix jusqu'à {} z
+es: Alarma de precio hasta {} z
+
+de: Alle {} schließen
+en: Close all {}
+fr: Fermer les {}
+es: Cerrar las {}

@@ -72,6 +72,7 @@ pub mod options;
 pub mod parser;
 pub mod pixel;
 pub mod portrait;
+pub mod pricealarm;
 pub mod pots;
 pub mod pricebook;
 pub mod rozero;
