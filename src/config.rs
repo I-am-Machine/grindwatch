@@ -1344,7 +1344,7 @@ mod tests {
         let d = AppConfig::load(&p);
         assert_eq!(d.characters.len(), 1);
         assert_eq!(d.base_exp_table.get(&70), Some(&577_729_800));
-        assert_eq!(d.base_exp_table.get(&79), None);
+        assert_eq!(d.base_exp_table.get(&79), Some(&896_248_000));
         let mut c = d.clone();
         c.characters[0].chat = Some(Region { x: -1920, y: 100, w: 500, h: 180 });
         c.characters.push(CharacterConfig { id: c.next_id(), name: "Sinx".into(), ..Default::default() });
@@ -1360,7 +1360,7 @@ mod tests {
         assert_eq!(partial.poll_ms, 150);
         assert_eq!(partial.characters[0].name, "X");
         assert_eq!(partial.characters[0].level, 50);
-        assert_eq!(partial.base_exp_table.len(), 78);
+        assert_eq!(partial.base_exp_table.len(), 79);
     }
 
     /// A config.json saved before the patch of 12.11.2026 holds the old table (2,500 for level 1,
@@ -1386,7 +1386,7 @@ mod tests {
             assert_eq!(cfg.base_exp_table, default_base_table());
             assert_eq!(crate::exptable::need(&cfg.base_exp_table, 47), Some(1_309_600));
             assert_eq!(crate::exptable::need(&cfg.base_exp_table, 70), Some(577_729_800));
-            assert_eq!(crate::exptable::need(&cfg.base_exp_table, 79), None);
+            assert_eq!(crate::exptable::need(&cfg.base_exp_table, 79), Some(896_248_000));
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -652,11 +652,6 @@ en: EXP table Lv. {} not confirmed: the most complete battle log ({}) shows {} %
 fr: Table d'EXP Lv. {} non confirmée : le journal de combat le plus complet ({}) montre {} % de moins ; il lui manque des lignes, ou la table est trop grande ({} niveaux observés).
 es: Tabla de EXP Lv. {} no confirmada: el registro de combate más completo ({}) muestra un {} % menos; le faltan líneas o la tabla es demasiado grande ({} niveles observados).
 
-de: Lv. {} steht nicht in der EXP-Tabelle: {} pro Level, gelernt aus dem Kampflog von {} ({} Level beobachtet).
-en: Lv. {} isn't in the EXP table: {} per level, learned from {}'s battle log ({} levels watched).
-fr: Le Lv. {} n'est pas dans la table d'EXP : {} par niveau, appris du journal de combat de {} ({} niveaux observés).
-es: Lv. {} no está en la tabla de EXP: {} por nivel, aprendido del registro de combate de {} ({} niveles observados).
-
 # --- Selbsttest (platform.rs) und Fensteraufnahme (grabber.rs) ---
 
 de: Bildschirm lesen

@@ -15,9 +15,15 @@ use std::collections::BTreeMap;
 /// 72: 577,729,800, and the player saw 577 M), 71 605.2 M, 72 634.7 M, 73 667.5 M (six
 /// characters, row 75: 668,794,300): each within 1 % of its value, most a few tenths of a percent
 /// below it (lines a battle log misses). Taken as the source labels them, level 70 would need
-/// 192,576,600, a third of what it takes. Its first row (2,100) belongs to no level; level 79 (to reach 80) is not in it and
-/// stays out until it is known: no number rather than a guessed one. Levels 1 to 33 were not
-/// measured since the patch; they are the same table, two rows up as well.
+/// 192,576,600, a third of what it takes. Its first row (2,100) belongs to no level. Levels 1 to
+/// 33 were not measured since the patch; they are the same table, two rows up as well.
+///
+/// Level 79 (to reach 80) is not in the source. Its value is the rule's, 1.05 times level 78,
+/// put in once the trackers had measured it (16.12.2026, the same spans, over some 40 characters
+/// of 15 players): the middle span of a character gives 886 to 898 M, at level 78 843 to 863 M
+/// against the table's 853.6 M. A level without an entry gets no number: the battle log shows at
+/// most what a level takes and often far less, so nothing is learnt from it (until 1.3.341 the
+/// tracker did, and a level 79 character was told "Level-Up in 19 min" at 72 %).
 ///
 /// The rule the table follows (`each_level_follows_the_rule`): each level 1.15 times the one
 /// before up to 49, 1.1 times from 51 to 69, 1.05 times from 71 on, rounded down to hundreds; on
@@ -102,6 +108,7 @@ const BASE_EXP: &[(u32, u64)] = &[
     (76, 774_212_900),
     (77, 812_923_500),
     (78, 853_569_600),
+    (79, 896_248_000),
 ];
 
 /// The game's highest base level: RO Zero Global raised it from 70 to 80 with the patch of
@@ -127,15 +134,15 @@ mod tests {
     #[test]
     fn table_complete_and_increasing() {
         let t = default_base_table();
-        assert_eq!(t.keys().copied().collect::<Vec<_>>(), (1..=78).collect::<Vec<_>>());
+        assert_eq!(t.keys().copied().collect::<Vec<_>>(), (1..=79).collect::<Vec<_>>());
         assert_eq!(need(&t, 1), Some(2_400));
         assert_eq!(need(&t, 69), Some(192_576_600));
         assert_eq!(need(&t, 70), Some(577_729_800));
         assert_eq!(need(&t, 78), Some(853_569_600));
         assert_eq!(need(&t, 0), None);
-        // Level 79 is not in the source, and the highest level needs nothing: none rather than
-        // a guessed one.
-        for l in 79..=TOP_LEVEL + 29 {
+        assert_eq!(need(&t, 79), Some(896_248_000));
+        // The highest level needs nothing.
+        for l in TOP_LEVEL..=TOP_LEVEL + 29 {
             assert_eq!(need(&t, l), None, "Lv {l}");
         }
         let v: Vec<u64> = t.values().copied().collect();
@@ -147,7 +154,7 @@ mod tests {
     #[test]
     fn each_level_follows_the_rule() {
         let t = default_base_table();
-        for l in 2..=78 {
+        for l in 2..=79 {
             let (times, per) = match l {
                 50 => (5, 1),
                 60 => (4, 1),
@@ -167,7 +174,7 @@ mod tests {
     #[test]
     fn the_measured_levels_fit_two_rows_up() {
         let t = default_base_table();
-        let measured = [(36, 283_000), (55, 13_895_000), (66, 143_446_000), (70, 577_200_000), (71, 605_198_000), (72, 634_729_000), (73, 667_479_000)];
+        let measured = [(36, 283_000), (55, 13_895_000), (66, 143_446_000), (70, 577_200_000), (71, 605_198_000), (72, 634_729_000), (73, 667_479_000), (78, 851_000_000), (79, 893_000_000)];
         for (level, exp) in measured {
             let table = need(&t, level).unwrap() as f64;
             let below = need(&t, level - 1).unwrap() as f64;

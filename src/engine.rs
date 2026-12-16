@@ -1712,6 +1712,10 @@ struct Client {
     /// The coordinates changed since the last tick: it walked (a sign of progress on the
     /// highest level, see `update_client`).
     walked: bool,
+    /// HP and SP falls: a fight seen on the HUD, without any log (see `FightSigns`).
+    fight: grindwatch::hunt::FightSigns,
+    /// The HUD showed a fight this tick.
+    fought: bool,
     stuck_since: Option<f64>,
     /// How often each EXP bar half length was measured (see `typical_bar_len`).
     bar_lens: HashMap<u32, u32>,
@@ -2076,6 +2080,8 @@ impl Client {
             sp: None,
             position: None,
             walked: false,
+            fight: Default::default(),
+            fought: false,
             stuck_since: None,
             bar_lens: HashMap::new(),
             map_scan: 0,
@@ -2285,6 +2291,8 @@ impl Client {
         self.sp = None;
         self.position = None;
         self.walked = false;
+        self.fight.forget();
+        self.fought = false;
         self.sp_dry_at = f64::NEG_INFINITY;
         // Kill bars, weight and hunting time continue from fresh reads after the return.
         self.bar_seen = None;
@@ -4863,8 +4871,7 @@ struct Engine {
     fps_flag: (bool, Option<f64>),
     /// The pace of every character's earlier hunts per map (`tempo-verlauf.json`).
     pace: grindwatch::pace::PaceLog,
-    /// The EXP table against the battle log (`exp-tabelle-gelernt.json`), and the table in use:
-    /// the configured one with the levels it lacks as learnt.
+    /// The EXP table against the battle log (`exp-tabelle-gelernt.json`), and the table in use.
     needs: grindwatch::needbook::NeedBook,
     table: ExpTable,
     loot_log: LootLog,
@@ -5003,7 +5010,7 @@ impl Engine {
         let parser = ExpParser::new(&cfg.parser).unwrap_or_else(|_| ExpParser::new(&Default::default()).unwrap());
         let wall0 = shared.lock().unwrap().started_wall;
         let needs = grindwatch::needbook::NeedBook::load(&needs_path());
-        let table = needs.complete(&cfg.base_exp_table);
+        let table = cfg.base_exp_table.clone();
         // Pieces with EXP the server would not take out of the pace history, and their EXP out of
         // the own map values (see `PaceLog::drop_implausible`).
         let mut pace = grindwatch::pace::PaceLog::load(&pace_path());
@@ -5287,8 +5294,6 @@ impl Engine {
                 }
                 if std::mem::take(&mut self.needs.dirty) {
                     save_later(needs_path(), &self.needs);
-                    // Levels the table lacks, as learnt so far.
-                    self.table = self.needs.complete(&self.cfg.base_exp_table);
                 }
                 self.apply_loot_corrections();
                 if std::mem::take(&mut self.loot_log_dirty) {
@@ -8481,6 +8486,8 @@ impl Engine {
         c.damage_lines.look(hp_seen, hits.len(), log_lately);
         c.hp = hp.or(c.hp);
         c.sp = sp.or(c.sp);
+        // A fight on the HUD: HP or SP falling again and again, no log needed.
+        c.fought = !frozen && !c.loading && c.fight.look(now, hp, sp);
         if !frozen && sp.is_some_and(|v| v.max > 0 && v.share() < SP_DRY) {
             c.sp_dry_at = now;
         }
@@ -8517,6 +8524,9 @@ impl Engine {
         }
         let max_level = c.max_level;
         let st = &mut c.stats;
+        if c.fought {
+            st.rt.hunt.fight(now);
+        }
         // The header's level, once readings agree, is what the EXP table uses.
         if let Some(l) = header_level {
             st.level = l;
@@ -8784,10 +8794,12 @@ impl Engine {
         // ten minutes on one spot).
         let gained = st.rt.hunt.last_gain.is_some() && st.rt.hunt.last_gain != gain_before;
         let walked = std::mem::take(&mut c.walked) && c.max_level;
+        // A long fight without a kill (a boss) is no stop: the HUD shows it.
+        let fought = c.fought;
         if c.name.is_some() && c.switch.is_none() {
             let w = self.watches.entry(name.clone()).or_insert_with(|| CharWatch::new(&name));
             w.set_max_level(c.max_level);
-            self.events.extend(w.progress(now, gained || looted || walked, !c.minimized));
+            self.events.extend(w.progress(now, gained || looted || walked || fought, !c.minimized));
         }
         let before = (c.kill_total, c.kill_total_secs);
         c.count_kills(now, KillInput { solo, exp_works, exp: &exp_vals, job: job_kills, est: est_kills, bar_total, cover });
@@ -12841,9 +12853,6 @@ mod tests {
             if let Some((lv, lines, frac)) = d.stretch {
                 self.needs.add(lv, "Khabib", lines, frac, T0 + now as i64);
             }
-            if (now / 60.0).floor() != ((now - 0.75) / 60.0).floor() {
-                self.table = self.needs.complete(&self.base);
-            }
         }
 
         /// "Level-Up in" now, as `view` makes it, with the history (`prior`) or without.
@@ -13039,28 +13048,16 @@ mod tests {
     }
 
     #[test]
-    fn a_level_the_table_lacks_is_learnt_on_the_way() {
-        // OnlySage at level 48, here taken out of the configured table (until 1.3.217 the table
-        // began at 50; the game needs 12,362,400): alone, a kill every 5 s at 3,600 base EXP,
-        // every line read. Before the battle log covered a fifth of the level there is no
-        // "Level-Up in"; after it, the level's EXP is learnt and the forecast meets the truth.
-        // (The table before the patch of 12.11.2026, as then.)
-        let mobs = [3600, 3590, 3610, 3605, 3620, 3580, 3595, 3615];
-        let mean = mobs.iter().sum::<u64>() as f64 / mobs.len() as f64;
-        let mut r = Replay::before_patch(0x9e37_79b9_7f4a_7c15, 48, 0.02, 0.2, &mobs, 0.0);
+    fn a_level_the_table_lacks_gets_no_forecast_from_the_lines() {
+        // A level taken out of the table: however long the battle log is read, no "Level-Up in"
+        // comes from a guess at the level's EXP.
+        let mut r = Replay::before_patch(0x9e37_79b9_7f4a_7c15, 48, 0.02, 0.2, &[3600, 3590, 3610, 3605], 0.0);
         r.base.remove(&48);
         r.table = r.base.clone();
-        let early = r.run(1800.0);
-        assert!(early.iter().all(|l| l.eta.is_none()), "Lv 48 noch nicht gelernt");
         let looks = r.run(2.5 * 3600.0);
-        let learnt = *r.table.get(&48).expect("Lv 48 gelernt") as f64;
-        eprintln!("Lv 48 gelernt: {learnt:.0} ({:+.2} %)", (learnt / 12_362_400.0 - 1.0) * 100.0);
-        assert!((learnt / 12_362_400.0 - 1.0).abs() < 0.01, "{learnt}");
-        let l = looks.last().unwrap();
-        let e = l.eta.clone().expect("Level-Up in");
-        let real = l.left / (0.2 * mean);
-        assert!((e.secs / real - 1.0).abs() < 0.1, "{} {real}", e.secs);
-        assert!(matches!(r.needs.check(48, &r.base), Some(grindwatch::needbook::Check::Learned { .. })));
+        assert!(looks.iter().all(|l| l.eta.is_none()));
+        assert_eq!(r.table.get(&48), None);
+        assert!(r.needs.check(48, &r.base).is_none());
     }
 
     #[test]

@@ -88,9 +88,9 @@ was was ist, und wo man am echten Spiel nachsehen kann, wie gut es stimmt.
   Zeilen, ergibt die Base-EXP der Zeilen geteilt durch den gewonnenen Anteil die EXP des Levels.
   Pro Level zählt der Char, dessen Zeilen am meisten zeigen (mindestens ein Zehntel des Levels
   beobachtet): mehr als 3 % über der Tabelle heißt, die Tabelle widerspricht dem Spiel; innerhalb
-  3 % bestätigt; darunter nicht bestätigt (Zeilen fehlen, oder die Tabelle ist zu groß). Level
-  ohne Eintrag (unter 50) lernt der Tracker, sobald ein Char ein Fünftel davon beobachtet hat, und
-  rechnet „Level-Up in“ damit.
+  3 % bestätigt; darunter nicht bestätigt (Zeilen fehlen, oder die Tabelle ist zu groß). Gelernt
+  wird daraus nichts: Die Zeilen zeigen nur das Mindeste (bis 1.3.341 lernte der Tracker Level 79
+  so und sagte bei 72 % „Level-Up in 19 min“).
 - **`prognose-protokoll.csv`**: jede „Level-Up in“-Prognose (alle zehn Minuten notiert) gegen die
   Zeit, die das Level wirklich brauchte, mit der Spalte *Grundlage* (Füllung, Tempo und woraus).
   Prognosen, deren Rest nur auf einen Pixel genau bekannt ist, werden nicht bewertet. Ab fünf
@@ -110,7 +110,7 @@ was was ist, und wo man am echten Spiel nachsehen kann, wie gut es stimmt.
     liefen; mit Khabibs 24 echten Viertelstunden: allein die Sitzung 100 statt 121 min, mit
     früherer Jagd 122 min, Spanne 110 bis 138 (erlaubt 12 %, Wahrheit in der Spanne).
   - `the_last_pixel_of_a_slow_level_is_a_range_not_a_time`: der Fall Khabib unten.
-  - `a_level_below_the_table_is_learnt_on_the_way`: Lv 48 ohne Tabelle, gelernt auf 0,6 %.
+  - `a_level_the_table_lacks_gets_no_forecast_from_the_lines`: ohne Tabellenwert keine Zeit.
   - `a_battle_log_that_keeps_up_confirms_the_table`: ein Kampflog, der mitkommt, bestätigt Lv 52
     auf 1 % und meldet einen 5 % zu kleinen Eintrag.
 
