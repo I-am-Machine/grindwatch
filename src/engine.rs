@@ -4871,8 +4871,7 @@ struct Engine {
     fps_flag: (bool, Option<f64>),
     /// The pace of every character's earlier hunts per map (`tempo-verlauf.json`).
     pace: grindwatch::pace::PaceLog,
-    /// The EXP table against the battle log (`exp-tabelle-gelernt.json`), and the table in use:
-    /// the configured one with the levels it lacks as learnt.
+    /// The EXP table against the battle log (`exp-tabelle-gelernt.json`), and the table in use.
     needs: grindwatch::needbook::NeedBook,
     table: ExpTable,
     loot_log: LootLog,
@@ -5011,7 +5010,7 @@ impl Engine {
         let parser = ExpParser::new(&cfg.parser).unwrap_or_else(|_| ExpParser::new(&Default::default()).unwrap());
         let wall0 = shared.lock().unwrap().started_wall;
         let needs = grindwatch::needbook::NeedBook::load(&needs_path());
-        let table = needs.complete(&cfg.base_exp_table);
+        let table = cfg.base_exp_table.clone();
         // Pieces with EXP the server would not take out of the pace history, and their EXP out of
         // the own map values (see `PaceLog::drop_implausible`).
         let mut pace = grindwatch::pace::PaceLog::load(&pace_path());
@@ -5295,8 +5294,6 @@ impl Engine {
                 }
                 if std::mem::take(&mut self.needs.dirty) {
                     save_later(needs_path(), &self.needs);
-                    // Levels the table lacks, as learnt so far.
-                    self.table = self.needs.complete(&self.cfg.base_exp_table);
                 }
                 self.apply_loot_corrections();
                 if std::mem::take(&mut self.loot_log_dirty) {
@@ -12856,9 +12853,6 @@ mod tests {
             if let Some((lv, lines, frac)) = d.stretch {
                 self.needs.add(lv, "Khabib", lines, frac, T0 + now as i64);
             }
-            if (now / 60.0).floor() != ((now - 0.75) / 60.0).floor() {
-                self.table = self.needs.complete(&self.base);
-            }
         }
 
         /// "Level-Up in" now, as `view` makes it, with the history (`prior`) or without.
@@ -13054,28 +13048,16 @@ mod tests {
     }
 
     #[test]
-    fn a_level_the_table_lacks_is_learnt_on_the_way() {
-        // OnlySage at level 48, here taken out of the configured table (until 1.3.217 the table
-        // began at 50; the game needs 12,362,400): alone, a kill every 5 s at 3,600 base EXP,
-        // every line read. Before the battle log covered a fifth of the level there is no
-        // "Level-Up in"; after it, the level's EXP is learnt and the forecast meets the truth.
-        // (The table before the patch of 12.11.2026, as then.)
-        let mobs = [3600, 3590, 3610, 3605, 3620, 3580, 3595, 3615];
-        let mean = mobs.iter().sum::<u64>() as f64 / mobs.len() as f64;
-        let mut r = Replay::before_patch(0x9e37_79b9_7f4a_7c15, 48, 0.02, 0.2, &mobs, 0.0);
+    fn a_level_the_table_lacks_gets_no_forecast_from_the_lines() {
+        // A level taken out of the table: however long the battle log is read, no "Level-Up in"
+        // comes from a guess at the level's EXP.
+        let mut r = Replay::before_patch(0x9e37_79b9_7f4a_7c15, 48, 0.02, 0.2, &[3600, 3590, 3610, 3605], 0.0);
         r.base.remove(&48);
         r.table = r.base.clone();
-        let early = r.run(1800.0);
-        assert!(early.iter().all(|l| l.eta.is_none()), "Lv 48 noch nicht gelernt");
         let looks = r.run(2.5 * 3600.0);
-        let learnt = *r.table.get(&48).expect("Lv 48 gelernt") as f64;
-        eprintln!("Lv 48 gelernt: {learnt:.0} ({:+.2} %)", (learnt / 12_362_400.0 - 1.0) * 100.0);
-        assert!((learnt / 12_362_400.0 - 1.0).abs() < 0.01, "{learnt}");
-        let l = looks.last().unwrap();
-        let e = l.eta.clone().expect("Level-Up in");
-        let real = l.left / (0.2 * mean);
-        assert!((e.secs / real - 1.0).abs() < 0.1, "{} {real}", e.secs);
-        assert!(matches!(r.needs.check(48, &r.base), Some(grindwatch::needbook::Check::Learned { .. })));
+        assert!(looks.iter().all(|l| l.eta.is_none()));
+        assert_eq!(r.table.get(&48), None);
+        assert!(r.needs.check(48, &r.base).is_none());
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! The EXP table checked against the battle log, and learnt where it has no entry.
+//! The EXP table checked against the battle log.
 //!
 //! A level is a fixed amount of base EXP, and the bar shows the share of it gained. The base EXP
 //! of the battle log's lines over the share the bar gained meanwhile is that amount, as far as
@@ -12,9 +12,11 @@
 //! EXP as the battle log knows it:
 //! - more than `TOL` above the table: the table contradicts what the game gave;
 //! - within `TOL`: the table is confirmed;
-//! - below: not confirmed (lines missing, or the table too large);
-//! - a level the table lacks (above 109 since 1.3.217, below 50 before) gets the amount measured, once one character's lines
-//!   covered `LEARN_FRAC` of it.
+//! - below: not confirmed (lines missing, or the table too large).
+//!
+//! Nothing is learnt from it. Until 1.3.341 a level the table lacked got the amount measured;
+//! lines only show the least a level takes, and where a battle log missed most of a party's
+//! EXP, level 79 was taken for a small part of what it takes.
 //!
 //! Kept in `exp-tabelle-gelernt.json`. Not to be confused with the bar's factor for EXP/h
 //! (`expratio`): that one takes the table as given and sizes the lines by it.
@@ -46,10 +48,8 @@ pub const STRETCH_PX: u32 = 40;
 /// Longest time between two looks at the character within a stretch, and between two looks at
 /// its bar across which the bar may step.
 pub const GAP: f64 = 30.0;
-/// Share of a level a character's lines must cover to count for it, and to teach a level the
-/// table lacks.
+/// Share of a level a character's lines must cover to count for it.
 pub const MIN_FRAC: f64 = 0.1;
-pub const LEARN_FRAC: f64 = 0.2;
 /// How far the measured amount may lie from the table and still confirm it.
 pub const TOL: f64 = 0.03;
 /// Seconds a span for the market server lasts at least (it ends at the next step of the bar).
@@ -82,8 +82,6 @@ pub enum Check {
     Contradicted { char: String, measured: f64, dev: f64, frac: f64 },
     /// The lines show less: they miss kills, or the table is too large.
     Unconfirmed { char: String, dev: f64, frac: f64 },
-    /// Not in the table: learnt from the lines.
-    Learned { char: String, need: f64, frac: f64 },
 }
 
 /// A number for the tooltip, with the decimal mark of the player's language.
@@ -119,13 +117,6 @@ impl Check {
                 level,
                 char,
                 de(-dev * 100.0, 1),
-                de(*frac, 2)
-            ),
-            Check::Learned { char, need, frac } => trf!(
-                "Lv. {} steht nicht in der EXP-Tabelle: {} pro Level, gelernt aus dem Kampflog von {} ({} Level beobachtet).",
-                level,
-                mio(*need),
-                char,
                 de(*frac, 2)
             ),
         }
@@ -168,35 +159,18 @@ impl NeedBook {
         self.levels.get(&level)?.iter().filter(|(_, o)| o.frac >= min_frac).max_by(|a, b| a.1.need().total_cmp(&b.1.need())).map(|(c, o)| (c.clone(), *o))
     }
 
-    /// What the battle log says about the level's entry in `table`.
+    /// What the battle log says about the level's entry in `table` (`None` without one).
     pub fn check(&self, level: u32, table: &ExpTable) -> Option<Check> {
-        match need(table, level) {
-            Some(t) => {
-                let (char, o) = self.measured(level, MIN_FRAC)?;
-                let dev = o.need() / t as f64 - 1.0;
-                Some(if dev > TOL {
-                    Check::Contradicted { char, measured: o.need(), dev, frac: o.frac }
-                } else if dev >= -TOL {
-                    Check::Confirmed { char, dev, frac: o.frac }
-                } else {
-                    Check::Unconfirmed { char, dev, frac: o.frac }
-                })
-            }
-            None => self.measured(level, LEARN_FRAC).map(|(char, o)| Check::Learned { char, need: o.need(), frac: o.frac }),
-        }
-    }
-
-    /// `table` with the levels it lacks as learnt.
-    pub fn complete(&self, table: &ExpTable) -> ExpTable {
-        let mut t = table.clone();
-        for &level in self.levels.keys() {
-            if need(table, level).is_none() {
-                if let Some((_, o)) = self.measured(level, LEARN_FRAC) {
-                    t.insert(level, o.need().round() as u64);
-                }
-            }
-        }
-        t
+        let t = need(table, level)?;
+        let (char, o) = self.measured(level, MIN_FRAC)?;
+        let dev = o.need() / t as f64 - 1.0;
+        Some(if dev > TOL {
+            Check::Contradicted { char, measured: o.need(), dev, frac: o.frac }
+        } else if dev >= -TOL {
+            Check::Confirmed { char, dev, frac: o.frac }
+        } else {
+            Check::Unconfirmed { char, dev, frac: o.frac }
+        })
     }
 
     pub fn reset_all(&mut self) {
@@ -371,24 +345,17 @@ mod tests {
     }
 
     #[test]
-    fn a_level_the_table_lacks_is_learnt() {
-        // Level 48, taken out of the table here (until 1.3.217 the table began at 50); its real
-        // EXP here 11.4 M. OnlySage at 3,600 EXP a kill every 5 s with every line read.
+    fn a_level_the_table_lacks_is_not_taken_from_the_lines() {
+        // A battle log that shows one kill in fifty (a party member who only shares the EXP):
+        // its lines would make the level a fiftieth of what it takes.
         let mut table = default_base_table();
-        table.remove(&48);
-        let real = 11_400_000.0;
+        table.remove(&79);
         let mut book = NeedBook::default();
-        let mut p = Probe::default();
-        hunt(&mut p, &mut book, "OnlySage", 48, real, 3600.0, 5.0, 1.0, 1800.0, false);
-        assert!(book.check(48, &table).is_none(), "zu wenig vom Level gesehen");
-        assert_eq!(book.complete(&table).get(&48), None);
-        hunt(&mut p, &mut book, "OnlySage", 48, real, 3600.0, 5.0, 1.0, 2.0 * 3600.0, false);
-        let learnt = book.complete(&table);
-        let n = *learnt.get(&48).unwrap() as f64;
-        assert!((n / real - 1.0).abs() < 0.005, "{n}");
-        assert_eq!(learnt.get(&62), table.get(&62), "Tabelleneinträge bleiben");
-        assert!(book.check(48, &table).unwrap().text(48).starts_with("Lv. 48 steht nicht in der EXP-Tabelle: 11,4 M pro Level, gelernt aus dem Kampflog von OnlySage"));
-        // Kept across a restart.
+        hunt(&mut Probe::default(), &mut book, "Peta", 79, 896_248_000.0, 40_000.0, 2.0, 0.02, 24.0 * 3600.0, false);
+        let (_, o) = book.measured(79, MIN_FRAC).expect("observed");
+        assert!(o.need() < 30_000_000.0, "{}", o.need());
+        assert!(book.check(79, &table).is_none());
+        // What was observed is kept across a restart.
         let dir = std::env::temp_dir().join(format!("grindwatch_needbook_{}", std::process::id()));
         let path = dir.join("exp-tabelle-gelernt.json");
         book.save(&path).unwrap();
