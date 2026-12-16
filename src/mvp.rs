@@ -8,11 +8,15 @@
 //!   `…BOSSMON2` of `data\msgstringtable_ml.csv`, after a boss detector is used on a map):
 //!   "Boss monster 'Baphomet' will appear in 1 hours 20 minutes." and "Boss monster 'Baphomet'
 //!   will appear shortly.", in every language of the client. These tell the time to the minute.
-//! - The server's announcements, which no file of the client holds: their wording was not known
-//!   when this was written. Every line that names an MVP and is no player's chat, no pickup and
-//!   no damage line goes into `mvp-ansagen.csv` with its text, and one that says it appeared or
-//!   was defeated (the usual words of the client's languages, [`SPAWN_WORDS`], [`KILL_WORDS`])
-//!   moves its timer.
+//! - The server's announcements, which no file of the client holds. Seen so far (trackers'
+//!   `mvp-ansagen.csv`, 28./29.11.2026): "Maya, the master of the dungeon, emerges from the deep
+//!   darkness." when it appears, and the client's broadcast of a special drop, "[Name] has
+//!   obtained 'Amon Ra Card' from [Amon Ra].", which tells that it was just defeated. Every line
+//!   that names an MVP and is no player's chat or shout, no pickup and no damage line goes into
+//!   `mvp-ansagen.csv` with its text, and one that says it appeared or was defeated (the words
+//!   above and the usual ones of the client's languages, [`SPAWN_WORDS`], [`KILL_WORDS`]) moves
+//!   its timer. Until 1.3.342 "emerges" and the drop were not known, so no announcement the
+//!   trackers read ever started a timer.
 //!
 //! Per MVP the timer keeps when it last appeared and was last defeated, and when it appears
 //! next: as the boss alarm said (exact), or, once a defeat and the next appearance were both
@@ -144,21 +148,33 @@ fn alarms() -> &'static [Regex] {
 }
 
 /// Words of an announcement that an MVP appeared, in the client's languages.
-pub const SPAWN_WORDS: [&str; 14] = [
-    "appeared", "has appeared", "spawned", "has spawned", "arrived", "erschienen", "aufgetaucht", "apparu", "apparue", "aparecido", "apareceu", "muncul", "ortaya çıktı", "awakened",
+pub const SPAWN_WORDS: [&str; 16] = [
+    "emerges", "emerged", "appeared", "has appeared", "spawned", "has spawned", "arrived", "erschienen", "aufgetaucht", "apparu", "apparue", "aparecido", "apareceu", "muncul", "ortaya çıktı", "awakened",
 ];
 /// Words of an announcement that an MVP was defeated.
 pub const KILL_WORDS: [&str; 18] = [
     "defeated", "killed", "slain", "slayed", "destroyed", "vanquished", "besiegt", "getötet", "erledigt", "bezwungen", "vaincu", "tué", "derrotado", "derrotó", "matado", "dikalahkan", "öldürüldü", "yenildi",
 ];
 
-/// Whether a line is a player's chat ("Name : text", party and guild chat alike), a pickup or a
+/// Whether a line is a player's chat ("Name : text", party and guild chat alike) or shout
+/// ("Name's shout: text", also cut to "shou"), a pickup or a
 /// damage line of the battle log: those name MVPs ("WTS Baphomet Card", "You got Baphomet Doll",
 /// "[Baphomet] inflicted '345' damage.") without announcing anything.
 fn not_an_announcement(line: &str) -> bool {
     let l = line.to_lowercase();
     let chat = line.split_once(" : ").is_some_and(|(who, _)| (1..=40).contains(&who.trim().chars().count()));
-    chat || l.contains("you got") || l.contains("damage") || l.contains("inflicted") || l.contains("erhalten") && l.contains(" x ")
+    chat || l.contains("'s shou") || l.contains("’s shou") || l.contains("you got") || l.contains("damage") || l.contains("inflicted") || l.contains("erhalten") && l.contains(" x ")
+}
+
+/// Whether `line` (lower case) is the client's broadcast of a drop from `mvp`
+/// (`MSI_BROADCASTING_SPECIAL_ITEM_OBTAIN`: "[Name] has obtained 'Item' from [Monster]."): the
+/// MVP was just defeated. The closing bracket may be read as a letter ("[Amon Ral").
+fn dropped_by(line: &str, mvp: &str) -> bool {
+    line.contains("obtained")
+        && line.rsplit_once("from").is_some_and(|(_, src)| {
+            let (src, want) = (fold(src), fold(mvp));
+            src.starts_with(&want) && src.len() <= want.len() + 1
+        })
 }
 
 /// Whether `words` appear in `line` (lower case) as words.
@@ -210,7 +226,7 @@ pub fn read(line: &str) -> Option<Sighting> {
     let mvp = named_in(line)?;
     let l = line.to_lowercase();
     // "will appear" is the alarm's future, no appearance.
-    let kind = if says(&l, &KILL_WORDS) {
+    let kind = if says(&l, &KILL_WORDS) || dropped_by(&l, mvp) {
         Some(Kind::Killed)
     } else if says(&l, &SPAWN_WORDS) && !l.contains("will appear") {
         Some(Kind::Spawned)
@@ -532,6 +548,21 @@ mod tests {
         assert_eq!(kind("The Orc Lord stirs in the depths"), Some(("Orc Lord".into(), None)));
         // Not "Orc Lord" in "Orc Lordship", not Drake in "Drakes".
         assert_eq!(kind("Drakes have appeared"), None);
+    }
+
+    /// The lines the game showed, as the trackers read them (28./29.11.2026).
+    #[test]
+    fn the_servers_announcements_as_read() {
+        assert_eq!(kind("Maya, the master of the dungeon, emerges from the deep darkness."), Some(("Maya".into(), Some(Kind::Spawned))));
+        for l in ["[DeVerm**] has obtained 'Amon Ra Card' from [Amon Ra].", "[DeVerm**] has obtained 'Amon Ra Card' from [Amon Ral", "has obtained 'ArnonRaC' from [Amon Ra]."] {
+            assert_eq!(kind(l), Some(("Amon Ra".into(), Some(Kind::Killed))), "{l}");
+        }
+        // The same card from somewhere else says nothing about the MVP.
+        assert_eq!(kind("[DeVerm**] has obtained 'Amon Ra Card' from [Old Card Album]."), Some(("Amon Ra".into(), None)));
+        // Players' shouts, also ones that use the announcement's words.
+        assert_eq!(read("Nyarumist's Shout: S> Orc Hero Card or trade against Dracula card"), None);
+        assert_eq!(read("Fake Orc Hero's shou What is real? The strong one is the real one."), None);
+        assert_eq!(read("Bob's shout: Maya appeared!"), None);
     }
 
     #[test]
