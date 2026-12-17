@@ -154,6 +154,7 @@ impl ClipsUi {
             (Kind::Kill, Some(v)) => trf!("{}: Kill an {}", clip.char, v),
             (Kind::Beteiligt, Some(v)) => trf!("{}: beteiligt an {}", clip.char, v),
             (Kind::Kampf, Some(v)) => trf!("{}: Kampf gegen {}", clip.char, v),
+            (Kind::Aufnahme, _) => trf!("{}: WoE-Aufnahme", clip.char),
             _ => clip.char.clone(),
         }
     }
@@ -373,7 +374,7 @@ impl App {
     /// WoE clips. The word is the same in every language; its dot sits right of it.
     pub(super) fn woe_button(ui: &mut egui::Ui, active: bool) -> egui::Response {
         let failed = deathclip::state().last_woe.is_some_and(|(_, f)| f);
-        let tip = tr!("WoE-Clips: jeder Kampf deiner Chars gegen einen Spieler im WoE, aus dem Fenster des Chars");
+        let tip = tr!("WoE-Clips: das ganze WoE jedes Chars auf einer WoE-Map, aus seinem Fenster");
         let word = ui.painter().layout_no_wrap("WoE".to_string(), semi(12.0), Color32::PLACEHOLDER);
         let (pad, castle, gap) = (5.0, 16.0, 4.0);
         let width = pad + castle + gap + word.size().x + 11.0;
@@ -580,14 +581,12 @@ impl App {
             });
             ui.add_space(8.0);
             let on = deathclip::woe_enabled();
-            if Self::switch_row(ui, on, tr!("Kämpfe gegen Spieler im WoE automatisch aufnehmen")) {
+            if Self::switch_row(ui, on, tr!("Das WoE automatisch aufnehmen")) {
                 deathclip::set_woe_enabled(!on);
                 let _ = grindwatch::config::save_woe_clips(&grindwatch::config::config_path(), !on);
             }
             ui.add_space(4.0);
-            Self::length_row(ui, Page::Woe);
-            ui.add_space(4.0);
-            note(ui, tr!("Im WoE zeigt das Spiel kein Kampflog, keine Schadenszahlen und keine HP. Zu sehen ist dort nur, wie ein Spieler fällt (die Todesanimation). Eine Erkennung dafür ist in Arbeit; bis sie fertig ist, entsteht im WoE noch kein Clip."), 12.0, WARN);
+            note(ui, tr!("Sobald ein Char auf einer WoE-Map steht, nimmt Grindwatch sein Fenster auf, in Stücken von 30 Sekunden, bis er die Map verlässt. Im WoE gibt es kein Kampflog, keine Schadenszahlen und keine HP, nur die Todesanimation. Clips nur von fallenden Spielern kommen, sobald die Erkennung dieser Animation an echten WoE-Aufnahmen geprüft ist."), 12.0, WARN);
             ui.add_space(4.0);
             let (text, color) = Self::recording_line(deathclip::woe_enabled());
             note(ui, &text, 12.5, color);
@@ -598,7 +597,7 @@ impl App {
                 note(ui, text, 12.5, if *failed { BAD } else { GOOD });
             }
             ui.add_space(2.0);
-            note(ui, &trf!("Minimierte Fenster zeigen nichts, Ton gibt es keinen. Es bleiben die letzten {} Clips.", deathclip::KEEP_WOE), 11.5, MUTED);
+            note(ui, &trf!("Minimierte Fenster zeigen nichts, Ton gibt es keinen. Es bleiben die letzten {} Stücke (etwa 2,5 Stunden eines Chars).", deathclip::KEEP_PIECES), 11.5, MUTED);
         });
         self.woe.player_card(ui);
         ui.add_space(10.0);

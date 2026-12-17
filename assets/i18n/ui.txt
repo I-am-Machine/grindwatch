@@ -2675,20 +2675,20 @@ en: No clip ({}): {}
 fr: Pas de clip ({}) : {}
 es: Sin clip ({}): {}
 
-de: WoE-Clips: jeder Kampf deiner Chars gegen einen Spieler im WoE, aus dem Fenster des Chars
-en: WoE clips: every fight of your chars against a player in WoE, from the char's window
-fr: Clips de WoE : chaque combat de tes persos contre un joueur en WoE, depuis la fenêtre du perso
-es: Clips de WoE: cada combate de tus pjs contra un jugador en la WoE, desde la ventana del pj
+de: WoE-Clips: das ganze WoE jedes Chars auf einer WoE-Map, aus seinem Fenster
+en: WoE clips: the whole WoE of each of your characters on a WoE map, from its own window
+fr: Clips de WoE : toute la WoE de chacun de tes personnages sur une carte de WoE, depuis sa propre fenêtre
+es: Clips de WoE: toda la WoE de cada uno de tus personajes en un mapa de WoE, desde su propia ventana
 
 de: Länge vor dem letzten Treffer:
 en: Length before the last hit:
 fr: Durée avant le dernier coup :
 es: Duración antes del último golpe:
 
-de: Kämpfe gegen Spieler im WoE automatisch aufnehmen
-en: Record fights against players in WoE automatically
-fr: Enregistrer automatiquement les combats contre des joueurs en WoE
-es: Grabar automáticamente los combates contra jugadores en la WoE
+de: Das WoE automatisch aufnehmen
+en: Record the WoE automatically
+fr: Enregistrer automatiquement la WoE
+es: Grabar la WoE automáticamente
 
 de: {}: Kampf gegen {}
 en: {}: fight against {}
@@ -3238,7 +3238,22 @@ en: {} guild emblems known. {} game windows on WoE maps are being watched, sound
 fr: {} emblèmes de guilde connus. {} fenêtres de jeu sur des maps WoE sont surveillées, sons jusqu'ici : {}.
 es: {} emblemas de gremio conocidos. Se vigilan {} ventanas de juego en mapas de WoE, sonidos hasta ahora: {}.
 
-de: Im WoE zeigt das Spiel kein Kampflog, keine Schadenszahlen und keine HP. Zu sehen ist dort nur, wie ein Spieler fällt (die Todesanimation). Eine Erkennung dafür ist in Arbeit; bis sie fertig ist, entsteht im WoE noch kein Clip.
-en: In the WoE the game shows no battle log, no damage numbers and no HP. All you can see there is a player falling (the death animation). Recognising it is in the works; until it's done, no clip is made in the WoE.
-fr: En WoE, le jeu n'affiche ni journal de combat, ni chiffres de dégâts, ni PV. On n'y voit que la chute d'un joueur (l'animation de mort). Sa reconnaissance est en cours ; d'ici là, aucun clip n'est créé en WoE.
-es: En la WoE el juego no muestra registro de combate, ni números de daño, ni PV. Allí solo se ve cómo cae un jugador (la animación de muerte). Su reconocimiento está en marcha; hasta que esté listo, en la WoE no se crea ningún clip.
+de: Sobald ein Char auf einer WoE-Map steht, nimmt Grindwatch sein Fenster auf, in Stücken von 30 Sekunden, bis er die Map verlässt. Im WoE gibt es kein Kampflog, keine Schadenszahlen und keine HP, nur die Todesanimation. Clips nur von fallenden Spielern kommen, sobald die Erkennung dieser Animation an echten WoE-Aufnahmen geprüft ist.
+en: As soon as a character stands on a WoE map, Grindwatch records its window in pieces of 30 seconds until it leaves the map. In the WoE there is no battle log, no damage numbers and no HP, only the death animation. Clips of falling players alone come once recognising that animation has been checked on real WoE recordings.
+fr: Dès qu'un personnage se trouve sur une carte de WoE, Grindwatch enregistre sa fenêtre par morceaux de 30 secondes jusqu'à ce qu'il quitte la carte. En WoE il n'y a ni journal de combat, ni chiffres de dégâts, ni PV, seulement l'animation de mort. Les clips des seuls joueurs qui tombent viendront dès que la reconnaissance de cette animation aura été vérifiée sur de vrais enregistrements de WoE.
+es: En cuanto un personaje está en un mapa de WoE, Grindwatch graba su ventana en trozos de 30 segundos hasta que sale del mapa. En la WoE no hay registro de combate, ni números de daño, ni PV, solo la animación de muerte. Los clips solo de jugadores que caen llegarán cuando el reconocimiento de esa animación esté comprobado en grabaciones reales de WoE.
+
+de: Minimierte Fenster zeigen nichts, Ton gibt es keinen. Es bleiben die letzten {} Stücke (etwa 2,5 Stunden eines Chars).
+en: Minimised windows show nothing, there is no sound. The last {} pieces stay (about 2.5 hours of one character).
+fr: Les fenêtres réduites ne montrent rien, il n'y a pas de son. Les {} derniers morceaux sont gardés (environ 2 h 30 d'un personnage).
+es: Las ventanas minimizadas no muestran nada, no hay sonido. Se guardan los últimos {} trozos (unas 2,5 horas de un personaje).
+
+de: {}: WoE-Aufnahme
+en: {}: WoE recording
+fr: {} : enregistrement de WoE
+es: {}: grabación de WoE
+
+de: WoE-Aufnahme von {}
+en: WoE recording of {}
+fr: Enregistrement de WoE de {}
+es: Grabación de WoE de {}

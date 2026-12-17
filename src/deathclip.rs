@@ -1,11 +1,12 @@
 //! Clips of the game windows, written by themselves when something happens (each kind off until
 //! the player turns it on on its page):
 //! - Todes-Clips (the skull at the top): when a character dies, the seconds before it.
-//! - WoE-Clips (the castle with "WoE" at the top): every fight of one of the player's characters with a
-//!   player on a map of the War of Emperium, see `WoeWatch`: the seconds before its last hit on him
-//!   and `FIGHT_AFTER` after it, where his fall shows when he fell. The game does not tell reliably
-//!   whether a player fell (its line "Du hast X kampfunfähig gemacht" may never come, and nothing
-//!   tells of a player who falls to someone else), so the fight and not the fall makes the clip.
+//! - WoE-Clips (the castle with "WoE" at the top): the whole War of Emperium of every character on a
+//!   map of it, in pieces of `PIECE_SECS` (`woeclips\aufnahme\`, see `woe_lines`). In the WoE the
+//!   game shows no battle log, no damage numbers and no HP, only a player falling (the user,
+//!   13.12. and 16.12.2026: only the death animation may count), so no chat line makes a WoE clip;
+//!   clips of the falls alone come once a recognition of the death animation is proven on these
+//!   recordings. `WoeWatch` (fights from damage lines, 1.3.299) is no longer used for it.
 //!
 //! How many seconds before the event a clip holds is set on each page (`MIN_SECS` to `MAX_SECS`);
 //! `AFTER_SECS` (a death) or `FIGHT_AFTER` (a fight) after it come along. The clips go to `todesclips\` and `woeclips\` in the data
@@ -46,6 +47,12 @@ pub const FIGHT_MERGE: f64 = 3.0;
 /// a War of Emperium brings many fights).
 pub const KEEP: usize = 100;
 pub const KEEP_WOE: usize = 200;
+/// The WoE recording: pieces of this many seconds, and how many of them stay (300 = 2.5 hours of
+/// one character, about 10 MB each).
+pub const PIECE_SECS: f64 = 30.0;
+pub const KEEP_PIECES: usize = 300;
+/// A piece left shorter than this when the character leaves the map is not written.
+const PIECE_MIN: f64 = 3.0;
 /// Pictures a clip needs at least (half a second).
 #[cfg_attr(not(windows), allow(dead_code))]
 const MIN_PICTURES: usize = 5;
@@ -59,7 +66,8 @@ static WOE_SECS: AtomicU32 = AtomicU32::new(WOE_SECS_DEFAULT);
 fn update_recording() {
     // A fight's end is seen `FIGHT_GAP` after its last hit and its clip reaches `FIGHT_AFTER` past
     // it; 5 s more for a tick that comes late.
-    let keep = DEATH_SECS.load(Ordering::Relaxed).max(WOE_SECS.load(Ordering::Relaxed)) as f64 + FIGHT_GAP + FIGHT_AFTER + 5.0;
+    // The WoE recording writes a piece every `PIECE_SECS`, a tick or a few late.
+    let keep = (DEATH_SECS.load(Ordering::Relaxed).max(WOE_SECS.load(Ordering::Relaxed)) as f64 + FIGHT_GAP + FIGHT_AFTER + 5.0).max(PIECE_SECS + 15.0);
     os::set_keep(keep);
     os::set_running(enabled() || woe_enabled());
 }
@@ -116,6 +124,8 @@ pub enum Kind {
     Beteiligt,
     /// The character fought a player (hit him) until the last hit, on a WoE map.
     Kampf,
+    /// A piece of the recording of a character's whole War of Emperium (`woe_lines`).
+    Aufnahme,
 }
 
 impl Kind {
@@ -150,7 +160,9 @@ pub struct Clip {
 
 impl Clip {
     fn folder(&self) -> PathBuf {
-        if self.kind.woe() {
+        if self.kind == Kind::Aufnahme {
+            pieces_dir()
+        } else if self.kind.woe() {
             woe_dir()
         } else {
             dir()
@@ -208,6 +220,11 @@ pub fn dir() -> PathBuf {
 /// The folder of the WoE clips, in the data folder.
 pub fn woe_dir() -> PathBuf {
     data().join("woeclips")
+}
+
+/// The folder of the WoE recording's pieces.
+pub fn pieces_dir() -> PathBuf {
+    woe_dir().join("aufnahme")
 }
 
 fn unix_now() -> f64 {
@@ -341,23 +358,59 @@ impl WoeWatch {
     }
 }
 
-/// The lines of one tick of a character's chat windows (its hits and the players it knocked
-/// down) and its map: with the WoE switch on, its fights become clips (`WoeWatch`). Called every
-/// tick of every character while the switch is on, so a fight ends also when no line comes.
-pub fn woe_lines(char: &str, map: Option<&str>, hwnd: isize, unix: f64, hits: &[Hit], slain: &[String]) {
+/// The recording of a character's War of Emperium: its window, its map and where the piece being
+/// recorded started.
+struct Piece {
+    char: String,
+    hwnd: isize,
+    map: Option<String>,
+    start: f64,
+}
+
+/// The pieces a tick asks for: (character, window, map, from, to).
+type Cut = (String, isize, Option<String>, f64, f64);
+
+/// One tick of a character: while it stands on a map of the War of Emperium (`siege`) its window is
+/// written in pieces of `PIECE_SECS`; leaving the map (or another window for the name) ends the
+/// piece being recorded.
+fn pieces_tick(open: &mut Vec<Piece>, char: &str, map: Option<&str>, hwnd: isize, unix: f64, siege: bool) -> Vec<Cut> {
+    let mut out = Vec::new();
+    if let Some(i) = open.iter().position(|p| p.char == char) {
+        let p = &open[i];
+        if !siege || p.hwnd != hwnd {
+            if unix - p.start >= PIECE_MIN {
+                out.push((p.char.clone(), p.hwnd, p.map.clone(), p.start, unix));
+            }
+            open.remove(i);
+        }
+    }
+    if !siege {
+        return out;
+    }
+    match open.iter_mut().find(|p| p.char == char) {
+        Some(p) if unix - p.start >= PIECE_SECS => {
+            out.push((p.char.clone(), p.hwnd, p.map.clone(), p.start, unix));
+            p.start = unix;
+            p.map = map.map(String::from);
+        }
+        Some(_) => {}
+        None => open.push(Piece { char: char.to_string(), hwnd, map: map.map(String::from), start: unix }),
+    }
+    out
+}
+
+/// One tick of a character (with the WoE switch on, every tick of every character): on a map of
+/// the War of Emperium its window is recorded (`pieces_tick`). The chat lines (`hits`, `slain`)
+/// make no clip: in the WoE only the death animation counts.
+pub fn woe_lines(char: &str, map: Option<&str>, hwnd: isize, unix: f64, _hits: &[Hit], _slain: &[String]) {
     if !woe_enabled() {
         return;
     }
-    static WATCH: Mutex<Option<WoeWatch>> = Mutex::new(None);
+    static OPEN: Mutex<Vec<Piece>> = Mutex::new(Vec::new());
     let siege = map.is_some_and(crate::mapnames::is_siege);
-    let made = {
-        let mut w = WATCH.lock().unwrap_or_else(|e| e.into_inner());
-        w.get_or_insert_with(WoeWatch::default).tick(char, hwnd, unix, siege, hits, slain, |name| crate::lootmap::monster_names().iter().any(|m| m.eq_ignore_ascii_case(name)))
-    };
-    let before = WOE_SECS.load(Ordering::Relaxed) as f64;
-    for m in made {
-        let after = if m.kind == Kind::Kill { AFTER_SECS } else { FIGHT_AFTER };
-        send(Event { kind: m.kind, char: m.char, map: map.map(String::from), unix: m.at, cause: None, victim: Some(m.victims), hwnd: Some(m.hwnd), before, after });
+    let cuts = pieces_tick(&mut OPEN.lock().unwrap_or_else(|e| e.into_inner()), char, map, hwnd, unix, siege);
+    for (char, hwnd, map, from, to) in cuts {
+        send(Event { kind: Kind::Aufnahme, char, map, unix: from, cause: None, victim: None, hwnd: Some(hwnd), before: 0.0, after: to - from });
     }
 }
 
@@ -432,13 +485,18 @@ pub fn clip_stem(died: f64, char: &str) -> String {
 /// One event's clip out of the recording of its window.
 fn record(e: Event) {
     let woe = e.kind.woe();
-    let folder = if woe { woe_dir() } else { dir() };
+    let folder = match e.kind {
+        Kind::Aufnahme => pieces_dir(),
+        _ if woe => woe_dir(),
+        _ => dir(),
+    };
     set(|s| s.busy = Some(trf!("Clip von {} wird geschrieben …", e.char)));
     let _ = std::fs::create_dir_all(&folder);
     let names = match (&e.kind, &e.victim) {
         (Kind::Kill, Some(v)) => format!("{}_Kill_{}", e.char, v),
         (Kind::Beteiligt, Some(v)) => format!("{}_beteiligt_{}", e.char, v),
         (Kind::Kampf, Some(v)) => format!("{}_Kampf_{}", e.char, v),
+        (Kind::Aufnahme, _) => format!("{}_WoE", e.char),
         _ => e.char.clone(),
     };
     let mut stem = clip_stem(e.unix, &names);
@@ -457,6 +515,7 @@ fn record(e: Event) {
         (Kind::Kill, Some(v)) => trf!("Kill von {} an {}", e.char, v),
         (Kind::Beteiligt, Some(v)) => trf!("{} beteiligt an {}", e.char, v),
         (Kind::Kampf, Some(v)) => trf!("{} gegen {}", e.char, v),
+        (Kind::Aufnahme, _) => trf!("WoE-Aufnahme von {}", e.char),
         _ => e.char.clone(),
     };
     match made {
@@ -465,7 +524,7 @@ fn record(e: Event) {
             if let Ok(text) = serde_json::to_string_pretty(&clip) {
                 let _ = std::fs::write(folder.join(format!("{stem}.json")), text);
             }
-            prune(&folder, if woe { KEEP_WOE } else { KEEP });
+            prune(&folder, if e.kind == Kind::Aufnahme { KEEP_PIECES } else if woe { KEEP_WOE } else { KEEP });
             outcome(&folder, woe, trf!("Clip gespeichert: {} ({})", what, chrono::Local::now().format("%H:%M")), false);
         }
         Err(os::ClipError::NoPictures(n)) => {
@@ -503,7 +562,10 @@ pub fn clips() -> Vec<Clip> {
 
 /// The WoE clips, newest first.
 pub fn woe_clips() -> Vec<Clip> {
-    clips_in(&woe_dir())
+    let mut all = clips_in(&woe_dir());
+    all.extend(clips_in(&pieces_dir()));
+    all.sort_by(|a, b| b.died.total_cmp(&a.died));
+    all
 }
 
 /// Removes a clip: its json and its video (unless another clip plays out of the same video).
@@ -844,6 +906,30 @@ mod tests {
         let old = r#"{"char":"A","map":null,"died":1.0,"cause":null,"video":"a.mp4","start":0.0,"secs":17.0,"place":{"window":{"x":0,"y":0,"w":1,"h":1},"monitor":{"x":0,"y":0,"w":1,"h":1},"primary":true,"visible":1.0}}"#;
         let old: Clip = serde_json::from_str(old).unwrap();
         assert_eq!((old.char.as_str(), old.kind), ("A", Kind::Tod));
+    }
+
+    #[test]
+    fn the_woe_is_recorded_in_pieces_while_on_a_siege_map() {
+        let mut open = Vec::new();
+        let m = Some("prtg_cas01");
+        // Off the WoE maps nothing.
+        assert!(pieces_tick(&mut open, "A", Some("prontera"), 1, 0.0, false).is_empty());
+        assert!(open.is_empty());
+        // On one: a piece every PIECE_SECS.
+        assert!(pieces_tick(&mut open, "A", m, 1, 10.0, true).is_empty());
+        assert!(pieces_tick(&mut open, "A", m, 1, 39.0, true).is_empty());
+        assert_eq!(pieces_tick(&mut open, "A", m, 1, 40.0, true), vec![("A".to_string(), 1, m.map(String::from), 10.0, 40.0)]);
+        // Another character has its own.
+        assert!(pieces_tick(&mut open, "B", m, 2, 41.0, true).is_empty());
+        // Leaving the map ends the piece being recorded.
+        assert_eq!(pieces_tick(&mut open, "A", Some("prontera"), 1, 55.0, false), vec![("A".to_string(), 1, m.map(String::from), 40.0, 55.0)]);
+        assert_eq!(open.len(), 1);
+        // A new window for the name: the old piece ends, a new one starts.
+        assert!(pieces_tick(&mut open, "B", m, 2, 42.0, true).is_empty());
+        assert_eq!(pieces_tick(&mut open, "B", m, 3, 60.0, true), vec![("B".to_string(), 2, m.map(String::from), 41.0, 60.0)]);
+        // A piece shorter than PIECE_MIN is not written.
+        assert!(pieces_tick(&mut open, "B", None, 3, 61.0, false).is_empty());
+        assert!(open.is_empty());
     }
 
     fn dealt(victim: &str) -> Hit {
