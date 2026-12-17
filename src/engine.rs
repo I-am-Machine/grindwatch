@@ -7517,7 +7517,8 @@ impl Engine {
                 if let Some(c) = self.clients.get_mut(&id) {
                     c.basic_ocr_at = now;
                 }
-                let read = grindwatch::basicinfo::parse(&lines);
+                // Where OCR does not make it out (its title covered), its pixels may.
+                let read = grindwatch::basicinfo::parse(&lines).or_else(|| grindwatch::basicinfo::read_unnamed(&grindwatch::basicinfo::undim(&img)));
                 (lines, read)
             }
         };
@@ -7554,7 +7555,19 @@ impl Engine {
         // a client without a name (after a restart of the tracker), it is the one confirmed name
         // of this player whose run stands at that level and ends so, if there is only one. Never
         // a new name, and never on a client whose name is settled.
+        // First the pixels that are in sight, exact and at their place in the window
+        // (`basicinfo::covered_names`); OCR's read of the rest only where they say nothing.
+        let fitted: Option<String> = match (&read, &pixel, level_px) {
+            (Some(b), Some(None | Some(None)), Some(Some(level))) if !blank => {
+                let names = self.shared.lock().unwrap().names.names.clone();
+                let fits = grindwatch::basicinfo::covered_names(&px, b.short, &names);
+                let (own, open) = self.clients.get(&id).map_or((None, true), |c| (c.name.as_deref(), c.confirm || c.name.is_none()));
+                names::settle_covered(&fits, own, open, level, |n| self.level_runs.runs.get(n).map(|r| r.level))
+            }
+            _ => None,
+        };
         let covered: Option<String> = match (&read, &pixel, level_px) {
+            _ if fitted.is_some() => fitted.clone(),
             (Some(b), Some(None), Some(Some(level))) => {
                 let own = self.clients.get(&id).filter(|c| c.confirm && c.level == Some(level)).and_then(|c| c.name.clone()).filter(|n| names::covered_start(&b.name, n));
                 let open = self.clients.get(&id).is_some_and(|c| c.confirm || c.name.is_none());
@@ -7578,6 +7591,7 @@ impl Engine {
                 Some(Some(class)) => Some((names::stand_in(Some(class)), true)),
                 _ => None,
             },
+            (Some(_), _) if fitted.is_some() => fitted.clone().map(|name| (name, false)),
             // OCR's first row under the title is the class when the name row was lost: no name.
             (Some(b), Some(None)) if names::plausible(&b.name) && !grindwatch::classes::is_class_read(&b.name) => Some((b.name.clone(), false)),
             (Some(_), Some(None)) if covered.is_some() => covered.clone().map(|name| (name, false)),
@@ -7591,7 +7605,7 @@ impl Engine {
             None => "-".to_string(),
         };
         let pixel_text = match &covered {
-            Some(n) if matches!(named, Some((_, false))) && named.as_ref().is_some_and(|(taken, _)| taken == n) => format!("{pixel_text}; Anfang des Namens verdeckt, der Rest passt zu „{n}“ auf derselben Stufe"),
+            Some(n) if matches!(named, Some((_, false))) && named.as_ref().is_some_and(|(taken, _)| taken == n) => format!("{pixel_text}; Name teils verdeckt, der sichtbare Teil passt nur zu „{n}“ auf dieser Stufe"),
             _ => pixel_text,
         };
         let level_from = match level_px {

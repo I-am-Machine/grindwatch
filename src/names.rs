@@ -372,6 +372,25 @@ pub fn covered_start(read: &str, kept: &str) -> bool {
     })
 }
 
+/// Which of the characters `fits` whose names fit what is in sight of a partly covered name
+/// (`basicinfo::covered_names`) the client shows. A client with a settled name keeps it and takes
+/// no other (`open` false: only `own`). One that waits for its name (back from a loading screen or
+/// the login, after a restart) takes the only one that fits, of several the only one whose run
+/// (`run_level`) stands at the `level` shown. Never one whose level was higher already: levels
+/// never fall.
+pub fn settle_covered(fits: &[String], own: Option<&str>, open: bool, level: u32, run_level: impl Fn(&str) -> Option<u32>) -> Option<String> {
+    if !open {
+        return own.filter(|o| fits.iter().any(|f| f == o)).map(str::to_string);
+    }
+    let fits: Vec<&String> = fits.iter().filter(|n| run_level(n).is_none_or(|l| l <= level)).collect();
+    if let [one] = fits[..] {
+        return Some(one.clone());
+    }
+    let mut same = fits.into_iter().filter(|n| run_level(n) == Some(level));
+    let one = same.next()?;
+    same.next().is_none().then(|| one.clone())
+}
+
 /// The name a character goes by whose name the game draws as nothing (`blank_header`,
 /// `basicinfo::blank_name`): its class in brackets, "(Blacksmith)", where the character window
 /// shows it, else "(ohne Namen)" in the tracker's language. Never a name of its own: a real name
@@ -1255,6 +1274,29 @@ fn serif_i(g: &Glyph) -> bool {
 mod tests {
     use super::*;
     use crate::imageops::load_png_rgba;
+
+    /// A partly covered name is one of the player's only when one fits, at a level it can have.
+    #[test]
+    fn covered_names_settled() {
+        let fits = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let runs = |n: &str| match n {
+            "Knight2" => Some(40),
+            "Knight3" => Some(55),
+            _ => None,
+        };
+        let one = fits(&["Knight2"]);
+        let two = fits(&["Knight2", "Knight3"]);
+        assert_eq!(settle_covered(&one, None, true, 40, runs).as_deref(), Some("Knight2"));
+        assert_eq!(settle_covered(&one, None, true, 43, runs).as_deref(), Some("Knight2"), "levelled without the tracker");
+        assert_eq!(settle_covered(&one, None, true, 39, runs), None, "levels never fall");
+        assert_eq!(settle_covered(&two, None, true, 55, runs).as_deref(), Some("Knight3"));
+        assert_eq!(settle_covered(&two, Some("Knight2"), true, 60, runs), None, "two may be it");
+        assert_eq!(settle_covered(&fits(&["Newbie"]), None, true, 7, runs).as_deref(), Some("Newbie"), "no run yet");
+        // A settled client keeps its own name and takes no other.
+        assert_eq!(settle_covered(&two, Some("Knight2"), false, 40, runs).as_deref(), Some("Knight2"));
+        assert_eq!(settle_covered(&one, Some("Knight3"), false, 55, runs), None);
+        assert_eq!(settle_covered(&[], Some("Knight2"), true, 40, runs), None);
+    }
 
     /// The hotkey bar over the first letter of the character window (Mafioso, 19.11.2026): OCR's
     /// read of the rest keeps the name the window had, and only that.

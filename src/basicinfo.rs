@@ -510,7 +510,7 @@ pub fn pixel_name(img: &Rgba, short: bool) -> Option<Option<String>> {
     let ink = &crate::uifont::is_black;
     if !short {
         // The title in the client's language; the name stands at the same place under each.
-        let (pen, top) = title_at(img)?;
+        let (pen, top) = anchor(img)?;
         let mut reads: Vec<String> = NAME_FROM_TITLE.1.iter().filter_map(|dy| crate::uifont::read_name(img, pen + NAME_FROM_TITLE.0, top + dy, w, ink)).collect();
         reads.dedup();
         return Some(match reads.as_slice() {
@@ -520,9 +520,146 @@ pub fn pixel_name(img: &Rgba, short: bool) -> Option<Option<String>> {
     }
     // The ring of the left button (its window origin is `FROM_BUTTON` from it): the name starts
     // after it, its cell top a few rows above the ring's top.
+    let (rx, ry) = short_ring(img)?;
+    // Only the title bar itself: the reader wants the row above the letters' cell blank, and
+    // that is the game's world behind the window. In a dark dungeon it is black, black is ink,
+    // and no name read: HolyMorningStar in Clock Tower B1F and -Sandra- on 16./17.12.2026 waited
+    // up to 7 minutes for their names after a loading screen, until something lighter stood there.
+    let mut bar = img.clone();
+    for y in 0..(ry + SHORT_BAR_TOP).clamp(0, img.h as i32) as u32 {
+        for x in 0..img.w {
+            let i = ((y * img.w + x) * 4) as usize;
+            bar.data[i..i + 3].fill(255);
+        }
+    }
+    Some(crate::uifont::read_name_line(&bar, (rx + 12, w), (ry - 6, ry + 3), ink).map(|r| r.0))
+}
+
+/// The short window's title bar starts this many rows below the ring of its left button.
+const SHORT_BAR_TOP: i32 = -4;
+/// The pen and the cell top of the name in the short window, from the ring of its left button
+/// (`basicinfo_short_exact.png`, HolyMorningStar's window of 17.12.2026).
+const SHORT_NAME_PEN: (i32, i32) = (14, -4);
+
+/// The top left of the ring of the button at the left end of the title bar.
+fn short_ring(img: &Rgba) -> Option<(i32, i32)> {
     let (ox, oy) = windows(img).into_iter().next()?;
-    let (rx, ry) = (ox - FROM_BUTTON.0, oy - FROM_BUTTON.1);
-    Some(crate::uifont::read_name_line(img, (rx + 12, w), (ry - 6, ry + 3), ink).map(|r| r.0))
+    Some((ox - FROM_BUTTON.0, oy - FROM_BUTTON.1))
+}
+
+/// How many letters at the start of the title may be covered for [`anchor`] to find it by the
+/// rest (at least one of its first word stays, so "Item Information" is never this window).
+const TITLE_COVERED: usize = 4;
+/// The label of the level row ("Base Lv.") from the pen and cell top of the title: how far its
+/// pen may be off, and its cell top, rows from and to.
+const BASE_FROM_TITLE: (i32, (i32, i32)) = (4, (80, 90));
+
+/// The pen and cell top of the full window's title, as [`title_at`], and also where another
+/// window of the game covers its first letters ([`TITLE_COVERED`]): found by the rest of it, where
+/// the level row stands at its place below. What stands in the window is then read as always.
+fn anchor(img: &Rgba) -> Option<(i32, i32)> {
+    title_at(img).or_else(|| {
+        let (_, (base_pen, base_top)) = base_label(img)?;
+        let tops = (base_top - BASE_FROM_TITLE.1 .1, base_top - BASE_FROM_TITLE.1 .0 + 1);
+        TITLES.iter().find_map(|t| {
+            let first = t.chars().take_while(|c| *c != ' ').count();
+            (1..=TITLE_COVERED.min(first - 1)).find_map(|n| {
+                let cut = t.char_indices().nth(n)?.0;
+                let gone = crate::uifont::width(&t[..cut])?;
+                let pens = (base_pen - BASE_FROM_TITLE.0 + gone, base_pen + BASE_FROM_TITLE.0 + gone + 1);
+                crate::uifont::find(img, &t[cut..], pens, tops, &crate::uifont::is_black).map(|(pen, top)| (pen - gone, top))
+            })
+        })
+    })
+}
+
+/// The least of a name that has to be in sight for [`covered_names`]: this many characters, and
+/// half of them.
+const SHOWN_LEAST: usize = 4;
+/// Rows of the name's 14 that a column of something else fills where a window's side stands.
+const COVER_EDGE: i32 = 10;
+
+/// Which of `names` (the player's characters) the window shows where something covers a part of
+/// the name's row, so that it does not read as a whole: another window of the game over its first
+/// letters, the cursor on it. The covered columns show colours the window itself has not (its
+/// inside is white, its title bar light blue, its letters black); in the free columns beside them
+/// every pixel has to be the name's, drawn at its own place in the window (but for the inside of
+/// the window that lies over it), with at least [`SHOWN_LEAST`] characters and half of the name
+/// in sight. Every name that fits what is in sight comes back, a longer one with less than half
+/// of it too ("-San" of "-Sandra-" may as well be "-Sanglrar"): the caller tells them apart. I-Sell-to-Vendor stood without
+/// a name from 08:24 to 13:00 on 17.12.2026: back from the login with the inventory over its "I",
+/// the rest to be seen all the time. A name not among `names` is never made up from its rest.
+pub fn covered_names(img: &Rgba, short: bool, names: &[String]) -> Vec<String> {
+    let ink = &crate::uifont::is_black;
+    // Where the name's pen and cell top may be, the rows to look for a cover in (from the cell
+    // top), and the least light of the window's own ground.
+    let (places, rows, ground): (Vec<(i32, i32)>, (i32, i32), u8) = if short {
+        let Some((rx, ry)) = short_ring(img) else { return Vec::new() };
+        // Not the bar's top edge, a darker line.
+        (vec![(rx + SHORT_NAME_PEN.0, ry + SHORT_NAME_PEN.1)], (1, crate::uifont::CELL as i32), 0x90)
+    } else {
+        let Some((pen, top)) = anchor(img) else { return Vec::new() };
+        (NAME_FROM_TITLE.1.iter().map(|dy| (pen + NAME_FROM_TITLE.0, top + dy)).collect(), (0, crate::uifont::CELL as i32), 250)
+    };
+    let mut out: Vec<String> = Vec::new();
+    let mut enough = false;
+    for (pen, top) in places {
+        if top < 0 || top + rows.1 > img.h as i32 {
+            continue;
+        }
+        // The free runs of columns, each with whether the cover before it has an upright edge
+        // (a window's side, not the cursor's outline).
+        let mut runs: Vec<((i32, i32), bool)> = Vec::new();
+        let (mut open, mut edge) = (None, false);
+        for x in 0..=img.w as i32 {
+            let (mut cover, mut solid) = (x == img.w as i32, 0);
+            if !cover {
+                for y in top + rows.0..top + rows.1 {
+                    let p = img.px(x as u32, y as u32);
+                    let black = crate::uifont::is_black(p);
+                    let other = !black && p[..3].iter().any(|&c| c < ground);
+                    cover |= other;
+                    solid += (other || black) as i32;
+                }
+            }
+            match (cover, open) {
+                (false, None) => open = Some(x),
+                (true, Some(from)) => {
+                    runs.push(((from, x), std::mem::take(&mut edge)));
+                    open = None;
+                }
+                _ => {}
+            }
+            edge |= cover && solid >= COVER_EDGE;
+        }
+        for n in names {
+            let shown: Vec<Option<usize>> = runs.iter().map(|(run, _)| crate::uifont::shown_part(img, pen, top, n, *run, ink)).collect();
+            let sum: usize = shown.iter().flatten().sum();
+            if sum < SHOWN_LEAST || out.contains(n) {
+                continue;
+            }
+            // Free columns that show something else speak against the name, unless they are the
+            // inside of the window that covers it: its side stands between them and the name.
+            let apart = |i: usize, j: usize| runs[i.min(j) + 1..=i.max(j)].iter().any(|r| r.1);
+            let against = (0..runs.len()).any(|i| shown[i].is_none() && (0..runs.len()).any(|j| shown[j].is_some_and(|s| s > 0) && !apart(i, j)));
+            if !against {
+                out.push(n.clone());
+                enough |= sum * 2 >= n.chars().count();
+            }
+        }
+    }
+    if !enough {
+        out.clear();
+    }
+    out
+}
+
+/// The full window's level and values from its pixels with no name, where OCR does not make the
+/// window out (its title covered): for [`covered_names`].
+pub fn read_unnamed(img: &Rgba) -> Option<Basic> {
+    let values = pixel_values(img)?;
+    let level = pixel_level(img)??;
+    Some(Basic { name: String::new(), level: Some(level), hp: values.hp, sp: values.sp, weight: values.weight, exp: None, short: false })
 }
 
 /// Rows of the full window, from the cell top of its title, between its title bar (its lower edge
@@ -652,7 +789,7 @@ pub fn pixel_class(img: &Rgba, short: bool) -> Option<Option<&'static str>> {
     if short {
         return Some(short_row(img)?.and_then(|parts| crate::classes::canonical(&parts[1])));
     }
-    let (pen, top) = title_at(img)?;
+    let (pen, top) = anchor(img)?;
     // The name wiped glyph by glyph where it reads: its descenders reach into the class row's
     // top (the "y" of "OnlyAutoHunt" over "Sage").
     let mut clean = img.clone();
@@ -766,7 +903,7 @@ pub struct Values {
 /// window's message box over the Zeny, the cursor left of the label), its numbers not. `None`
 /// when the title is not to be seen.
 pub fn pixel_values(img: &Rgba) -> Option<Values> {
-    let (pen, top) = title_at(img)?;
+    let (pen, top) = anchor(img)?;
     let tops = |cell: i32| (top + cell + ROW_SLACK.0, top + cell + ROW_SLACK.1);
     let black = &crate::uifont::is_black;
     let bar = |i: usize| {
@@ -1689,5 +1826,148 @@ mod tests {
         assert_eq!(weight("basicinfo_values_tooltip_under.png"), Some((3407, 5800)));
         assert_eq!(weight("basicinfo_values_cursor_zeny.png"), Some((1227, 5120)));
         assert_eq!(weight("basicinfo_values_cursor_digits.png"), None);
+    }
+}
+
+#[cfg(test)]
+mod covered_tests {
+    use super::*;
+    use crate::uifont;
+
+    const BOOK: [&str; 10] = ["I-Sell-to-Vendor", "Sell-To-Vendor", "SellToVendor", "SellStuffToVendor", "-Sandra-", "-Sanglrar", "Khabib_Normagomedov", "HolyMorningStar", "Mafioso", "Holycashcow"];
+
+    fn book() -> Vec<String> {
+        BOOK.iter().map(|n| n.to_string()).collect()
+    }
+
+    fn load(n: &str) -> Rgba {
+        crate::imageops::load_png_rgba(&crate::testdata::path().join(n)).unwrap()
+    }
+
+    fn fill(img: &mut Rgba, x: (i32, i32), y: (i32, i32), c: [u8; 4]) {
+        for y in y.0.max(0)..y.1.min(img.h as i32) {
+            for x in x.0.max(0)..x.1.min(img.w as i32) {
+                let i = ((y as u32 * img.w + x as u32) * 4) as usize;
+                img.data[i..i + 4].copy_from_slice(&c);
+            }
+        }
+    }
+
+    /// `name` drawn in the place of the name of a real full window.
+    fn named(name: &str) -> (Rgba, (i32, i32)) {
+        let mut img = load("basicinfo_full_exact.png");
+        let (pen, top) = title_at(&img).unwrap();
+        let old = pixel_name(&img, false).unwrap().unwrap();
+        let dy = NAME_FROM_TITLE.1.into_iter().find(|dy| uifont::read_name(&img, pen - 7, top + dy, img.w as i32, &uifont::is_black).is_some()).unwrap();
+        uifont::paint(&mut img, pen - 7, top + dy, &old, [255, 255, 255, 255]);
+        uifont::paint(&mut img, pen - 7, top + dy, name, [0, 0, 0, 255]);
+        (img, (pen - 7, top + dy))
+    }
+
+    /// The user's market seller on 17.12.2026: the inventory over the "I" of its name from the
+    /// login on, no name for hours.
+    #[test]
+    fn a_name_with_its_start_under_the_inventory() {
+        crate::skip_without_fixtures!();
+        let img = load("basicinfo_full_anfang_verdeckt.png");
+        assert_eq!(pixel_name(&img, false), Some(None));
+        assert_eq!(pixel_level(&img), Some(Some(33)));
+        assert_eq!(covered_names(&img, false, &book()), ["I-Sell-to-Vendor"]);
+        // Not in the book: no name, whatever else is there.
+        let rest: Vec<String> = book().into_iter().skip(1).collect();
+        assert!(covered_names(&img, false, &rest).is_empty());
+        // The same rest with another start of another width, or another letter in sight.
+        for other in ["Sell-to-Vendor", "We-Sell-to-Vendor", "I-Sell-to-Vendar", "I-Sell-to-Vendor2", "I-Sell-To-Vendor"] {
+            assert!(covered_names(&img, false, &[other.to_string()]).is_empty(), "{other}");
+        }
+    }
+
+    /// The short window in a dark dungeon: the row above its title bar is black.
+    #[test]
+    fn the_short_window_before_a_black_map() {
+        crate::skip_without_fixtures!();
+        let img = load("basicinfo_short_dunkle_map.png");
+        assert_eq!(pixel_name(&img, true), Some(Some("HolyMorningStar".to_string())));
+        // Whatever stands behind the window, the name is the same.
+        for c in [[0, 0, 0, 255], [255, 255, 255, 255], [90, 70, 50, 255]] {
+            let mut img = load("basicinfo_short_exact.png");
+            let (_, ry) = short_ring(&img).unwrap();
+            let w = img.w as i32;
+            fill(&mut img, (0, w), (0, ry + SHORT_BAR_TOP), c);
+            assert_eq!(pixel_name(&img, true), Some(Some("ThisIsAFK!".to_string())), "{c:?}");
+        }
+    }
+
+    /// Every name of the book under a window that lies over it from the left, the right, pixel by
+    /// pixel: while enough of it is in sight it is found, never another one without it.
+    #[test]
+    fn covered_from_either_side_pixel_by_pixel() {
+        crate::skip_without_fixtures!();
+        let names = book();
+        for name in &names {
+            let (img, (pen, top)) = named(name);
+            assert_eq!(pixel_name(&img, false), Some(Some(name.clone())));
+            let width = uifont::width_name(name).unwrap();
+            let (mut left, mut right) = (0, 0);
+            for k in 0..=width {
+                for side in [true, false] {
+                    let mut c = img.clone();
+                    // A window's white inside with some text, and its grey side.
+                    let edge = pen + k;
+                    let (inside, text) = if side { ((0, edge), (edge - 26, "Item")) } else { ((edge + 1, 250), (edge + 8, "Item")) };
+                    fill(&mut c, inside, (top - 3, top + 30), [255, 255, 255, 255]);
+                    if text.0 > 2 {
+                        uifont::paint(&mut c, text.0, top, text.1, [0, 0, 0, 255]);
+                    }
+                    fill(&mut c, (edge, edge + 1), (top - 3, top + 30), [198, 198, 198, 255]);
+                    let got = covered_names(&c, false, &names);
+                    assert!(got.is_empty() || got.contains(name), "{name} covered at {k} ({side}): {got:?}");
+                    if got.len() == 1 {
+                        *if side { &mut left } else { &mut right } += 1;
+                    }
+                }
+            }
+            // Short names need four letters in sight, long ones half.
+            assert!(left * 4 >= width && right * 4 >= width, "{name}: left {left}, right {right} of {width}");
+        }
+    }
+
+    /// The cursor on the name takes a few columns; a letter in sight that differs speaks against
+    /// a name, however much of the rest fits.
+    #[test]
+    fn the_cursor_on_the_name() {
+        crate::skip_without_fixtures!();
+        let names = book();
+        let (img, (pen, top)) = named("Khabib_Normagomedov");
+        let mut c = img.clone();
+        fill(&mut c, (pen + 40, pen + 49), (top + 4, top + 12), [120, 140, 190, 255]);
+        assert_eq!(pixel_name(&c, false), Some(None));
+        assert_eq!(covered_names(&c, false, &names), ["Khabib_Normagomedov"]);
+        let (mut d, _) = named("Khabib_Normagomedav");
+        fill(&mut d, (pen + 40, pen + 49), (top + 4, top + 12), [120, 140, 190, 255]);
+        assert!(covered_names(&d, false, &names).is_empty());
+    }
+
+    /// The title's first letters covered too (a hotkey bar over the corner): the window is found
+    /// by the rest of its title and its level row, its name read as always.
+    #[test]
+    fn the_title_s_start_covered() {
+        crate::skip_without_fixtures!();
+        for file in ["basicinfo_full_exact.png", "basicinfo_full_jaypee.png", "basicinfo_full_level64.png", "basicinfo_full_german.png"] {
+            let img = load(file);
+            let Some((pen, top)) = title_at(&img) else { panic!("{file}") };
+            assert_eq!(anchor(&img), Some((pen, top)));
+            for k in [1, 6, 12, 18] {
+                let mut c = img.clone();
+                fill(&mut c, (0, pen + k), (0, top + 15), [200, 200, 210, 255]);
+                assert_eq!(anchor(&c), Some((pen, top)), "{file} covered to {k}");
+                assert_eq!(pixel_name(&c, false), pixel_name(&img, false), "{file} covered to {k}");
+                assert!(title_at(&c).is_none(), "{file} {k}");
+            }
+        }
+        // The short window is not taken for the full one.
+        for file in ["basicinfo_short_exact.png", "basicinfo_short.png", "basicinfo_short_dunkle_map.png"] {
+            assert_eq!(anchor(&load(file)), None, "{file}");
+        }
     }
 }

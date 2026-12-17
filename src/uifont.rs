@@ -1036,6 +1036,34 @@ fn read_line_in(t: &'static Table, img: &Rgba, x_range: (i32, i32), top_range: (
     Some((text, hit.1, hit.2))
 }
 
+/// Whether the columns `run` (from, to) of the picture show `text`, a name drawn at pen `pen` and
+/// cell top `top` of which something else may cover the rest: every column of the run is exactly
+/// what the name draws there, the two columns before its pen and the `END_GAP` after its end
+/// blank. How many of its characters (spaces aside) stand wholly inside the run (0 for a run
+/// beside the name's place); `None` when a column differs. The columns outside the run are not
+/// looked at.
+pub fn shown_part(img: &Rgba, pen: i32, top: i32, text: &str, run: (i32, i32), ink: &dyn Fn([u8; 4]) -> bool) -> Option<usize> {
+    let t = name_table();
+    let (lo, comp, adv) = composite_in(t, text)?;
+    let (a, b) = ((pen - LEFT).max(run.0), (pen + adv + END_GAP).min(run.1));
+    if a >= b {
+        return Some(0);
+    }
+    let want = |x: i32| usize::try_from(x - pen - lo).ok().and_then(|i| comp.get(i)).copied().unwrap_or(0);
+    if columns(t.cell, img, top, a, b, ink).iter().zip(a..).any(|(&c, x)| c != want(x)) {
+        return None;
+    }
+    let (mut at, mut shown) = (pen, 0);
+    for c in text.chars() {
+        let g = glyph_in(t, c)?;
+        if g.w() > 0 && at + g.x0 >= run.0 && at + g.x0 + g.w() <= run.1 {
+            shown += 1;
+        }
+        at += g.adv;
+    }
+    Some(shown)
+}
+
 /// Draws `text` into the picture at pen `pen` and cell top `top` in `color`, as GDI does: the
 /// glyphs' ink at pens advancing by the advance, over whatever is there. The pen after the text;
 /// None, and nothing drawn, for a character the table lacks. For tests and tuning pictures.
